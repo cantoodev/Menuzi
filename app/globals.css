@@ -1,0 +1,462 @@
+@import "tailwindcss";
+@plugin "tailwind-scrollbar";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --background: #fafafa;
+  --foreground: #0a0a0a;
+  --card: #ffffff;
+  --card-foreground: #0a0a0a;
+  --muted: #f5f5f5;
+  --muted-foreground: #737373;
+  --border: #e5e5e5;
+  --primary: #f97316;
+  --primary-foreground: #ffffff;
+}
+
+.dark {
+  --background: #0a0a0a;
+  --foreground: #fafafa;
+  --card: #171717;
+  --card-foreground: #fafafa;
+  --muted: #262626;
+  --muted-foreground: #a3a3a3;
+  --border: #262626;
+  --primary: #f97316;
+  --primary-foreground: #ffffff;
+}
+
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    min-height: 100vh;
+    margin: 0;
+    overflow-x: hidden;
+    background:
+      radial-gradient(circle at top left, rgba(249, 115, 22, 0.08), transparent 28rem),
+      radial-gradient(circle at bottom right, rgba(251, 146, 60, 0.06), transparent 26rem),
+      var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  .dark body {
+    background:
+      radial-gradient(circle at top left, rgba(249, 115, 22, 0.11), transparent 28rem),
+      radial-gradient(circle at bottom right, rgba(251, 146, 60, 0.07), transparent 26rem),
+      var(--background);
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  ::selection {
+    background: var(--primary);
+    color: var(--primary-foreground);
+  }
+
+  *:focus-visible {
+    outline: 2px solid rgba(249, 115, 22, 0.65);
+    outline-offset: 3px;
+  }
+}
+
+@layer components {
+  .menuzi-card {
+    position: relative;
+    overflow: hidden;
+    border-radius: 1.25rem;
+    border: 1px solid rgba(229, 229, 229, 0.9);
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.88)),
+      var(--card);
+    box-shadow:
+      0 1px 2px rgba(10, 10, 10, 0.04),
+      0 18px 45px rgba(10, 10, 10, 0.035);
+    transition:
+      transform 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+      box-shadow 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+      border-color 0.28s ease,
+      background 0.28s ease;
+  }
+
+  .dark .menuzi-card {
+    border-color: rgba(38, 38, 38, 0.95);
+    background:
+      linear-gradient(180deg, rgba(23, 23, 23, 0.96), rgba(15, 15, 15, 0.92)),
+      var(--card);
+    box-shadow:
+      0 1px 2px rgba(0, 0, 0, 0.25),
+      0 22px 55px rgba(0, 0, 0, 0.22);
+  }
+
+  .menuzi-card::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(circle at top left, rgba(249, 115, 22, 0.12), transparent 18rem),
+      linear-gradient(120deg, transparent, rgba(249, 115, 22, 0.045), transparent);
+    opacity: 0;
+    transition: opacity 0.28s ease;
+  }
+
+  .menuzi-card:hover {
+    transform: translateY(-2px);
+    border-color: rgba(249, 115, 22, 0.28);
+    box-shadow:
+      0 8px 24px rgba(10, 10, 10, 0.07),
+      0 24px 70px rgba(249, 115, 22, 0.08);
+  }
+
+  .dark .menuzi-card:hover {
+    border-color: rgba(249, 115, 22, 0.32);
+    box-shadow:
+      0 8px 24px rgba(0, 0, 0, 0.32),
+      0 24px 70px rgba(249, 115, 22, 0.08);
+  }
+
+  .menuzi-card:hover::before {
+    opacity: 1;
+  }
+
+  .menuzi-card > * {
+    position: relative;
+    z-index: 1;
+  }
+
+  .menuzi-card-header {
+    border-bottom: 1px solid rgba(229, 229, 229, 0.82);
+    background: linear-gradient(180deg, rgba(250, 250, 250, 0.68), rgba(255, 255, 255, 0));
+  }
+
+  .dark .menuzi-card-header {
+    border-bottom-color: rgba(38, 38, 38, 0.9);
+    background: linear-gradient(180deg, rgba(38, 38, 38, 0.34), rgba(23, 23, 23, 0));
+  }
+
+  .menuzi-page-title {
+    background: linear-gradient(90deg, #0a0a0a, #404040, #f97316);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .dark .menuzi-page-title {
+    background: linear-gradient(90deg, #fafafa, #d4d4d4, #fb923c);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .menuzi-action {
+    position: relative;
+    overflow: hidden;
+    transition:
+      transform 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+      box-shadow 0.2s ease,
+      filter 0.2s ease;
+  }
+
+  .menuzi-action::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: -120%;
+    height: 100%;
+    width: 70%;
+    transform: skewX(-18deg);
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28), transparent);
+    transition: left 0.7s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .menuzi-action:hover {
+    transform: translateY(-1px);
+    filter: saturate(1.08);
+  }
+
+  .menuzi-action:hover::after {
+    left: 140%;
+  }
+
+  .menuzi-action:active {
+    transform: translateY(0) scale(0.985);
+  }
+
+  .menuzi-soft-enter {
+    animation: menuzi-soft-enter 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .menuzi-badge-pulse {
+    animation: menuzi-badge-pulse 1.8s ease-in-out infinite;
+  }
+}
+
+@keyframes menuzi-soft-enter {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.985);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes menuzi-badge-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(249, 115, 22, 0.32);
+  }
+
+  50% {
+    box-shadow: 0 0 0 6px rgba(249, 115, 22, 0);
+  }
+}
+
+@keyframes menuzi-float {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+
+  50% {
+    transform: translateY(-18px) rotate(2deg);
+  }
+}
+
+@keyframes menuzi-plasma {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+
+  33% {
+    transform: translate3d(28px, -24px, 0) scale(1.08);
+  }
+
+  66% {
+    transform: translate3d(-24px, 20px, 0) scale(0.96);
+  }
+
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes menuzi-shine {
+  0% {
+    background-position: 0% 50%;
+  }
+
+  50% {
+    background-position: 100% 50%;
+  }
+
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes menuzi-marquee {
+  from {
+    transform: translateX(0);
+  }
+
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes menuzi-border {
+  0% {
+    background-position: 0% 50%;
+  }
+
+  50% {
+    background-position: 100% 50%;
+  }
+
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.menuzi-gradient-text {
+  background: linear-gradient(90deg, #f97316, #fb923c, #facc15, #f97316);
+  background-size: 300% 300%;
+  animation: menuzi-shine 8s ease infinite;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.menuzi-plasma {
+  animation: menuzi-plasma 12s ease-in-out infinite;
+}
+
+.menuzi-float {
+  animation: menuzi-float 6s ease-in-out infinite;
+}
+
+.menuzi-marquee {
+  animation: menuzi-marquee 28s linear infinite;
+}
+
+.menuzi-border-card {
+  position: relative;
+  overflow: hidden;
+}
+
+.menuzi-border-card::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  z-index: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    120deg,
+    transparent,
+    rgba(249, 115, 22, 0.45),
+    transparent,
+    rgba(251, 146, 60, 0.35),
+    transparent
+  );
+  background-size: 300% 300%;
+  opacity: 0;
+  animation: menuzi-border 8s ease infinite;
+  transition: opacity 0.3s ease;
+}
+
+.menuzi-border-card:hover::before {
+  opacity: 1;
+}
+
+.menuzi-border-card > * {
+  position: relative;
+  z-index: 1;
+}
+
+@keyframes menuzi-reveal-up {
+  from {
+    opacity: 0;
+    transform: translateY(28px) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes menuzi-reveal-left {
+  from {
+    opacity: 0;
+    transform: translateX(-32px) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes menuzi-reveal-right {
+  from {
+    opacity: 0;
+    transform: translateX(32px) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes menuzi-orbit {
+  from {
+    transform: rotate(0deg) translateX(12px) rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg) translateX(12px) rotate(-360deg);
+  }
+}
+
+.menuzi-reveal {
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.menuzi-reveal-visible.menuzi-reveal-up {
+  animation: menuzi-reveal-up 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.menuzi-reveal-visible.menuzi-reveal-left {
+  animation: menuzi-reveal-left 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.menuzi-reveal-visible.menuzi-reveal-right {
+  animation: menuzi-reveal-right 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.menuzi-orbit {
+  animation: menuzi-orbit 9s linear infinite;
+}
+
+.menuzi-spotlight-card {
+  position: relative;
+  overflow: hidden;
+}
+
+.menuzi-spotlight-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    420px circle at var(--mouse-x, 50%) var(--mouse-y, 50%),
+    rgba(249, 115, 22, 0.18),
+    transparent 42%
+  );
+  transition: opacity 0.35s ease;
+}
+
+.menuzi-spotlight-card:hover::before {
+  opacity: 1;
+}
+
+.menuzi-spotlight-card > * {
+  position: relative;
+  z-index: 1;
+}

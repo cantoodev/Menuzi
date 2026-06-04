@@ -1,0 +1,1294 @@
+"use client";
+
+import { toast } from "sonner";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import {
+  AlertTriangle,
+  BellRing,
+  CheckCircle2,
+  ChefHat,
+  ClipboardList,
+  Clock,
+  CreditCard,
+  PackageCheck,
+  ReceiptText,
+  Search,
+  Table2,
+  Truck,
+  XCircle,
+} from "lucide-react";
+
+import { createClient } from "@/lib/supabase/client";
+import { ContentCard } from "@/components/layout/content-card";
+import { EmptyState } from "@/components/layout/empty-state";
+import { PageHeader } from "@/components/layout/page-header";
+
+type OrderOrigin = "counter" | "table" | "delivery" | "whatsapp" | "qr_code";
+
+type OrderStatus =
+  | "pending"
+  | "open"
+  | "confirmed"
+  | "in_progress"
+  | "ready"
+  | "delivered"
+  | "finished"
+  | "canceled"
+  | "closed";
+
+type KitchenStatus =
+  | "pending"
+  | "preparing"
+  | "ready"
+  | "delivered"
+  | "canceled";
+
+type PaymentStatus = "pending" | "paid" | "partial" | "canceled" | "refunded";
+
+type OrderType = "pickup" | "delivery";
+
+type Payment = {
+  payment_method: string;
+  amount: number;
+};
+
+type OrderItem = {
+  id: string;
+  product_id: string | null;
+  product_name: string | null;
+  quantity: number;
+  unit_price: number | null;
+  price: number | null;
+  total: number | null;
+  notes: string | null;
+  send_to_kitchen: boolean;
+  kitchen_status: KitchenStatus;
+  canceled?: boolean | null;
+};
+
+type Order = {
+  id: string;
+  order_number: number | null;
+  origin: OrderOrigin | null;
+  status: OrderStatus;
+  kitchen_status: KitchenStatus | null;
+  payment_status: PaymentStatus | null;
+
+  order_type: OrderType | null;
+  delivery_zip_code: string | null;
+  delivery_address: string | null;
+  delivery_number: string | null;
+  delivery_neighborhood: string | null;
+  delivery_complement: string | null;
+  delivery_reference: string | null;
+  delivery_distance_km: number | null;
+  delivery_estimated_time: string | null;
+  delivery_rule_id: string | null;
+
+  table_name: string | null;
+  customer_name: string | null;
+  customer_phone: string | null;
+  subtotal: number | null;
+  delivery_fee: number | null;
+  discount: number | null;
+  total: number;
+  notes: string | null;
+  created_at: string;
+  updated_at: string | null;
+  order_items: OrderItem[] | null;
+  payments: Payment | Payment[] | null;
+};
+
+type FilterType =
+  | "all"
+  | "pending"
+  | "active"
+  | "kitchen"
+  | "ready"
+  | "paid"
+  | "pending_payment"
+  | "canceled";
+
+const originLabels: Record<OrderOrigin, string> = {
+  counter: "PDV / Balcão",
+  table: "Mesa / Comanda",
+  delivery: "Delivery",
+  whatsapp: "WhatsApp",
+  qr_code: "Cardápio QR Code",
+};
+
+export default function PedidosPage() {
+  const supabase = createClient();
+
+  const audioContextRef = useRef<AudioContext | null>(null);
+
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [companyId, setCompanyId] = useState<string | null>(null);
+  const [newOrderNotice, setNewOrderNotice] = useState<{
+    orderNumber: number | null;
+    customerName: string | null;
+  } | null>(null);
+
+  const [soundEnabled, setSoundEnabled] = useState(false);
+  const [filter, setFilter] = useState<FilterType>("all");
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+
+  async function deductOrderStock(order: Order) {
+    try {
+      const response = await fetch("/api/stock/deduct-order", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          orderId: order.id,
+        }),
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        if (result?.insufficientItems?.length > 0) {
+          const firstItem = result.insufficientItems[0];
+
+          toast.warning(
+            firstItem?.message ||
+              "Pedido aceito, mas não foi possível baixar o estoque por falta de insumo."
+          );
+
+          return;
+        }
+
+        toast.warning(
+          result?.error ||
+            "Pedido aceito, mas não foi possível baixar o estoque automaticamente."
+        );
+
+        return;
+      }
+
+      if (result?.alreadyDeducted) {
+        return;
+      }
+
+      if (result?.skipped) {
+        return;
+      }
+
+      if (result?.success) {
+        toast.success("Estoque baixado automaticamente.");
+      }
+    } catch {
+      toast.warning(
+        "Pedido aceito, mas ocorreu um erro ao baixar o estoque automaticamente."
+      );
+    }
+  }
+
+  async function handleAcceptOrder(order: Order) {
+    const { error: orderError } = await supabase
+      .from("orders")
+      .update({
+        status: "confirmed",
+        kitchen_status: "pending",
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", order.id);
+
+    if (orderError) {
+      toast.error(orderError.message);
+      return;
+    }
+
+    const { error: itemsError } = await supabase
+      .from("order_items")
+      .update({
+        send_to_kitchen: true,
+        kitchen_status: "pending",
+      })
+      .eq("order_id", order.id)
+      .eq("canceled", false);
+
+    if (itemsError) {
+      toast.error(itemsError.message);
+      return;
+    }
+
+    await deductOrderStock(order);
+
+    toast.success(`Pedido #${order.order_number || ""} aceito com sucesso!`);
+
+    await getOrders();
+  }
+
+  async function handleRejectOrder(order: Order) {
+    const { error: orderError } = await supabase
+      .from("orders")
+      .update({
+        status: "canceled",
+        kitchen_status: "canceled",
+        payment_status: "canceled",
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", order.id);
+
+    if (orderError) {
+      toast.error(orderError.message);
+      return;
+    }
+
+    const { error: itemsError } = await supabase
+      .from("order_items")
+      .update({
+        canceled: true,
+        kitchen_status: "canceled",
+      })
+      .eq("order_id", order.id);
+
+    if (itemsError) {
+      toast.error(itemsError.message);
+      return;
+    }
+
+    toast.success(`Pedido #${order.order_number || ""} recusado.`);
+
+    await getOrders();
+  }
+
+  async function getCompanyId() {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (!user) return null;
+
+    const { data, error } = await supabase
+      .from("profiles")
+      .select("company_id")
+      .eq("id", user.id)
+      .limit(1);
+
+    if (error) {
+      toast.error(error.message);
+      return null;
+    }
+
+    return data?.[0]?.company_id || null;
+  }
+
+  async function getOrders(currentCompanyId?: string) {
+    setLoading(true);
+
+    const selectedCompanyId =
+      currentCompanyId || companyId || (await getCompanyId());
+
+    if (!selectedCompanyId) {
+      toast.error("Empresa não encontrada.");
+      setLoading(false);
+      return;
+    }
+
+    const { data, error } = await supabase
+      .from("orders")
+      .select(`
+        id,
+        order_number,
+        origin,
+        status,
+        kitchen_status,
+        payment_status,
+        order_type,
+        delivery_zip_code,
+        delivery_address,
+        delivery_number,
+        delivery_neighborhood,
+        delivery_complement,
+        delivery_reference,
+        delivery_distance_km,
+        delivery_estimated_time,
+        delivery_rule_id,
+        table_name,
+        customer_name,
+        customer_phone,
+        subtotal,
+        delivery_fee,
+        discount,
+        total,
+        notes,
+        created_at,
+        updated_at,
+        order_items (
+          id,
+          product_id,
+          product_name,
+          quantity,
+          unit_price,
+          price,
+          total,
+          notes,
+          send_to_kitchen,
+          kitchen_status,
+          canceled
+        ),
+        payments (
+          payment_method,
+          amount
+        )
+      `)
+      .eq("company_id", selectedCompanyId)
+      .order("created_at", { ascending: false });
+
+    if (error) {
+      toast.error(error.message);
+      setLoading(false);
+      return;
+    }
+
+    setOrders((data || []) as unknown as Order[]);
+    setLoading(false);
+  }
+
+  function getPayments(order: Order): Payment[] {
+    if (!order.payments) return [];
+
+    if (Array.isArray(order.payments)) {
+      return order.payments;
+    }
+
+    return [order.payments];
+  }
+
+  function getOrderItems(order: Order): OrderItem[] {
+    return order.order_items || [];
+  }
+
+  function getActiveItems(order: Order) {
+    return getOrderItems(order).filter((item) => !item.canceled);
+  }
+
+  function getKitchenItems(order: Order) {
+    return getActiveItems(order).filter(
+      (item) => item.send_to_kitchen && item.kitchen_status !== "canceled"
+    );
+  }
+
+  function formatMoney(value: number | null | undefined) {
+    return Number(value || 0).toLocaleString("pt-BR", {
+      style: "currency",
+      currency: "BRL",
+    });
+  }
+
+  function formatDistance(value: number | null | undefined) {
+    if (value === null || value === undefined) return null;
+
+    return `${Number(value).toLocaleString("pt-BR", {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2,
+    })} km`;
+  }
+
+  function getPaymentMethodLabel(method: string | null | undefined) {
+    if (!method) return "Pendente";
+
+    const methods: Record<string, string> = {
+      pix: "Pix",
+      money: "Dinheiro",
+      debit_card: "Cartão de débito",
+      credit_card: "Cartão de crédito",
+    };
+
+    return methods[method] || method;
+  }
+
+  function getPaymentSummary(order: Order) {
+    const payments = getPayments(order);
+
+    if (order.payment_status === "paid") {
+      if (payments.length === 0) return "Pago";
+
+      if (payments.length === 1) {
+        return getPaymentMethodLabel(payments[0].payment_method);
+      }
+
+      return "Múltiplos pagamentos";
+    }
+
+    if (order.payment_status === "partial") return "Parcial";
+    if (order.payment_status === "canceled") return "Cancelado";
+    if (order.payment_status === "refunded") return "Estornado";
+
+    return "Pendente";
+  }
+
+  function getPaymentTotal(order: Order) {
+    return getPayments(order).reduce((acc, payment) => {
+      return acc + Number(payment.amount);
+    }, 0);
+  }
+
+  function getOrderTitle(order: Order) {
+    if (order.table_name) return order.table_name;
+    if (order.customer_name) return order.customer_name;
+
+    if (order.origin && originLabels[order.origin]) {
+      return originLabels[order.origin];
+    }
+
+    return "Pedido";
+  }
+
+  function getOriginLabel(origin: OrderOrigin | null) {
+    if (!origin) return "Origem não definida";
+
+    return originLabels[origin] || origin;
+  }
+
+  function getOrderTypeLabel(orderType: OrderType | null) {
+    if (orderType === "delivery") return "Delivery";
+
+    return "Retirada";
+  }
+
+  function getOrderTypeClass(orderType: OrderType | null) {
+    if (orderType === "delivery") {
+      return "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-400";
+    }
+
+    return "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300";
+  }
+
+  function getDeliveryAddressSummary(order: Order) {
+    if (order.order_type !== "delivery" || !order.delivery_address) {
+      return null;
+    }
+
+    const address = `${order.delivery_address}${
+      order.delivery_number ? `, ${order.delivery_number}` : ""
+    }`;
+
+    const neighborhood = order.delivery_neighborhood
+      ? ` · ${order.delivery_neighborhood}`
+      : "";
+
+    return `${address}${neighborhood}`;
+  }
+
+  function getDeliveryInfoText(order: Order) {
+    if (order.order_type !== "delivery") return null;
+
+    const distance = formatDistance(order.delivery_distance_km);
+    const estimatedTime = order.delivery_estimated_time;
+
+    const details = [
+      distance ? `Distância: ${distance}` : null,
+      estimatedTime ? `Tempo estimado: ${estimatedTime}` : null,
+      `Frete: ${formatMoney(order.delivery_fee)}`,
+    ].filter(Boolean);
+
+    return details.join(" · ");
+  }
+
+  function getStatusLabel(status: OrderStatus) {
+    if (status === "pending") return "Aguardando confirmação";
+    if (status === "open") return "Aberto";
+    if (status === "confirmed") return "Confirmado";
+    if (status === "in_progress") return "Em andamento";
+    if (status === "ready") return "Pronto";
+    if (status === "delivered") return "Entregue";
+    if (status === "finished") return "Finalizado";
+    if (status === "closed") return "Fechado";
+    if (status === "canceled") return "Cancelado";
+
+    return status;
+  }
+
+  function getStatusClass(status: OrderStatus) {
+    if (status === "pending") {
+      return "bg-yellow-50 text-yellow-700 ring-1 ring-yellow-200 dark:bg-yellow-500/10 dark:text-yellow-400 dark:ring-yellow-500/20";
+    }
+
+    if (status === "confirmed" || status === "open") {
+      return "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-400";
+    }
+
+    if (status === "in_progress") {
+      return "bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-400";
+    }
+
+    if (status === "ready") {
+      return "bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-400";
+    }
+
+    if (status === "finished" || status === "closed" || status === "delivered") {
+      return "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300";
+    }
+
+    if (status === "canceled") {
+      return "bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400";
+    }
+
+    return "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-400";
+  }
+
+  function getKitchenStatusLabel(status: KitchenStatus | null) {
+    if (status === "pending") return "Recebido";
+    if (status === "preparing") return "Em preparo";
+    if (status === "ready") return "Pronto";
+    if (status === "delivered") return "Entregue";
+    if (status === "canceled") return "Cancelado";
+
+    return "Sem cozinha";
+  }
+
+  function getKitchenStatusClass(status: KitchenStatus | null) {
+    if (status === "pending") {
+      return "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-400";
+    }
+
+    if (status === "preparing") {
+      return "bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-400";
+    }
+
+    if (status === "ready") {
+      return "bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-400";
+    }
+
+    if (status === "delivered") {
+      return "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300";
+    }
+
+    if (status === "canceled") {
+      return "bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400";
+    }
+
+    return "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-400";
+  }
+
+  function getPaymentStatusClass(status: PaymentStatus | null) {
+    if (status === "paid") {
+      return "bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-400";
+    }
+
+    if (status === "partial") {
+      return "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-400";
+    }
+
+    if (status === "canceled" || status === "refunded") {
+      return "bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400";
+    }
+
+    return "bg-yellow-50 text-yellow-700 dark:bg-yellow-500/10 dark:text-yellow-400";
+  }
+
+  function getMainIcon(order: Order) {
+    if (order.status === "pending") {
+      return <AlertTriangle className="h-5 w-5 text-orange-500" />;
+    }
+
+    if (order.status === "canceled") {
+      return <XCircle className="h-5 w-5 text-red-500" />;
+    }
+
+    if (order.payment_status === "paid") {
+      return <CheckCircle2 className="h-5 w-5 text-green-500" />;
+    }
+
+    if (order.kitchen_status === "ready") {
+      return <PackageCheck className="h-5 w-5 text-green-500" />;
+    }
+
+    if (order.kitchen_status === "preparing") {
+      return <ChefHat className="h-5 w-5 text-orange-500" />;
+    }
+
+    if (order.origin === "table") {
+      return <Table2 className="h-5 w-5 text-orange-500" />;
+    }
+
+    if (order.order_type === "delivery") {
+      return <Truck className="h-5 w-5 text-blue-500" />;
+    }
+
+    if (order.origin === "delivery") {
+      return <Truck className="h-5 w-5 text-blue-500" />;
+    }
+
+    return <Clock className="h-5 w-5 text-orange-500" />;
+  }
+
+  function enableNewOrderSound() {
+    try {
+      const AudioContextClass =
+        window.AudioContext ||
+        (
+          window as unknown as {
+            webkitAudioContext: typeof AudioContext;
+          }
+        ).webkitAudioContext;
+
+      const audioContext = new AudioContextClass();
+
+      audioContextRef.current = audioContext;
+
+      setSoundEnabled(true);
+
+      toast.success("Som de novos pedidos ativado!");
+
+      playNewOrderSound();
+    } catch {
+      toast.error("Não foi possível ativar o som neste navegador.");
+    }
+  }
+
+  function playNewOrderSound() {
+    try {
+      if (!audioContextRef.current) {
+        return;
+      }
+
+      const audioContext = audioContextRef.current;
+
+      if (audioContext.state === "suspended") {
+        audioContext.resume();
+      }
+
+      const firstOscillator = audioContext.createOscillator();
+      const firstGain = audioContext.createGain();
+
+      firstOscillator.type = "sine";
+      firstOscillator.frequency.value = 880;
+
+      firstGain.gain.setValueAtTime(0.001, audioContext.currentTime);
+      firstGain.gain.exponentialRampToValueAtTime(
+        0.12,
+        audioContext.currentTime + 0.02
+      );
+      firstGain.gain.exponentialRampToValueAtTime(
+        0.001,
+        audioContext.currentTime + 0.18
+      );
+
+      firstOscillator.connect(firstGain);
+      firstGain.connect(audioContext.destination);
+
+      firstOscillator.start(audioContext.currentTime);
+      firstOscillator.stop(audioContext.currentTime + 0.2);
+
+      setTimeout(() => {
+        if (!audioContextRef.current) return;
+
+        const secondOscillator = audioContext.createOscillator();
+        const secondGain = audioContext.createGain();
+
+        secondOscillator.type = "sine";
+        secondOscillator.frequency.value = 1040;
+
+        secondGain.gain.setValueAtTime(0.001, audioContext.currentTime);
+        secondGain.gain.exponentialRampToValueAtTime(
+          0.12,
+          audioContext.currentTime + 0.02
+        );
+        secondGain.gain.exponentialRampToValueAtTime(
+          0.001,
+          audioContext.currentTime + 0.18
+        );
+
+        secondOscillator.connect(secondGain);
+        secondGain.connect(audioContext.destination);
+
+        secondOscillator.start(audioContext.currentTime);
+        secondOscillator.stop(audioContext.currentTime + 0.2);
+      }, 220);
+    } catch {
+      // Mantém silencioso caso o navegador bloqueie áudio.
+    }
+  }
+
+  useEffect(() => {
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+    let isMounted = true;
+
+    async function setupRealtimeOrders() {
+      const currentCompanyId = await getCompanyId();
+
+      if (!currentCompanyId || !isMounted) {
+        setLoading(false);
+        return;
+      }
+
+      setCompanyId(currentCompanyId);
+
+      await getOrders(currentCompanyId);
+
+      const channelName = `orders-realtime-${currentCompanyId}-${Date.now()}`;
+
+      channel = supabase.channel(channelName);
+
+      channel.on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "orders",
+          filter: `company_id=eq.${currentCompanyId}`,
+        },
+        async (payload) => {
+          const newOrder = payload.new as {
+            id: string;
+            order_number: number | null;
+            origin: OrderOrigin | null;
+            status: OrderStatus;
+            customer_name: string | null;
+          };
+
+          if (newOrder.status === "pending" || newOrder.origin === "qr_code") {
+            playNewOrderSound();
+
+            setNewOrderNotice({
+              orderNumber: newOrder.order_number,
+              customerName: newOrder.customer_name,
+            });
+
+            toast.success(
+              newOrder.order_number
+                ? `Novo pedido #${newOrder.order_number} recebido!`
+                : "Novo pedido recebido!"
+            );
+
+            setFilter("pending");
+          }
+
+          await getOrders(currentCompanyId);
+        }
+      );
+
+      channel.subscribe();
+    }
+
+    setupRealtimeOrders();
+
+    return () => {
+      isMounted = false;
+
+      if (channel) {
+        supabase.removeChannel(channel);
+      }
+    };
+  }, []);
+
+  const pendingOrdersCount = useMemo(() => {
+    return orders.filter((order) => order.status === "pending").length;
+  }, [orders]);
+
+  const filteredOrders = useMemo(() => {
+    const normalizedSearch = search.trim().toLowerCase();
+
+    return orders.filter((order) => {
+      const matchesFilter =
+        filter === "all" ||
+        (filter === "pending" && order.status === "pending") ||
+        (filter === "active" &&
+          order.status !== "finished" &&
+          order.status !== "closed" &&
+          order.status !== "canceled") ||
+        (filter === "kitchen" &&
+          order.kitchen_status !== "delivered" &&
+          order.kitchen_status !== "canceled" &&
+          getKitchenItems(order).length > 0) ||
+        (filter === "ready" && order.kitchen_status === "ready") ||
+        (filter === "paid" && order.payment_status === "paid") ||
+        (filter === "pending_payment" &&
+          order.payment_status !== "paid" &&
+          order.status !== "canceled") ||
+        (filter === "canceled" && order.status === "canceled");
+
+      if (!matchesFilter) return false;
+
+      if (!normalizedSearch) return true;
+
+      const orderNumber = String(order.order_number || "");
+      const title = getOrderTitle(order).toLowerCase();
+      const origin = getOriginLabel(order.origin).toLowerCase();
+      const orderType = getOrderTypeLabel(order.order_type).toLowerCase();
+      const customerName = order.customer_name?.toLowerCase() || "";
+      const customerPhone = order.customer_phone?.toLowerCase() || "";
+      const deliveryAddress =
+        getDeliveryAddressSummary(order)?.toLowerCase() || "";
+      const deliveryInfo = getDeliveryInfoText(order)?.toLowerCase() || "";
+
+      const itemMatch = getOrderItems(order).some((item) =>
+        item.product_name?.toLowerCase().includes(normalizedSearch)
+      );
+
+      return (
+        orderNumber.includes(normalizedSearch) ||
+        title.includes(normalizedSearch) ||
+        origin.includes(normalizedSearch) ||
+        orderType.includes(normalizedSearch) ||
+        customerName.includes(normalizedSearch) ||
+        customerPhone.includes(normalizedSearch) ||
+        deliveryAddress.includes(normalizedSearch) ||
+        deliveryInfo.includes(normalizedSearch) ||
+        itemMatch
+      );
+    });
+  }, [orders, filter, search]);
+
+  const stats = useMemo(() => {
+    const active = orders.filter(
+      (order) =>
+        order.status !== "finished" &&
+        order.status !== "closed" &&
+        order.status !== "canceled"
+    ).length;
+
+    const inKitchen = orders.filter(
+      (order) =>
+        order.kitchen_status !== "delivered" &&
+        order.kitchen_status !== "canceled" &&
+        getKitchenItems(order).length > 0
+    ).length;
+
+    const paid = orders.filter((order) => order.payment_status === "paid").length;
+
+    const pendingPayment = orders.filter(
+      (order) => order.payment_status !== "paid" && order.status !== "canceled"
+    ).length;
+
+    return {
+      active,
+      inKitchen,
+      paid,
+      pendingPayment,
+    };
+  }, [orders]);
+
+  const filters: {
+    label: string;
+    value: FilterType;
+  }[] = [
+    { label: "Todos", value: "all" },
+    { label: "Aguardando confirmação", value: "pending" },
+    { label: "Ativos", value: "active" },
+    { label: "Na cozinha", value: "kitchen" },
+    { label: "Prontos", value: "ready" },
+    { label: "Pagos", value: "paid" },
+    { label: "Pagamento pendente", value: "pending_payment" },
+    { label: "Cancelados", value: "canceled" },
+  ];
+
+  return (
+    <div>
+      <PageHeader
+        title="Pedidos"
+        description="Acompanhe pedidos do PDV, mesas, delivery, WhatsApp, QR Code, cozinha e pagamentos em um só lugar."
+      />
+
+      {newOrderNotice && (
+        <div className="mb-6 rounded-3xl border border-green-200 bg-green-50 p-5 dark:border-green-500/20 dark:bg-green-500/10">
+          <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+            <div>
+              <p className="flex items-center gap-2 text-sm font-bold text-green-700 dark:text-green-400">
+                <BellRing className="h-4 w-4" />
+                Novo pedido recebido
+              </p>
+
+              <p className="mt-1 text-sm text-green-700/80 dark:text-green-300">
+                {newOrderNotice.orderNumber
+                  ? `Pedido #${newOrderNotice.orderNumber}`
+                  : "Um novo pedido"}{" "}
+                {newOrderNotice.customerName
+                  ? `de ${newOrderNotice.customerName}`
+                  : "foi enviado pelo cardápio digital"}
+                .
+              </p>
+            </div>
+
+            <button
+              onClick={() => {
+                setFilter("pending");
+                setNewOrderNotice(null);
+              }}
+              className="inline-flex h-10 items-center justify-center rounded-xl bg-green-600 px-4 text-sm font-semibold text-white transition hover:bg-green-700"
+            >
+              Ver pedido
+            </button>
+          </div>
+        </div>
+      )}
+
+      {pendingOrdersCount > 0 && (
+        <div className="mb-6 rounded-3xl border border-orange-200 bg-orange-50 p-5 dark:border-orange-500/20 dark:bg-orange-500/10">
+          <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+            <div>
+              <p className="flex items-center gap-2 text-sm font-bold text-orange-700 dark:text-orange-400">
+                <AlertTriangle className="h-4 w-4" />
+                {pendingOrdersCount} pedido(s) aguardando confirmação
+              </p>
+
+              <p className="mt-1 text-sm text-orange-700/80 dark:text-orange-300">
+                Novos pedidos enviados pelo cardápio digital precisam ser
+                aceitos antes de ir para a cozinha.
+              </p>
+            </div>
+
+            <button
+              onClick={() => setFilter("pending")}
+              className="inline-flex h-10 items-center justify-center rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600"
+            >
+              Ver pendentes
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="rounded-2xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <p className="text-sm font-medium text-neutral-500 dark:text-neutral-400">
+                Ativos
+              </p>
+
+              <h2 className="mt-3 text-2xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
+                {loading ? "..." : stats.active}
+              </h2>
+            </div>
+
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 dark:bg-blue-500/10">
+              <ClipboardList className="h-5 w-5 text-blue-600 dark:text-blue-400" />
+            </div>
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <p className="text-sm font-medium text-neutral-500 dark:text-neutral-400">
+                Na cozinha
+              </p>
+
+              <h2 className="mt-3 text-2xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
+                {loading ? "..." : stats.inKitchen}
+              </h2>
+            </div>
+
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-orange-50 dark:bg-orange-500/10">
+              <ChefHat className="h-5 w-5 text-orange-600 dark:text-orange-400" />
+            </div>
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <p className="text-sm font-medium text-neutral-500 dark:text-neutral-400">
+                Pagos
+              </p>
+
+              <h2 className="mt-3 text-2xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
+                {loading ? "..." : stats.paid}
+              </h2>
+            </div>
+
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-green-50 dark:bg-green-500/10">
+              <CheckCircle2 className="h-5 w-5 text-green-600 dark:text-green-400" />
+            </div>
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <p className="text-sm font-medium text-neutral-500 dark:text-neutral-400">
+                Pendentes
+              </p>
+
+              <h2 className="mt-3 text-2xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
+                {loading ? "..." : stats.pendingPayment}
+              </h2>
+            </div>
+
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-yellow-50 dark:bg-yellow-500/10">
+              <CreditCard className="h-5 w-5 text-yellow-600 dark:text-yellow-400" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="mb-6 flex flex-col gap-4">
+        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <div className="flex flex-wrap gap-2">
+            {filters.map((item) => (
+              <button
+                key={item.value}
+                onClick={() => setFilter(item.value)}
+                className={`inline-flex items-center rounded-xl px-4 py-2 text-sm font-medium transition ${
+                  filter === item.value
+                    ? "bg-orange-500 text-white"
+                    : item.value === "pending" && pendingOrdersCount > 0
+                      ? "border border-orange-200 bg-orange-50 text-orange-700 hover:bg-orange-100 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400 dark:hover:bg-orange-500/20"
+                      : "border border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-50"
+                }`}
+              >
+                {item.label}
+
+                {item.value === "pending" && pendingOrdersCount > 0 && (
+                  <span
+                    className={`ml-2 inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-bold ${
+                      filter === item.value
+                        ? "bg-white text-orange-600"
+                        : "bg-orange-500 text-white"
+                    }`}
+                  >
+                    {pendingOrdersCount}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+
+          <button
+            onClick={enableNewOrderSound}
+            disabled={soundEnabled}
+            title={
+              soundEnabled
+                ? "Som de novos pedidos ativado"
+                : "Ativar som de novos pedidos"
+            }
+            className={`inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl border px-3 text-sm font-medium transition ${
+              soundEnabled
+                ? "border-green-200 bg-green-50 text-green-700 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-400"
+                : "border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-50"
+            }`}
+          >
+            <BellRing className="h-4 w-4" />
+            {soundEnabled ? "Som ativo" : "Ativar som"}
+          </button>
+        </div>
+
+        <div className="flex items-center gap-3 rounded-xl border border-neutral-300 bg-white px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950">
+          <Search className="h-4 w-4 text-neutral-400" />
+
+          <input
+            type="text"
+            placeholder="Buscar por número, cliente, origem, telefone, endereço, frete ou item..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="w-full bg-transparent text-sm text-neutral-950 outline-none placeholder:text-neutral-400 dark:text-neutral-50 dark:placeholder:text-neutral-500"
+          />
+        </div>
+      </div>
+
+      <ContentCard
+        title="Central de pedidos"
+        description="Lista de pedidos registrados no sistema com status operacional, cozinha e pagamento."
+      >
+        {filteredOrders.length === 0 ? (
+          <EmptyState
+            icon={ClipboardList}
+            title="Nenhum pedido encontrado"
+            description="Os pedidos aparecerão aqui conforme o atendimento acontecer."
+          />
+        ) : (
+          <div className="space-y-3">
+            {filteredOrders.map((order) => {
+              const paymentDetails = getPayments(order)
+                .map((payment) => getPaymentMethodLabel(payment.payment_method))
+                .join(" + ");
+
+              const paymentTotal = getPaymentTotal(order);
+              const items = getOrderItems(order);
+              const kitchenItems = getKitchenItems(order);
+              const isPendingOrder = order.status === "pending";
+              const deliveryAddressSummary = getDeliveryAddressSummary(order);
+              const deliveryInfoText = getDeliveryInfoText(order);
+
+              return (
+                <div
+                  key={order.id}
+                  className={`relative overflow-hidden rounded-2xl border p-4 transition ${
+                    isPendingOrder
+                      ? "border-orange-200 bg-orange-50/70 shadow-sm dark:border-orange-500/20 dark:bg-orange-500/10"
+                      : "border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-950"
+                  }`}
+                >
+                  {isPendingOrder && (
+                    <div className="absolute right-0 top-0 h-24 w-24 rounded-bl-full bg-orange-500/10" />
+                  )}
+
+                  <div className="relative flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+                    <div className="flex items-start gap-3">
+                      <div
+                        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ring-1 ${
+                          isPendingOrder
+                            ? "bg-white ring-orange-200 dark:bg-neutral-950 dark:ring-orange-500/20"
+                            : "bg-white ring-neutral-200 dark:bg-neutral-900 dark:ring-neutral-800"
+                        }`}
+                      >
+                        {getMainIcon(order)}
+                      </div>
+
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="font-semibold text-neutral-950 dark:text-neutral-50">
+                            Pedido #{order.order_number || "-"} ·{" "}
+                            {getOrderTitle(order)}
+                          </h3>
+
+                          {isPendingOrder && (
+                            <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-500 px-3 py-1 text-xs font-bold uppercase tracking-wide text-white shadow-sm shadow-orange-500/20">
+                              Novo pedido
+                            </span>
+                          )}
+
+                          <span
+                            className={`rounded-full px-3 py-1 text-xs font-medium ${getStatusClass(
+                              order.status
+                            )}`}
+                          >
+                            {getStatusLabel(order.status)}
+                          </span>
+
+                          <span
+                            className={`rounded-full px-3 py-1 text-xs font-medium ${getOrderTypeClass(
+                              order.order_type
+                            )}`}
+                          >
+                            {getOrderTypeLabel(order.order_type)}
+                          </span>
+
+                          <span
+                            className={`rounded-full px-3 py-1 text-xs font-medium ${getKitchenStatusClass(
+                              order.kitchen_status
+                            )}`}
+                          >
+                            Cozinha: {getKitchenStatusLabel(order.kitchen_status)}
+                          </span>
+
+                          <span
+                            className={`rounded-full px-3 py-1 text-xs font-medium ${getPaymentStatusClass(
+                              order.payment_status
+                            )}`}
+                          >
+                            Pagamento: {getPaymentSummary(order)}
+                          </span>
+                        </div>
+
+                        <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
+                          Origem: {getOriginLabel(order.origin)}
+                          {order.customer_phone
+                            ? ` · Tel: ${order.customer_phone}`
+                            : ""}
+                        </p>
+
+                        {deliveryAddressSummary && (
+                          <p className="mt-1 text-sm text-blue-600 dark:text-blue-400">
+                            Entrega: {deliveryAddressSummary}
+                          </p>
+                        )}
+
+                        {deliveryInfoText && (
+                          <p className="mt-1 text-sm text-blue-600 dark:text-blue-400">
+                            {deliveryInfoText}
+                          </p>
+                        )}
+
+                        <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
+                          Criado em{" "}
+                          {new Date(order.created_at).toLocaleDateString(
+                            "pt-BR",
+                            {
+                              day: "2-digit",
+                              month: "2-digit",
+                              year: "numeric",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            }
+                          )}
+                        </p>
+
+                        <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
+                          Itens: {items.length} · Itens na cozinha:{" "}
+                          {kitchenItems.length}
+                        </p>
+
+                        {paymentDetails && (
+                          <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                            Pagamento: {paymentDetails}
+                          </p>
+                        )}
+
+                        {paymentTotal > 0 && (
+                          <p className="mt-1 text-xs text-green-600 dark:text-green-400">
+                            Recebido: {formatMoney(paymentTotal)}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-3 xl:items-end">
+                      <div className="text-left xl:text-right">
+                        {order.order_type === "delivery" && (
+                          <div className="mb-2 rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 dark:border-blue-500/20 dark:bg-blue-500/10">
+                            <p className="text-xs font-medium text-blue-700 dark:text-blue-400">
+                              Subtotal: {formatMoney(order.subtotal)}
+                            </p>
+
+                            <p className="mt-1 text-xs font-medium text-blue-700 dark:text-blue-400">
+                              Frete: {formatMoney(order.delivery_fee)}
+                            </p>
+                          </div>
+                        )}
+
+                        <p className="text-xl font-bold text-orange-600 dark:text-orange-400">
+                          {formatMoney(order.total)}
+                        </p>
+                      </div>
+
+                      {isPendingOrder && (
+                        <div className="w-full rounded-2xl border border-orange-200 bg-white p-3 dark:border-orange-500/20 dark:bg-neutral-950 xl:w-72">
+                          <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-orange-600 dark:text-orange-400">
+                            Aguardando ação do restaurante
+                          </p>
+
+                          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-1">
+                            <button
+                              onClick={() => handleAcceptOrder(order)}
+                              className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-green-600 px-4 text-sm font-semibold text-white transition hover:bg-green-700"
+                            >
+                              Aceitar pedido
+                            </button>
+
+                            <button
+                              onClick={() => handleRejectOrder(order)}
+                              className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 text-sm font-semibold text-red-700 transition hover:bg-red-100 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400 dark:hover:bg-red-500/20"
+                            >
+                              Recusar
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      <Link
+                        href={`/pedidos/${order.id}`}
+                        className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-4 text-sm font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                      >
+                        <ReceiptText className="h-4 w-4" />
+                        Ver detalhes
+                      </Link>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </ContentCard>
+    </div>
+  );
+}
