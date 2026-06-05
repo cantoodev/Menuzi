@@ -9,6 +9,7 @@ import { getPlanAccessLabel, type PlanType } from "@/lib/plans";
 
 type CompanySubscription = CompanyPlanData & {
   name: string;
+  onboarding_completed: boolean | null;
 };
 
 function getSubscriptionMessage(company: CompanySubscription | null) {
@@ -139,7 +140,8 @@ export default async function DashboardLayout({
       trial_ends_at,
       subscription_ends_at,
       blocked_at,
-      blocked_reason
+      blocked_reason,
+      onboarding_completed
     `
     )
     .eq("id", companyId)
@@ -147,17 +149,15 @@ export default async function DashboardLayout({
 
   const company = (companyData?.[0] || null) as CompanySubscription | null;
 
-  const access = company
-    ? getCompanyPlanAccess(company)
-    : getCompanyPlanAccess({
-        plan_type: "basic",
-        subscription_status: "expired",
-        trial_starts_at: null,
-        trial_ends_at: null,
-        subscription_ends_at: null,
-        blocked_at: null,
-        blocked_reason: null,
-      });
+  if (!company) {
+    redirect("/login");
+  }
+
+  if (company.onboarding_completed !== true) {
+    redirect("/onboarding");
+  }
+
+  const access = getCompanyPlanAccess(company);
 
   const effectivePlanType: PlanType = access.hasProAccess ? "pro" : "basic";
   const planLabel = getPlanAccessLabel(effectivePlanType);

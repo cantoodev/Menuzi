@@ -1153,43 +1153,6 @@ export default function ConfiguracoesPage() {
               </p>
             </div>
           </ContentCard>
-
-          <ContentCard
-            title="Próximas integrações"
-            description="Esses dados serão usados nos próximos ajustes."
-          >
-            <div className="space-y-3">
-              <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
-                <p className="flex items-center gap-2 text-sm font-semibold text-neutral-950 dark:text-neutral-50">
-                  <Globe2 className="h-4 w-4 text-orange-600 dark:text-orange-400" />
-                  Cardápio público
-                </p>
-                <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                  Logo, banner, status, mensagem e preparo serão exibidos no cardápio.
-                </p>
-              </div>
-
-              <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
-                <p className="flex items-center gap-2 text-sm font-semibold text-neutral-950 dark:text-neutral-50">
-                  <FileText className="h-4 w-4 text-orange-600 dark:text-orange-400" />
-                  Recibos
-                </p>
-                <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                  Dados comerciais e mensagem final serão usados em /pedidos/[id]/recibo.
-                </p>
-              </div>
-
-              <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
-                <p className="flex items-center gap-2 text-sm font-semibold text-neutral-950 dark:text-neutral-50">
-                  <Info className="h-4 w-4 text-orange-600 dark:text-orange-400" />
-                  Pedidos
-                </p>
-                <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                  Loja fechada e pedido mínimo serão aplicados no checkout do cardápio.
-                </p>
-              </div>
-            </div>
-          </ContentCard>
         </div>
       </div>
     </div>

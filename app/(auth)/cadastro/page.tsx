@@ -12,7 +12,6 @@ export default function CadastroPage() {
   const supabase = createClient();
   const router = useRouter();
 
-  const [companyName, setCompanyName] = useState("");
   const [ownerName, setOwnerName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -29,29 +28,20 @@ export default function CadastroPage() {
       .replace(/^-+|-+$/g, "");
   }
 
-  function generateUniqueSlug(value: string) {
-    const baseSlug = normalizeSlug(value);
+  function generateTemporarySlug(ownerNameValue: string) {
+    const baseSlug = normalizeSlug(ownerNameValue || "minha-loja");
+    const randomSuffix = Math.random().toString(36).slice(2, 8);
 
-    if (!baseSlug) return "";
-
-    const randomSuffix = Math.random().toString(36).slice(2, 7);
-
-    return `${baseSlug}-${randomSuffix}`;
+    return `${baseSlug || "minha-loja"}-${randomSuffix}`;
   }
 
   async function handleRegister(e: React.FormEvent) {
     e.preventDefault();
 
-    const formattedCompanyName = companyName.trim();
     const formattedOwnerName = ownerName.trim();
     const formattedEmail = email.trim().toLowerCase();
 
-    if (
-      !formattedCompanyName ||
-      !formattedOwnerName ||
-      !formattedEmail ||
-      !password.trim()
-    ) {
+    if (!formattedOwnerName || !formattedEmail || !password.trim()) {
       toast.warning("Preencha todos os campos.");
       return;
     }
@@ -61,14 +51,10 @@ export default function CadastroPage() {
       return;
     }
 
-    const companySlug = generateUniqueSlug(formattedCompanyName);
-
-    if (!companySlug) {
-      toast.warning("Informe um nome válido para o restaurante.");
-      return;
-    }
-
     setLoading(true);
+
+    const temporaryCompanyName = "Minha Loja";
+    const temporarySlug = generateTemporarySlug(formattedOwnerName);
 
     const { data: authData, error: authError } = await supabase.auth.signUp({
       email: formattedEmail,
@@ -76,7 +62,7 @@ export default function CadastroPage() {
       options: {
         data: {
           name: formattedOwnerName,
-          company_name: formattedCompanyName,
+          company_name: temporaryCompanyName,
         },
       },
     });
@@ -102,17 +88,24 @@ export default function CadastroPage() {
     const { data: companyData, error: companyError } = await supabase
       .from("companies")
       .insert({
-        name: formattedCompanyName,
-        slug: companySlug,
+        name: temporaryCompanyName,
+        slug: temporarySlug,
         brand_color: "#f97316",
         menu_theme: "default",
         menu_layout: "default",
-        plan_type: "basic",
+
+        plan_type: "pro",
         subscription_status: "trialing",
         trial_starts_at: trialStartsAt.toISOString(),
         trial_ends_at: trialEndsAt.toISOString(),
+
         is_store_open: true,
         average_preparation_time: 30,
+
+        onboarding_completed: false,
+        onboarding_step: 1,
+        tables_count: 0,
+        service_fee_percent: 0,
       })
       .select("id")
       .single();
@@ -138,35 +131,21 @@ export default function CadastroPage() {
 
     toast.success("Conta criada com sucesso!");
 
-    router.replace("/dashboard");
+    router.replace("/onboarding");
     router.refresh();
   }
 
   return (
     <AuthShell
       title="Crie sua conta"
-      description="Comece seu teste grátis e configure sua loja para vender, atender e acompanhar sua operação pelo Menuzi."
+      description="Comece seu teste grátis e configure sua loja em poucos passos pelo onboarding do Menuzi."
       sideTitle="Organize seu restaurante em poucos minutos."
-      sideDescription="Cadastre sua loja, monte seu cardápio, controle mesas, vendas, caixa, clientes, delivery e relatórios em uma experiência moderna e responsiva."
+      sideDescription="Crie sua conta, configure sua operação inicial e entre no painel com loja, mesas e cardápio prontos para começar."
       footerText="Já possui uma conta?"
       footerLinkText="Entrar"
       footerLinkHref="/login"
     >
       <form onSubmit={handleRegister} className="space-y-4">
-        <div>
-          <label className="mb-2 block text-sm font-medium text-neutral-700">
-            Nome do restaurante
-          </label>
-
-          <input
-            type="text"
-            placeholder="Ex: Restaurante Sabor Mineiro"
-            value={companyName}
-            onChange={(e) => setCompanyName(e.target.value)}
-            className="h-12 w-full rounded-2xl border border-neutral-200 bg-white px-4 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 focus:ring-4 focus:ring-orange-500/10"
-          />
-        </div>
-
         <div>
           <label className="mb-2 block text-sm font-medium text-neutral-700">
             Seu nome
@@ -234,7 +213,8 @@ export default function CadastroPage() {
           </p>
 
           <p className="mt-1 text-xs leading-5 text-orange-700/80">
-            Sua loja será criada com o período de teste ativo automaticamente.
+            Depois do cadastro, você será guiado para configurar sua loja em
+            poucos passos.
           </p>
         </div>
 

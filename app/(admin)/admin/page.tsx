@@ -60,7 +60,7 @@ async function requireAdmin() {
 
   const role = profileData?.[0]?.role;
 
-  if (role !== "admin" && role !== "owner") {
+  if (role !== "admin") {
     redirect("/dashboard");
   }
 

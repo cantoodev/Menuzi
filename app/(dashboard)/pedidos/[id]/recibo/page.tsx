@@ -26,6 +26,7 @@ type CompanyReceiptData = {
   receipt_address: string | null;
   receipt_phone: string | null;
   receipt_footer_message: string | null;
+  service_fee_percent: number | null;
 };
 
 type OrderItem = {
@@ -173,7 +174,8 @@ export default function PedidoReciboPage() {
         receipt_document,
         receipt_address,
         receipt_phone,
-        receipt_footer_message
+        receipt_footer_message,
+        service_fee_percent
       `)
       .eq("id", companyId)
       .limit(1);
@@ -189,6 +191,13 @@ export default function PedidoReciboPage() {
     return Number(value || 0).toLocaleString("pt-BR", {
       style: "currency",
       currency: "BRL",
+    });
+  }
+
+  function formatPercent(value: number | null | undefined) {
+    return Number(value || 0).toLocaleString("pt-BR", {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2,
     });
   }
 
@@ -326,6 +335,27 @@ export default function PedidoReciboPage() {
       return acc + getItemTotal(item);
     }, 0);
   }, [activeItems]);
+
+  const subtotalValue = useMemo(() => {
+    return Number(order?.subtotal ?? itemsTotal);
+  }, [order, itemsTotal]);
+
+  const serviceFeePercent = useMemo(() => {
+    return Number(companyReceiptData?.service_fee_percent || 0);
+  }, [companyReceiptData]);
+
+  const serviceFeeAmount = useMemo(() => {
+    if (serviceFeePercent <= 0) return 0;
+
+    return Number(((itemsTotal * serviceFeePercent) / 100).toFixed(2));
+  }, [itemsTotal, serviceFeePercent]);
+
+  const receiptTotal = useMemo(() => {
+    const deliveryFee = Number(order?.delivery_fee || 0);
+    const discount = Number(order?.discount || 0);
+
+    return Math.max(subtotalValue + serviceFeeAmount + deliveryFee - discount, 0);
+  }, [order, subtotalValue, serviceFeeAmount]);
 
   const paymentTotal = useMemo(() => {
     return payments.reduce((acc, payment) => {
@@ -582,10 +612,19 @@ export default function PedidoReciboPage() {
             <span className="text-neutral-500 dark:text-neutral-400">
               Subtotal
             </span>
-            <span className="font-medium">
-              {formatMoney(order.subtotal ?? itemsTotal)}
-            </span>
+            <span className="font-medium">{formatMoney(subtotalValue)}</span>
           </div>
+
+          {serviceFeePercent > 0 && (
+            <div className="flex justify-between gap-3">
+              <span className="text-neutral-500 dark:text-neutral-400">
+                Taxa de serviço ({formatPercent(serviceFeePercent)}%)
+              </span>
+              <span className="font-medium">
+                {formatMoney(serviceFeeAmount)}
+              </span>
+            </div>
+          )}
 
           <div className="flex justify-between gap-3">
             <span className="text-neutral-500 dark:text-neutral-400">
@@ -604,7 +643,9 @@ export default function PedidoReciboPage() {
           <div className="border-t border-dashed border-neutral-300 pt-3 dark:border-neutral-700">
             <div className="flex justify-between gap-3">
               <span className="text-sm font-bold">Total</span>
-              <span className="text-sm font-bold">{formatMoney(order.total)}</span>
+              <span className="text-sm font-bold">
+                {formatMoney(receiptTotal)}
+              </span>
             </div>
           </div>
         </section>
