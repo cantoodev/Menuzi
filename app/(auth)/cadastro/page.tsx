@@ -29,6 +29,16 @@ export default function CadastroPage() {
       .replace(/^-+|-+$/g, "");
   }
 
+  function generateUniqueSlug(value: string) {
+    const baseSlug = normalizeSlug(value);
+
+    if (!baseSlug) return "";
+
+    const randomSuffix = Math.random().toString(36).slice(2, 7);
+
+    return `${baseSlug}-${randomSuffix}`;
+  }
+
   async function handleRegister(e: React.FormEvent) {
     e.preventDefault();
 
@@ -51,15 +61,14 @@ export default function CadastroPage() {
       return;
     }
 
-    setLoading(true);
-
-    const companySlug = normalizeSlug(formattedCompanyName);
+    const companySlug = generateUniqueSlug(formattedCompanyName);
 
     if (!companySlug) {
       toast.warning("Informe um nome válido para o restaurante.");
-      setLoading(false);
       return;
     }
+
+    setLoading(true);
 
     const { data: authData, error: authError } = await supabase.auth.signUp({
       email: formattedEmail,
@@ -86,6 +95,7 @@ export default function CadastroPage() {
       return;
     }
 
+    const trialStartsAt = new Date();
     const trialEndsAt = new Date();
     trialEndsAt.setDate(trialEndsAt.getDate() + 10);
 
@@ -95,11 +105,14 @@ export default function CadastroPage() {
         name: formattedCompanyName,
         slug: companySlug,
         brand_color: "#f97316",
-        menu_theme: "light",
-        menu_layout: "list",
-        trial_start: new Date().toISOString(),
-        trial_ends_at: trialEndsAt.toISOString(),
+        menu_theme: "default",
+        menu_layout: "default",
+        plan_type: "basic",
         subscription_status: "trialing",
+        trial_starts_at: trialStartsAt.toISOString(),
+        trial_ends_at: trialEndsAt.toISOString(),
+        is_store_open: true,
+        average_preparation_time: 30,
       })
       .select("id")
       .single();
@@ -113,8 +126,8 @@ export default function CadastroPage() {
     const { error: profileError } = await supabase.from("profiles").insert({
       id: userId,
       company_id: companyData.id,
-      name: formattedOwnerName,
-      email: formattedEmail,
+      full_name: formattedOwnerName,
+      role: "owner",
     });
 
     if (profileError) {
