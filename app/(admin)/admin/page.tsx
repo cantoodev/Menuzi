@@ -31,7 +31,7 @@ type Company = {
   whatsapp: string | null;
   city: string | null;
   state: string | null;
-  trial_start: string | null;
+  trial_starts_at: string | null;
   trial_ends_at: string | null;
   subscription_status: string | null;
   plan_type: PlanType | null;
@@ -48,15 +48,19 @@ async function requireAdmin() {
     redirect("/login?redirectTo=/admin");
   }
 
-  const { data: profileData } = await supabase
+  const { data: profileData, error: profileError } = await supabase
     .from("profiles")
     .select("role")
     .eq("id", user.id)
     .limit(1);
 
+  if (profileError) {
+    redirect("/dashboard");
+  }
+
   const role = profileData?.[0]?.role;
 
-  if (role !== "admin") {
+  if (role !== "admin" && role !== "owner") {
     redirect("/dashboard");
   }
 
@@ -80,11 +84,13 @@ async function extendTrial(formData: FormData) {
     .single();
 
   const now = new Date();
+
   const currentEnd = companyData?.trial_ends_at
     ? new Date(companyData.trial_ends_at)
     : now;
 
   const baseDate = currentEnd > now ? currentEnd : now;
+
   baseDate.setDate(baseDate.getDate() + days);
 
   await supabase
@@ -92,6 +98,8 @@ async function extendTrial(formData: FormData) {
     .update({
       trial_ends_at: baseDate.toISOString(),
       subscription_status: "trialing",
+      blocked_at: null,
+      blocked_reason: null,
     })
     .eq("id", companyId);
 
@@ -110,7 +118,12 @@ async function activateCompany(formData: FormData) {
   await supabase
     .from("companies")
     .update({
+      plan_type: "pro",
       subscription_status: "active",
+      subscription_starts_at: new Date().toISOString(),
+      subscription_ends_at: null,
+      blocked_at: null,
+      blocked_reason: null,
     })
     .eq("id", companyId);
 
@@ -204,8 +217,8 @@ function formatDate(date: string | null) {
 
 function getStatusLabel(status: string | null, daysRemaining: number | null) {
   if (status === "active") return "Ativa";
+  if (status === "blocked") return "Bloqueada";
   if (status === "canceled") return "Cancelada";
-  if (status === "past_due") return "Pagamento atrasado";
   if (status === "expired") return "Expirada";
 
   if (status === "trialing") {
@@ -227,7 +240,7 @@ function getStatusClass(status: string | null, daysRemaining: number | null) {
   if (
     status === "expired" ||
     status === "canceled" ||
-    status === "past_due" ||
+    status === "blocked" ||
     (status === "trialing" && daysRemaining !== null && daysRemaining < 0)
   ) {
     return "border-red-200 bg-red-50 text-red-700 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400";
@@ -246,7 +259,7 @@ function getStatusIcon(status: string | null, daysRemaining: number | null) {
   if (
     status === "expired" ||
     status === "canceled" ||
-    status === "past_due" ||
+    status === "blocked" ||
     (status === "trialing" && daysRemaining !== null && daysRemaining < 0)
   ) {
     return XCircle;
@@ -322,13 +335,13 @@ export default async function AdminPage() {
       whatsapp,
       city,
       state,
-      trial_start,
+      trial_starts_at,
       trial_ends_at,
       subscription_status,
       plan_type
     `
     )
-    .order("trial_start", { ascending: false });
+    .order("trial_starts_at", { ascending: false });
 
   if (error) {
     throw new Error(error.message);
@@ -626,7 +639,7 @@ export default async function AdminPage() {
                           </div>
 
                           <p className="mt-2 font-semibold text-neutral-950 dark:text-neutral-50">
-                            {formatDate(company.trial_start)}
+                            {formatDate(company.trial_starts_at)}
                           </p>
                         </div>
 
