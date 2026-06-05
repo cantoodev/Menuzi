@@ -1,10 +1,20 @@
 import { NextResponse } from "next/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
+type CartPayloadOption = {
+  optionGroupId?: string | null;
+  groupId?: string | null;
+  optionItemId?: string | null;
+  itemId?: string | null;
+  quantity?: number | null;
+};
+
 type CartPayloadItem = {
   productId: string;
   quantity: number;
   notes?: string | null;
+  options?: CartPayloadOption[];
+  selectedOptions?: CartPayloadOption[];
 };
 
 type OrderType = "pickup" | "delivery";
@@ -15,6 +25,51 @@ type ProductRow = {
   name: string;
   price: number;
   active: boolean;
+};
+
+type ProductOptionGroupRow = {
+  id: string;
+  company_id: string;
+  product_id: string;
+  name: string;
+  description: string | null;
+  min_select: number;
+  max_select: number;
+  required: boolean;
+  active: boolean;
+  sort_order: number;
+};
+
+type ProductOptionItemRow = {
+  id: string;
+  company_id: string;
+  group_id: string;
+  name: string;
+  description: string | null;
+  price_delta: number;
+  active: boolean;
+  sort_order: number;
+};
+
+type NormalizedOption = {
+  optionGroupId: string;
+  optionItemId: string;
+  groupName: string;
+  optionName: string;
+  priceDelta: number;
+  quantity: number;
+};
+
+type NormalizedOrderItem = {
+  itemIndex: number;
+  product: ProductRow;
+  quantity: number;
+  baseUnitPrice: number;
+  optionsUnitTotal: number;
+  finalUnitPrice: number;
+  total: number;
+  notes: string | null;
+  options: NormalizedOption[];
 };
 
 type DeliveryRadiusRuleRow = {
@@ -32,6 +87,11 @@ type DeliveryRadiusRuleRow = {
 type OrderRow = {
   id: string;
   order_number: number;
+};
+
+type OrderItemRow = {
+  id: string;
+  product_id: string | null;
 };
 
 type CustomerRow = {
@@ -134,6 +194,221 @@ async function getDeliveryRuleByDistance(params: {
   return matchedRule || null;
 }
 
+function getPayloadOptions(item: CartPayloadItem) {
+  return item.options || item.selectedOptions || [];
+}
+
+function getPayloadOptionGroupId(option: CartPayloadOption) {
+  return String(option.optionGroupId || option.groupId || "");
+}
+
+function getPayloadOptionItemId(option: CartPayloadOption) {
+  return String(option.optionItemId || option.itemId || "");
+}
+
+function buildOptionsNotes(options: NormalizedOption[]) {
+  if (options.length === 0) return null;
+
+  const groupedOptions = options.reduce<Record<string, string[]>>(
+    (acc, option) => {
+      if (!acc[option.groupName]) {
+        acc[option.groupName] = [];
+      }
+
+      acc[option.groupName].push(
+        `${option.optionName}${
+          option.priceDelta > 0 ? ` + ${formatMoney(option.priceDelta)}` : ""
+        }`
+      );
+
+      return acc;
+    },
+    {}
+  );
+
+  return Object.entries(groupedOptions)
+    .map(([groupName, optionNames]) => {
+      return `${groupName}: ${optionNames.join(", ")}`;
+    })
+    .join(" | ");
+}
+
+function mergeItemNotes(notes: string | null, options: NormalizedOption[]) {
+  const optionsNotes = buildOptionsNotes(options);
+
+  if (notes && optionsNotes) {
+    return `${notes}\n${optionsNotes}`;
+  }
+
+  if (optionsNotes) {
+    return optionsNotes;
+  }
+
+  return notes;
+}
+
+async function loadProducts(params: {
+  supabase: SupabaseClient;
+  companyId: string;
+  productIds: string[];
+}) {
+  const uniqueProductIds = Array.from(new Set(params.productIds));
+
+  const { data, error } = await params.supabase
+    .from("products")
+    .select("id, company_id, name, price, active")
+    .eq("company_id", params.companyId)
+    .in("id", uniqueProductIds)
+    .eq("active", true);
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  const products = (data || []) as unknown as ProductRow[];
+
+  if (products.length !== uniqueProductIds.length) {
+    throw new Error("Algum produto do carrinho não está mais disponível.");
+  }
+
+  return products;
+}
+
+async function loadOptionGroupsAndItems(params: {
+  supabase: SupabaseClient;
+  companyId: string;
+  productIds: string[];
+}) {
+  const uniqueProductIds = Array.from(new Set(params.productIds));
+
+  const { data: groupsData, error: groupsError } = await params.supabase
+    .from("product_option_groups")
+    .select(
+      "id, company_id, product_id, name, description, min_select, max_select, required, active, sort_order"
+    )
+    .eq("company_id", params.companyId)
+    .in("product_id", uniqueProductIds)
+    .eq("active", true)
+    .order("sort_order", { ascending: true });
+
+  if (groupsError) {
+    throw new Error(groupsError.message);
+  }
+
+  const groups = (groupsData || []) as unknown as ProductOptionGroupRow[];
+  const groupIds = groups.map((group) => group.id);
+
+  if (groupIds.length === 0) {
+    return {
+      groups,
+      items: [] as ProductOptionItemRow[],
+    };
+  }
+
+  const { data: itemsData, error: itemsError } = await params.supabase
+    .from("product_option_items")
+    .select(
+      "id, company_id, group_id, name, description, price_delta, active, sort_order"
+    )
+    .eq("company_id", params.companyId)
+    .in("group_id", groupIds)
+    .eq("active", true)
+    .order("sort_order", { ascending: true });
+
+  if (itemsError) {
+    throw new Error(itemsError.message);
+  }
+
+  return {
+    groups,
+    items: (itemsData || []) as unknown as ProductOptionItemRow[],
+  };
+}
+
+function validateAndNormalizeItemOptions(params: {
+  payloadItem: CartPayloadItem;
+  product: ProductRow;
+  groups: ProductOptionGroupRow[];
+  optionItems: ProductOptionItemRow[];
+}) {
+  const productGroups = params.groups.filter((group) => {
+    return group.product_id === params.product.id;
+  });
+
+  const productGroupIds = new Set(productGroups.map((group) => group.id));
+
+  const productOptionItems = params.optionItems.filter((optionItem) => {
+    return productGroupIds.has(optionItem.group_id);
+  });
+
+  const groupMap = new Map(productGroups.map((group) => [group.id, group]));
+  const optionItemMap = new Map(
+    productOptionItems.map((optionItem) => [optionItem.id, optionItem])
+  );
+
+  const payloadOptions = getPayloadOptions(params.payloadItem);
+
+  const selectedOptions: NormalizedOption[] = [];
+
+  for (const payloadOption of payloadOptions) {
+    const optionGroupId = getPayloadOptionGroupId(payloadOption);
+    const optionItemId = getPayloadOptionItemId(payloadOption);
+
+    if (!optionGroupId || !optionItemId) {
+      continue;
+    }
+
+    const group = groupMap.get(optionGroupId);
+    const optionItem = optionItemMap.get(optionItemId);
+
+    if (!group || !optionItem) {
+      throw new Error(
+        `Acréscimo inválido para o produto ${params.product.name}.`
+      );
+    }
+
+    if (optionItem.group_id !== group.id) {
+      throw new Error(
+        `Acréscimo inválido para o grupo ${group.name}.`
+      );
+    }
+
+    const quantity = Math.max(Number(payloadOption.quantity || 1), 1);
+
+    selectedOptions.push({
+      optionGroupId: group.id,
+      optionItemId: optionItem.id,
+      groupName: group.name,
+      optionName: optionItem.name,
+      priceDelta: Number(optionItem.price_delta || 0),
+      quantity,
+    });
+  }
+
+  for (const group of productGroups) {
+    const selectedCount = selectedOptions
+      .filter((option) => option.optionGroupId === group.id)
+      .reduce((acc, option) => acc + Number(option.quantity || 1), 0);
+
+    const minSelect = Number(group.min_select || 0);
+    const maxSelect = Number(group.max_select || 0);
+    const requiredMinimum = group.required ? Math.max(minSelect, 1) : minSelect;
+
+    if (requiredMinimum > 0 && selectedCount < requiredMinimum) {
+      throw new Error(
+        `Selecione pelo menos ${requiredMinimum} opção(ões) em "${group.name}" para ${params.product.name}.`
+      );
+    }
+
+    if (maxSelect > 0 && selectedCount > maxSelect) {
+      throw new Error(
+        `Selecione no máximo ${maxSelect} opção(ões) em "${group.name}" para ${params.product.name}.`
+      );
+    }
+  }
+
+  return selectedOptions;
+}
 export async function POST(request: Request) {
   try {
     const supabase = getSupabaseAdmin();
@@ -243,49 +518,58 @@ export async function POST(request: Request) {
 
     const productIds = items.map((item) => item.productId);
 
-    const { data: productsData, error: productsError } = await supabase
-      .from("products")
-      .select("id, company_id, name, price, active")
-      .eq("company_id", companyId)
-      .in("id", productIds)
-      .eq("active", true);
-
-    if (productsError) {
-      return NextResponse.json(
-        { error: productsError.message },
-        { status: 400 }
-      );
-    }
-
-    const products = (productsData || []) as unknown as ProductRow[];
-
-    if (products.length !== productIds.length) {
-      return NextResponse.json(
-        { error: "Algum produto do carrinho não está mais disponível." },
-        { status: 400 }
-      );
-    }
-
-    const normalizedItems = items.map((item) => {
-      const product = products.find((currentProduct) => {
-        return currentProduct.id === item.productId;
-      });
-
-      if (!product) {
-        throw new Error("Produto não encontrado.");
-      }
-
-      const quantity = Math.max(Number(item.quantity || 1), 1);
-      const unitPrice = Number(product.price || 0);
-
-      return {
-        product,
-        quantity,
-        unitPrice,
-        total: unitPrice * quantity,
-        notes: item.notes?.trim() || null,
-      };
+    const products = await loadProducts({
+      supabase,
+      companyId,
+      productIds,
     });
+
+    const { groups, items: optionItems } = await loadOptionGroupsAndItems({
+      supabase,
+      companyId,
+      productIds,
+    });
+
+    const normalizedItems: NormalizedOrderItem[] = items.map(
+      (item, itemIndex) => {
+        const product = products.find((currentProduct) => {
+          return currentProduct.id === item.productId;
+        });
+
+        if (!product) {
+          throw new Error("Produto não encontrado.");
+        }
+
+        const quantity = Math.max(Number(item.quantity || 1), 1);
+        const baseUnitPrice = Number(product.price || 0);
+
+        const selectedOptions = validateAndNormalizeItemOptions({
+          payloadItem: item,
+          product,
+          groups,
+          optionItems,
+        });
+
+        const optionsUnitTotal = selectedOptions.reduce((acc, option) => {
+          return acc + Number(option.priceDelta || 0) * Number(option.quantity || 1);
+        }, 0);
+
+        const finalUnitPrice = baseUnitPrice + optionsUnitTotal;
+        const total = finalUnitPrice * quantity;
+
+        return {
+          itemIndex,
+          product,
+          quantity,
+          baseUnitPrice,
+          optionsUnitTotal,
+          finalUnitPrice,
+          total,
+          notes: item.notes?.trim() || null,
+          options: selectedOptions,
+        };
+      }
+    );
 
     const subtotal = normalizedItems.reduce((acc, item) => {
       return acc + item.total;
@@ -444,30 +728,75 @@ export async function POST(request: Request) {
 
     const order = orderData as unknown as OrderRow;
 
-    const orderItemsPayload = normalizedItems.map((item) => ({
-      order_id: order.id,
-      company_id: companyId,
-      product_id: item.product.id,
-      product_name: item.product.name,
-      quantity: item.quantity,
-      price: item.unitPrice,
-      unit_price: item.unitPrice,
-      total: item.total,
-      notes: item.notes,
-      send_to_kitchen: false,
-      kitchen_status: "pending",
-      canceled: false,
-    }));
+    const orderItemsPayload = normalizedItems.map((item) => {
+      const notesWithOptions = mergeItemNotes(item.notes, item.options);
 
-    const { error: orderItemsError } = await supabase
+      return {
+        order_id: order.id,
+        company_id: companyId,
+        product_id: item.product.id,
+        product_name: item.product.name,
+        quantity: item.quantity,
+        price: item.finalUnitPrice,
+        unit_price: item.finalUnitPrice,
+        total: item.total,
+        notes: notesWithOptions,
+        send_to_kitchen: false,
+        kitchen_status: "pending",
+        canceled: false,
+      };
+    });
+
+    const { data: orderItemsData, error: orderItemsError } = await supabase
       .from("order_items")
-      .insert(orderItemsPayload);
+      .insert(orderItemsPayload)
+      .select("id, product_id");
 
     if (orderItemsError) {
       return NextResponse.json(
         { error: orderItemsError.message },
         { status: 400 }
       );
+    }
+
+    const createdOrderItems = (orderItemsData || []) as unknown as OrderItemRow[];
+
+    if (createdOrderItems.length !== normalizedItems.length) {
+      return NextResponse.json(
+        { error: "Não foi possível criar todos os itens do pedido." },
+        { status: 400 }
+      );
+    }
+
+    const orderItemOptionsPayload = normalizedItems.flatMap((item, index) => {
+      const createdOrderItem = createdOrderItems[index];
+
+      if (!createdOrderItem) return [];
+
+      return item.options.map((option) => ({
+        company_id: companyId,
+        order_id: order.id,
+        order_item_id: createdOrderItem.id,
+        option_group_id: option.optionGroupId,
+        option_item_id: option.optionItemId,
+        group_name: option.groupName,
+        option_name: option.optionName,
+        price_delta: option.priceDelta,
+        quantity: item.quantity,
+      }));
+    });
+
+    if (orderItemOptionsPayload.length > 0) {
+      const { error: orderItemOptionsError } = await supabase
+        .from("order_item_options")
+        .insert(orderItemOptionsPayload);
+
+      if (orderItemOptionsError) {
+        return NextResponse.json(
+          { error: orderItemOptionsError.message },
+          { status: 400 }
+        );
+      }
     }
 
     return NextResponse.json({
@@ -481,6 +810,7 @@ export async function POST(request: Request) {
       delivery_estimated_time:
         orderType === "delivery" ? deliveryEstimatedTime : null,
       delivery_rule_id: orderType === "delivery" ? deliveryRuleId : null,
+      subtotal,
       total,
     });
   } catch (error) {

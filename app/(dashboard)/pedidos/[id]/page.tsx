@@ -63,6 +63,14 @@ type Payment = {
   amount: number;
 };
 
+type OrderItemOption = {
+  id: string;
+  group_name: string | null;
+  option_name: string;
+  price_delta: number | null;
+  quantity: number | null;
+};
+
 type OrderItem = {
   id: string;
   product_id: string | null;
@@ -77,6 +85,7 @@ type OrderItem = {
   canceled_at?: string | null;
   send_to_kitchen: boolean;
   kitchen_status: KitchenStatus;
+  order_item_options: OrderItemOption[] | null;
   products:
     | {
         name: string;
@@ -195,6 +204,13 @@ export default function PedidoDetalhesPage() {
           canceled_at,
           send_to_kitchen,
           kitchen_status,
+          order_item_options (
+            id,
+            group_name,
+            option_name,
+            price_delta,
+            quantity
+          ),
           products:product_id (
             name,
             description
@@ -297,6 +313,68 @@ export default function PedidoDetalhesPage() {
 
   function getItemTotal(item: OrderItem) {
     return Number(item.total ?? getItemPrice(item) * Number(item.quantity));
+  }
+
+  function getItemOptions(item: OrderItem) {
+    return item.order_item_options || [];
+  }
+
+  function getItemOptionsTotal(item: OrderItem) {
+    return getItemOptions(item).reduce((acc, option) => {
+      return (
+        acc +
+        Number(option.price_delta || 0) *
+          Number(option.quantity || 1) *
+          Number(item.quantity || 1)
+      );
+    }, 0);
+  }
+
+  function getOptionsNotesSummary(item: OrderItem) {
+    const options = getItemOptions(item);
+
+    if (options.length === 0) return null;
+
+    const groupedOptions = options.reduce<Record<string, string[]>>(
+      (acc, option) => {
+        const groupName = option.group_name || "Acréscimos";
+
+        if (!acc[groupName]) {
+          acc[groupName] = [];
+        }
+
+        acc[groupName].push(
+          `${option.option_name}${
+            Number(option.price_delta || 0) > 0
+              ? ` + ${formatMoney(option.price_delta)}`
+              : ""
+          }`
+        );
+
+        return acc;
+      },
+      {}
+    );
+
+    return Object.entries(groupedOptions)
+      .map(([groupName, optionNames]) => {
+        return `${groupName}: ${optionNames.join(", ")}`;
+      })
+      .join(" | ");
+  }
+
+  function getCleanItemNotes(item: OrderItem) {
+    if (!item.notes) return null;
+
+    const optionsSummary = getOptionsNotesSummary(item);
+
+    if (!optionsSummary) return item.notes;
+
+    return item.notes
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line && line !== optionsSummary)
+      .join("\n");
   }
 
   function getPaymentMethodLabel(method: string | null | undefined) {
@@ -884,9 +962,46 @@ export default function PedidoDetalhesPage() {
                             {getProductDescription(item)}
                           </p>
 
-                          {item.notes && (
-                            <p className="mt-1 text-xs text-orange-600 dark:text-orange-400">
-                              Obs: {item.notes}
+                          {getItemOptions(item).length > 0 && (
+                            <div className="mt-3 rounded-2xl border border-orange-200 bg-orange-50 p-3 dark:border-orange-500/20 dark:bg-orange-500/10">
+                              <p className="text-xs font-semibold uppercase tracking-wide text-orange-700 dark:text-orange-400">
+                                Acréscimos
+                              </p>
+
+                              <div className="mt-2 space-y-1">
+                                {getItemOptions(item).map((option) => (
+                                  <div
+                                    key={option.id}
+                                    className="flex items-center justify-between gap-3 text-xs text-orange-700 dark:text-orange-300"
+                                  >
+                                    <span>
+                                      + {option.option_name}
+                                      {Number(option.quantity || 1) > 1
+                                        ? ` x${option.quantity}`
+                                        : ""}
+                                    </span>
+
+                                    <span className="font-medium">
+                                      {Number(option.price_delta || 0) > 0
+                                        ? formatMoney(option.price_delta)
+                                        : "Incluso"}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+
+                              {getItemOptionsTotal(item) > 0 && (
+                                <div className="mt-2 flex items-center justify-between border-t border-orange-200 pt-2 text-xs font-semibold text-orange-700 dark:border-orange-500/20 dark:text-orange-300">
+                                  <span>Total dos acréscimos</span>
+                                  <span>{formatMoney(getItemOptionsTotal(item))}</span>
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {getCleanItemNotes(item) && (
+                            <p className="mt-2 whitespace-pre-line text-xs text-orange-600 dark:text-orange-400">
+                              Obs: {getCleanItemNotes(item)}
                             </p>
                           )}
 

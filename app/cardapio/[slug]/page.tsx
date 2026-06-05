@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import {
+  Check,
   CheckCircle2,
   Clock,
   Info,
@@ -67,13 +68,68 @@ type Product = {
     | null;
 };
 
+type ProductDailySpecial = {
+  id: string;
+  company_id: string;
+  product_id: string;
+  day_of_week: number;
+  title: string;
+  description: string | null;
+  active: boolean;
+  sort_order: number | null;
+};
+
+type OptionItem = {
+  id: string;
+  group_id: string;
+  name: string;
+  description: string | null;
+  price_delta: number;
+  active: boolean;
+  sort_order: number | null;
+};
+
+type OptionGroup = {
+  id: string;
+  product_id: string;
+  name: string;
+  description: string | null;
+  min_select: number;
+  max_select: number;
+  required: boolean;
+  active: boolean;
+  sort_order: number | null;
+  product_option_items: OptionItem[] | null;
+};
+
+type SelectedOption = {
+  groupId: string;
+  groupName: string;
+  optionItemId: string;
+  optionName: string;
+  priceDelta: number;
+  quantity: number;
+};
+
 type CartItem = {
+  cartId: string;
   product: Product;
   quantity: number;
   notes: string;
+  selectedOptions: SelectedOption[];
 };
 
 type OrderType = "pickup" | "delivery";
+
+const dayLabels = [
+  "Domingo",
+  "Segunda-feira",
+  "Terça-feira",
+  "Quarta-feira",
+  "Quinta-feira",
+  "Sexta-feira",
+  "Sábado",
+];
 
 export default function PublicMenuPage() {
   const supabase = createClient();
@@ -83,9 +139,16 @@ export default function PublicMenuPage() {
   const [company, setCompany] = useState<Company | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
+  const [optionGroups, setOptionGroups] = useState<OptionGroup[]>([]);
+  const [dailySpecials, setDailySpecials] = useState<ProductDailySpecial[]>([]);
 
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [search, setSearch] = useState("");
+
+  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [selectedOptions, setSelectedOptions] = useState<SelectedOption[]>([]);
+  const [selectedProductQuantity, setSelectedProductQuantity] = useState(1);
+  const [selectedProductNotes, setSelectedProductNotes] = useState("");
 
   const [cart, setCart] = useState<CartItem[]>([]);
   const [cartOpen, setCartOpen] = useState(false);
@@ -128,7 +191,7 @@ export default function PublicMenuPage() {
 
   const cartTotal = useMemo(() => {
     return cart.reduce((acc, item) => {
-      return acc + Number(item.product.price) * Number(item.quantity);
+      return acc + getCartItemTotal(item);
     }, 0);
   }, [cart]);
 
@@ -192,6 +255,8 @@ export default function PublicMenuPage() {
     await Promise.all([
       getCategories(currentCompany.id),
       getProducts(currentCompany.id),
+      getOptionGroups(currentCompany.id),
+      getDailySpecials(currentCompany.id),
     ]);
 
     setLoading(false);
@@ -244,6 +309,74 @@ export default function PublicMenuPage() {
     setProducts((data || []) as unknown as Product[]);
   }
 
+  async function getOptionGroups(companyId: string) {
+    const { data, error } = await supabase
+      .from("product_option_groups")
+      .select(
+        `
+        id,
+        product_id,
+        name,
+        description,
+        min_select,
+        max_select,
+        required,
+        active,
+        sort_order,
+        product_option_items (
+          id,
+          group_id,
+          name,
+          description,
+          price_delta,
+          active,
+          sort_order
+        )
+      `
+      )
+      .eq("company_id", companyId)
+      .eq("active", true)
+      .order("sort_order", { ascending: true });
+
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+
+    setOptionGroups((data || []) as unknown as OptionGroup[]);
+  }
+
+  async function getDailySpecials(companyId: string) {
+    const { data, error } = await supabase
+      .from("product_daily_specials")
+      .select(
+        "id, company_id, product_id, day_of_week, title, description, active, sort_order"
+      )
+      .eq("company_id", companyId)
+      .eq("active", true)
+      .order("day_of_week", { ascending: true });
+
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+
+    setDailySpecials((data || []) as ProductDailySpecial[]);
+  }
+
+  function getProductOptionGroups(productId: string) {
+    return optionGroups
+      .filter((group) => group.product_id === productId && group.active)
+      .map((group) => ({
+        ...group,
+        product_option_items: (group.product_option_items || [])
+          .filter((item) => item.active)
+          .sort((a, b) => Number(a.sort_order || 0) - Number(b.sort_order || 0)),
+      }))
+      .filter((group) => (group.product_option_items || []).length > 0)
+      .sort((a, b) => Number(a.sort_order || 0) - Number(b.sort_order || 0));
+  }
+
   function getCategoryName(product: Product) {
     if (!product.categories) return "Sem categoria";
 
@@ -259,6 +392,29 @@ export default function PublicMenuPage() {
       style: "currency",
       currency: "BRL",
     });
+  }
+
+  function getOptionsTotal(options: SelectedOption[]) {
+    return options.reduce((acc, option) => {
+      return acc + Number(option.priceDelta || 0) * Number(option.quantity || 1);
+    }, 0);
+  }
+
+  function getCartItemUnitTotal(item: CartItem) {
+    return Number(item.product.price || 0) + getOptionsTotal(item.selectedOptions);
+  }
+
+  function getCartItemTotal(item: CartItem) {
+    return getCartItemUnitTotal(item) * Number(item.quantity || 1);
+  }
+
+  function getSelectionKey(productId: string, options: SelectedOption[]) {
+    const optionKey = [...options]
+      .sort((a, b) => a.optionItemId.localeCompare(b.optionItemId))
+      .map((option) => `${option.optionItemId}:${option.quantity}`)
+      .join("|");
+
+    return `${productId}__${optionKey || "sem-acrescimos"}`;
   }
 
   function getMinutesFromTime(time: string) {
@@ -341,7 +497,149 @@ export default function PublicMenuPage() {
     setDeliveryRuleName(null);
   }
 
-  function addToCart(product: Product) {
+  function openProductModal(product: Product) {
+    if (!isCompanyOpen()) {
+      toast.warning("O estabelecimento está fechado no momento.");
+      return;
+    }
+
+    setCreatedOrderNumber(null);
+    setSelectedProduct(product);
+    setSelectedOptions([]);
+    setSelectedProductQuantity(1);
+    setSelectedProductNotes("");
+  }
+
+  function closeProductModal() {
+    setSelectedProduct(null);
+    setSelectedOptions([]);
+    setSelectedProductQuantity(1);
+    setSelectedProductNotes("");
+  }
+
+  function addSimpleProductToCart(product: Product) {
+    addConfiguredProductToCart(product, [], 1, "");
+  }
+
+  function handleProductClick(product: Product) {
+    const groups = getProductOptionGroups(product.id);
+
+    if (groups.length > 0) {
+      openProductModal(product);
+      return;
+    }
+
+    if (!isCompanyOpen()) {
+      toast.warning("O estabelecimento está fechado no momento.");
+      return;
+    }
+
+    addSimpleProductToCart(product);
+    toast.success(`${product.name} adicionado ao carrinho.`);
+  }
+
+  function toggleOption(group: OptionGroup, option: OptionItem) {
+    const groupOptions = selectedOptions.filter(
+      (selectedOption) => selectedOption.groupId === group.id
+    );
+
+    const alreadySelected = groupOptions.some(
+      (selectedOption) => selectedOption.optionItemId === option.id
+    );
+
+    if (alreadySelected) {
+      setSelectedOptions((currentOptions) =>
+        currentOptions.filter(
+          (selectedOption) => selectedOption.optionItemId !== option.id
+        )
+      );
+      return;
+    }
+
+    if (Number(group.max_select || 1) <= 1) {
+      setSelectedOptions((currentOptions) => [
+        ...currentOptions.filter(
+          (selectedOption) => selectedOption.groupId !== group.id
+        ),
+        {
+          groupId: group.id,
+          groupName: group.name,
+          optionItemId: option.id,
+          optionName: option.name,
+          priceDelta: Number(option.price_delta || 0),
+          quantity: 1,
+        },
+      ]);
+      return;
+    }
+
+    if (groupOptions.length >= Number(group.max_select || 1)) {
+      toast.warning(`Você pode selecionar até ${group.max_select} opção(ões).`);
+      return;
+    }
+
+    setSelectedOptions((currentOptions) => [
+      ...currentOptions,
+      {
+        groupId: group.id,
+        groupName: group.name,
+        optionItemId: option.id,
+        optionName: option.name,
+        priceDelta: Number(option.price_delta || 0),
+        quantity: 1,
+      },
+    ]);
+  }
+
+  function validateSelectedOptions(product: Product) {
+    const groups = getProductOptionGroups(product.id);
+
+    for (const group of groups) {
+      const selectedCount = selectedOptions.filter(
+        (option) => option.groupId === group.id
+      ).length;
+
+      const minSelect = Number(group.min_select || 0);
+      const maxSelect = Number(group.max_select || 1);
+
+      if ((group.required || minSelect > 0) && selectedCount < minSelect) {
+        toast.warning(
+          `Selecione pelo menos ${minSelect} opção(ões) em ${group.name}.`
+        );
+        return false;
+      }
+
+      if (selectedCount > maxSelect) {
+        toast.warning(`Selecione no máximo ${maxSelect} opção(ões) em ${group.name}.`);
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  function handleAddConfiguredProduct() {
+    if (!selectedProduct) return;
+
+    if (!validateSelectedOptions(selectedProduct)) return;
+
+    addConfiguredProductToCart(
+      selectedProduct,
+      selectedOptions,
+      selectedProductQuantity,
+      selectedProductNotes
+    );
+
+    toast.success(`${selectedProduct.name} adicionado ao carrinho.`);
+    closeProductModal();
+  }
+
+  function addConfiguredProductToCart(
+    product: Product,
+    options: SelectedOption[],
+    quantity: number,
+    notes: string
+  ) {
     if (!isCompanyOpen()) {
       toast.warning("O estabelecimento está fechado no momento.");
       return;
@@ -349,18 +647,19 @@ export default function PublicMenuPage() {
 
     setCreatedOrderNumber(null);
 
+    const cartId = getSelectionKey(product.id, options);
+
     setCart((currentCart) => {
-      const itemExists = currentCart.find(
-        (item) => item.product.id === product.id
-      );
+      const itemExists = currentCart.find((item) => item.cartId === cartId);
 
       if (itemExists) {
         return currentCart.map((item) => {
-          if (item.product.id !== product.id) return item;
+          if (item.cartId !== cartId) return item;
 
           return {
             ...item,
-            quantity: item.quantity + 1,
+            quantity: item.quantity + quantity,
+            notes: notes || item.notes,
           };
         });
       }
@@ -368,19 +667,21 @@ export default function PublicMenuPage() {
       return [
         ...currentCart,
         {
+          cartId,
           product,
-          quantity: 1,
-          notes: "",
+          quantity,
+          notes,
+          selectedOptions: options,
         },
       ];
     });
   }
 
-  function decreaseCartItem(productId: string) {
+  function decreaseCartItem(cartId: string) {
     setCart((currentCart) => {
       return currentCart
         .map((item) => {
-          if (item.product.id !== productId) return item;
+          if (item.cartId !== cartId) return item;
 
           return {
             ...item,
@@ -391,7 +692,7 @@ export default function PublicMenuPage() {
     });
   }
 
-  function increaseCartItem(productId: string) {
+  function increaseCartItem(cartId: string) {
     if (!isCompanyOpen()) {
       toast.warning("O estabelecimento está fechado no momento.");
       return;
@@ -399,7 +700,7 @@ export default function PublicMenuPage() {
 
     setCart((currentCart) =>
       currentCart.map((item) => {
-        if (item.product.id !== productId) return item;
+        if (item.cartId !== cartId) return item;
 
         return {
           ...item,
@@ -409,16 +710,16 @@ export default function PublicMenuPage() {
     );
   }
 
-  function removeCartItem(productId: string) {
+  function removeCartItem(cartId: string) {
     setCart((currentCart) =>
-      currentCart.filter((item) => item.product.id !== productId)
+      currentCart.filter((item) => item.cartId !== cartId)
     );
   }
 
-  function updateCartItemNotes(productId: string, notes: string) {
+  function updateCartItemNotes(cartId: string, notes: string) {
     setCart((currentCart) =>
       currentCart.map((item) => {
-        if (item.product.id !== productId) return item;
+        if (item.cartId !== cartId) return item;
 
         return {
           ...item,
@@ -603,6 +904,15 @@ export default function PublicMenuPage() {
           productId: item.product.id,
           quantity: item.quantity,
           notes: item.notes,
+          unitPrice: getCartItemUnitTotal(item),
+          options: item.selectedOptions.map((option) => ({
+            optionGroupId: option.groupId,
+            optionItemId: option.optionItemId,
+            groupName: option.groupName,
+            optionName: option.optionName,
+            priceDelta: option.priceDelta,
+            quantity: option.quantity,
+          })),
         })),
       }),
     });
@@ -661,9 +971,33 @@ export default function PublicMenuPage() {
     });
   }, [products, selectedCategory, search]);
 
+  const currentDailySpecial = useMemo(() => {
+    const currentDay = new Date().getDay();
+
+    const special = dailySpecials
+      .filter((item) => Number(item.day_of_week) === currentDay)
+      .sort((a, b) => Number(a.sort_order || 0) - Number(b.sort_order || 0))[0];
+
+    if (!special) return null;
+
+    const product = products.find(
+      (currentProduct) => currentProduct.id === special.product_id
+    );
+
+    if (!product) return null;
+
+    return {
+      ...special,
+      product,
+      dayLabel: dayLabels[currentDay],
+    };
+  }, [dailySpecials, products]);
+
   const featuredProducts = useMemo(() => {
-    return products.slice(0, 6);
-  }, [products]);
+    return products
+      .filter((product) => product.id !== currentDailySpecial?.product.id)
+      .slice(0, 6);
+  }, [products, currentDailySpecial]);
 
   const groupedProducts = useMemo(() => {
     return categories
@@ -677,6 +1011,14 @@ export default function PublicMenuPage() {
   }, [categories, filteredProducts]);
 
   const preparationTimeLabel = getPreparationTimeLabel();
+  const selectedProductGroups = selectedProduct
+    ? getProductOptionGroups(selectedProduct.id)
+    : [];
+  const selectedProductOptionsTotal = getOptionsTotal(selectedOptions);
+  const selectedProductUnitTotal = selectedProduct
+    ? Number(selectedProduct.price || 0) + selectedProductOptionsTotal
+    : 0;
+  const selectedProductTotal = selectedProductUnitTotal * selectedProductQuantity;
 
   if (loading) {
     return (
@@ -945,6 +1287,71 @@ export default function PublicMenuPage() {
             </div>
           </div>
 
+          {currentDailySpecial && selectedCategory === "all" && !search && (
+            <div className="mt-7 overflow-hidden rounded-[2rem] border border-orange-200 bg-gradient-to-br from-orange-500 to-orange-600 p-1 shadow-xl shadow-orange-500/20 dark:border-orange-500/20">
+              <div className="rounded-[1.75rem] bg-white/95 p-5 dark:bg-neutral-950/95">
+                <div className="grid gap-5 lg:grid-cols-[1.15fr_0.85fr] lg:items-center">
+                  <div>
+                    <div className="inline-flex items-center gap-2 rounded-full bg-orange-50 px-4 py-2 text-xs font-bold uppercase tracking-wide text-orange-700 ring-1 ring-orange-100 dark:bg-orange-500/10 dark:text-orange-300 dark:ring-orange-500/20">
+                      <Sparkles className="h-4 w-4" />
+                      {currentDailySpecial.title || "Prato do Dia"}
+                    </div>
+
+                    <h2 className="mt-4 text-3xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
+                      {currentDailySpecial.product.name}
+                    </h2>
+
+                    <p className="mt-2 text-sm font-medium text-orange-600 dark:text-orange-400">
+                      Especial de {currentDailySpecial.dayLabel}
+                    </p>
+
+                    <p className="mt-3 max-w-2xl text-sm leading-6 text-neutral-600 dark:text-neutral-300">
+                      {currentDailySpecial.description ||
+                        currentDailySpecial.product.description ||
+                        "Produto destacado automaticamente no cardápio de hoje."}
+                    </p>
+
+                    <div className="mt-5 flex flex-wrap items-center gap-3">
+                      <span className="text-2xl font-bold text-orange-600 dark:text-orange-400">
+                        {formatMoney(currentDailySpecial.product.price)}
+                      </span>
+
+                      {getProductOptionGroups(currentDailySpecial.product.id).length > 0 && (
+                        <span className="rounded-full bg-neutral-100 px-3 py-1 text-xs font-semibold text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
+                          Personalizável
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="overflow-hidden rounded-[1.5rem] bg-neutral-100 dark:bg-neutral-900">
+                    {currentDailySpecial.product.image_url ? (
+                      <img
+                        src={currentDailySpecial.product.image_url}
+                        alt={currentDailySpecial.product.name}
+                        className="h-64 w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-64 w-full items-center justify-center bg-[radial-gradient(circle_at_30%_20%,rgba(249,115,22,0.35),transparent_35%),linear-gradient(135deg,#171717,#404040)]">
+                        <ShoppingBag className="h-14 w-14 text-white/70" />
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleProductClick(currentDailySpecial.product)}
+                  disabled={!openNow}
+                  className="mt-5 inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-orange-500 px-4 text-sm font-bold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+                >
+                  {openNow ? "Adicionar prato do dia" : "Loja fechada"}
+                  <ShoppingBag className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {featuredProducts.length > 0 &&
             selectedCategory === "all" &&
             !search && (
@@ -971,9 +1378,10 @@ export default function PublicMenuPage() {
                       key={product.id}
                       product={product}
                       index={index}
-                      onAdd={() => addToCart(product)}
+                      onAdd={() => handleProductClick(product)}
                       formatMoney={formatMoney}
                       disabled={!openNow}
+                      hasOptions={getProductOptionGroups(product.id).length > 0}
                     />
                   ))}
                 </div>
@@ -1041,10 +1449,11 @@ export default function PublicMenuPage() {
                         <ProductCard
                           key={product.id}
                           product={product}
-                          onAdd={() => addToCart(product)}
+                          onAdd={() => handleProductClick(product)}
                           formatMoney={formatMoney}
                           getCategoryName={getCategoryName}
                           disabled={!openNow}
+                          hasOptions={getProductOptionGroups(product.id).length > 0}
                         />
                       ))}
                     </div>
@@ -1057,10 +1466,11 @@ export default function PublicMenuPage() {
                   <ProductCard
                     key={product.id}
                     product={product}
-                    onAdd={() => addToCart(product)}
+                    onAdd={() => handleProductClick(product)}
                     formatMoney={formatMoney}
                     getCategoryName={getCategoryName}
                     disabled={!openNow}
+                    hasOptions={getProductOptionGroups(product.id).length > 0}
                   />
                 ))}
               </div>
@@ -1081,6 +1491,214 @@ export default function PublicMenuPage() {
 
           <span className="text-sm font-bold">{formatMoney(cartTotal)}</span>
         </button>
+      )}
+
+      {selectedProduct && (
+        <div className="fixed inset-0 z-50">
+          <div
+            onClick={closeProductModal}
+            className="absolute inset-0 bg-black/50 backdrop-blur-sm"
+          />
+
+          <div className="absolute inset-x-0 bottom-0 mx-auto max-h-[92vh] w-full max-w-2xl overflow-hidden rounded-t-[2rem] bg-white shadow-2xl dark:bg-neutral-950 sm:bottom-6 sm:rounded-[2rem]">
+            <div className="max-h-[92vh] overflow-y-auto">
+              <div className="relative h-48 bg-neutral-200 dark:bg-neutral-900">
+                {selectedProduct.image_url ? (
+                  <img
+                    src={selectedProduct.image_url}
+                    alt={selectedProduct.name}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_30%_20%,rgba(249,115,22,0.35),transparent_35%),linear-gradient(135deg,#171717,#404040)]">
+                    <ShoppingBag className="h-12 w-12 text-white/70" />
+                  </div>
+                )}
+
+                <button
+                  onClick={closeProductModal}
+                  className="absolute right-4 top-4 flex h-10 w-10 items-center justify-center rounded-2xl bg-white/90 text-neutral-700 shadow-lg backdrop-blur transition hover:bg-white dark:bg-neutral-950/90 dark:text-neutral-300"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              <div className="p-5">
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <p className="text-xs font-semibold text-orange-600 dark:text-orange-400">
+                      {getCategoryName(selectedProduct)}
+                    </p>
+
+                    <h3 className="mt-1 text-2xl font-bold tracking-tight">
+                      {selectedProduct.name}
+                    </h3>
+
+                    {selectedProduct.description && (
+                      <p className="mt-2 text-sm leading-6 text-neutral-500 dark:text-neutral-400">
+                        {selectedProduct.description}
+                      </p>
+                    )}
+                  </div>
+
+                  <p className="shrink-0 text-lg font-bold text-orange-600 dark:text-orange-400">
+                    {formatMoney(selectedProduct.price)}
+                  </p>
+                </div>
+
+                <div className="mt-5 space-y-4">
+                  {selectedProductGroups.map((group) => {
+                    const currentGroupOptions = selectedOptions.filter(
+                      (option) => option.groupId === group.id
+                    );
+                    const minSelect = Number(group.min_select || 0);
+                    const maxSelect = Number(group.max_select || 1);
+
+                    return (
+                      <div
+                        key={group.id}
+                        className="rounded-3xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-900"
+                      >
+                        <div className="mb-3 flex items-start justify-between gap-3">
+                          <div>
+                            <h4 className="font-semibold">{group.name}</h4>
+
+                            {group.description && (
+                              <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
+                                {group.description}
+                              </p>
+                            )}
+                          </div>
+
+                          <span className="shrink-0 rounded-full bg-white px-3 py-1 text-xs font-semibold text-neutral-500 ring-1 ring-neutral-200 dark:bg-neutral-950 dark:ring-neutral-800">
+                            {minSelect > 0 ? `mín. ${minSelect}` : "opcional"} • máx. {maxSelect}
+                          </span>
+                        </div>
+
+                        <div className="space-y-2">
+                          {(group.product_option_items || []).map((option) => {
+                            const isSelected = currentGroupOptions.some(
+                              (selectedOption) =>
+                                selectedOption.optionItemId === option.id
+                            );
+
+                            return (
+                              <button
+                                key={option.id}
+                                type="button"
+                                onClick={() => toggleOption(group, option)}
+                                className={`flex w-full items-center justify-between gap-3 rounded-2xl border p-3 text-left transition ${
+                                  isSelected
+                                    ? "border-orange-300 bg-orange-50 dark:border-orange-500/30 dark:bg-orange-500/10"
+                                    : "border-neutral-200 bg-white hover:border-orange-200 hover:bg-orange-50 dark:border-neutral-800 dark:bg-neutral-950 dark:hover:border-orange-500/20"
+                                }`}
+                              >
+                                <div className="flex items-center gap-3">
+                                  <span
+                                    className={`flex h-6 w-6 items-center justify-center rounded-lg border ${
+                                      isSelected
+                                        ? "border-orange-500 bg-orange-500 text-white"
+                                        : "border-neutral-300 bg-white text-transparent dark:border-neutral-700 dark:bg-neutral-900"
+                                    }`}
+                                  >
+                                    <Check className="h-4 w-4" />
+                                  </span>
+
+                                  <div>
+                                    <p className="text-sm font-semibold">
+                                      {option.name}
+                                    </p>
+
+                                    {option.description && (
+                                      <p className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
+                                        {option.description}
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <span className="text-sm font-semibold text-orange-600 dark:text-orange-400">
+                                  {Number(option.price_delta || 0) > 0
+                                    ? `+ ${formatMoney(option.price_delta)}`
+                                    : "Grátis"}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="mt-5 rounded-3xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-900">
+                  <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                    Observação
+                  </label>
+
+                  <textarea
+                    placeholder="Ex: sem açúcar, sem cebola, ponto da carne..."
+                    value={selectedProductNotes}
+                    onChange={(e) => setSelectedProductNotes(e.target.value)}
+                    rows={2}
+                    className="w-full resize-none rounded-2xl border border-neutral-300 bg-white px-3 py-2 text-sm outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950"
+                  />
+                </div>
+
+                <div className="mt-5 flex items-center justify-between gap-4 rounded-3xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-950">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedProductQuantity((currentValue) =>
+                          Math.max(currentValue - 1, 1)
+                        )
+                      }
+                      className="flex h-10 w-10 items-center justify-center rounded-2xl border border-neutral-300 transition hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-800"
+                    >
+                      <Minus className="h-4 w-4" />
+                    </button>
+
+                    <span className="min-w-8 text-center font-bold">
+                      {selectedProductQuantity}
+                    </span>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedProductQuantity((currentValue) =>
+                          currentValue + 1
+                        )
+                      }
+                      className="flex h-10 w-10 items-center justify-center rounded-2xl border border-neutral-300 transition hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-800"
+                    >
+                      <Plus className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  <div className="text-right">
+                    <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                      Total do item
+                    </p>
+
+                    <p className="text-xl font-bold text-orange-600 dark:text-orange-400">
+                      {formatMoney(selectedProductTotal)}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleAddConfiguredProduct}
+                  className="mt-5 inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-orange-500 px-4 text-sm font-bold text-white transition hover:bg-orange-600"
+                >
+                  Adicionar ao carrinho
+                  <ShoppingBag className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {cartOpen && (
@@ -1122,7 +1740,7 @@ export default function PublicMenuPage() {
               ) : (
                 cart.map((item) => (
                   <div
-                    key={item.product.id}
+                    key={item.cartId}
                     className="rounded-3xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-900"
                   >
                     <div className="flex items-start justify-between gap-4">
@@ -1130,12 +1748,25 @@ export default function PublicMenuPage() {
                         <h4 className="font-semibold">{item.product.name}</h4>
 
                         <p className="mt-1 text-sm text-orange-600 dark:text-orange-400">
-                          {formatMoney(item.product.price)}
+                          {formatMoney(getCartItemUnitTotal(item))}
                         </p>
+
+                        {item.selectedOptions.length > 0 && (
+                          <div className="mt-2 space-y-1 text-xs text-neutral-500 dark:text-neutral-400">
+                            {item.selectedOptions.map((option) => (
+                              <p key={option.optionItemId}>
+                                + {option.optionName}
+                                {option.priceDelta > 0
+                                  ? ` (${formatMoney(option.priceDelta)})`
+                                  : ""}
+                              </p>
+                            ))}
+                          </div>
+                        )}
                       </div>
 
                       <button
-                        onClick={() => removeCartItem(item.product.id)}
+                        onClick={() => removeCartItem(item.cartId)}
                         className="flex h-8 w-8 items-center justify-center rounded-xl text-red-500 transition hover:bg-red-50 dark:hover:bg-red-500/10"
                       >
                         <X className="h-4 w-4" />
@@ -1145,7 +1776,7 @@ export default function PublicMenuPage() {
                     <div className="mt-4 flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <button
-                          onClick={() => decreaseCartItem(item.product.id)}
+                          onClick={() => decreaseCartItem(item.cartId)}
                           className="flex h-9 w-9 items-center justify-center rounded-xl border border-neutral-300 bg-white transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:hover:bg-neutral-800"
                         >
                           <Minus className="h-4 w-4" />
@@ -1156,7 +1787,7 @@ export default function PublicMenuPage() {
                         </span>
 
                         <button
-                          onClick={() => increaseCartItem(item.product.id)}
+                          onClick={() => increaseCartItem(item.cartId)}
                           disabled={!openNow}
                           className="flex h-9 w-9 items-center justify-center rounded-xl border border-neutral-300 bg-white transition hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-neutral-700 dark:bg-neutral-950 dark:hover:bg-neutral-800"
                         >
@@ -1165,7 +1796,7 @@ export default function PublicMenuPage() {
                       </div>
 
                       <p className="font-bold text-neutral-950 dark:text-neutral-50">
-                        {formatMoney(item.product.price * item.quantity)}
+                        {formatMoney(getCartItemTotal(item))}
                       </p>
                     </div>
 
@@ -1173,7 +1804,7 @@ export default function PublicMenuPage() {
                       placeholder="Observação. Ex: sem cebola, sem molho..."
                       value={item.notes}
                       onChange={(e) =>
-                        updateCartItemNotes(item.product.id, e.target.value)
+                        updateCartItemNotes(item.cartId, e.target.value)
                       }
                       rows={2}
                       className="mt-4 w-full resize-none rounded-2xl border border-neutral-300 bg-white px-3 py-2 text-sm outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950"
@@ -1714,12 +2345,14 @@ function FeaturedProductCard({
   onAdd,
   formatMoney,
   disabled,
+  hasOptions,
 }: {
   product: Product;
   index: number;
   onAdd: () => void;
   formatMoney: (value: number | null | undefined) => string;
   disabled?: boolean;
+  hasOptions?: boolean;
 }) {
   return (
     <div className="group overflow-hidden rounded-3xl border border-neutral-200 bg-white shadow-sm transition hover:-translate-y-1 hover:shadow-xl dark:border-neutral-800 dark:bg-neutral-900">
@@ -1739,6 +2372,12 @@ function FeaturedProductCard({
         <div className="absolute left-3 top-3 rounded-full bg-white/90 px-3 py-1 text-xs font-bold text-orange-600 backdrop-blur">
           {index === 0 ? "Mais vendido" : "Destaque"}
         </div>
+
+        {hasOptions && (
+          <div className="absolute bottom-3 left-3 rounded-full bg-neutral-950/80 px-3 py-1 text-xs font-semibold text-white backdrop-blur">
+            Personalizável
+          </div>
+        )}
       </div>
 
       <div className="p-4">
@@ -1782,16 +2421,18 @@ function ProductCard({
   formatMoney,
   getCategoryName,
   disabled,
+  hasOptions,
 }: {
   product: Product;
   onAdd: () => void;
   formatMoney: (value: number | null | undefined) => string;
   getCategoryName: (product: Product) => string;
   disabled?: boolean;
+  hasOptions?: boolean;
 }) {
   return (
     <div className="group grid grid-cols-[104px_1fr] gap-4 rounded-3xl border border-neutral-200 bg-white p-3 shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg dark:border-neutral-800 dark:bg-neutral-900 sm:grid-cols-[132px_1fr]">
-      <div className="h-28 overflow-hidden rounded-2xl bg-neutral-200 dark:bg-neutral-800 sm:h-32">
+      <div className="relative h-28 overflow-hidden rounded-2xl bg-neutral-200 dark:bg-neutral-800 sm:h-32">
         {product.image_url ? (
           <img
             src={product.image_url}
@@ -1802,6 +2443,12 @@ function ProductCard({
           <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_30%_20%,rgba(249,115,22,0.35),transparent_35%),linear-gradient(135deg,#171717,#404040)]">
             <ShoppingBag className="h-8 w-8 text-white/70" />
           </div>
+        )}
+
+        {hasOptions && (
+          <span className="absolute bottom-2 left-2 rounded-full bg-neutral-950/80 px-2.5 py-1 text-[10px] font-semibold text-white backdrop-blur">
+            Personalizar
+          </span>
         )}
       </div>
 

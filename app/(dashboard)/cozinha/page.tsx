@@ -69,6 +69,14 @@ type Product = {
   active: boolean;
 };
 
+type OrderItemOption = {
+  id: string;
+  group_name: string | null;
+  option_name: string;
+  price_delta: number | null;
+  quantity: number | null;
+};
+
 type OrderItem = {
   id: string;
   order_id: string;
@@ -82,6 +90,7 @@ type OrderItem = {
   send_to_kitchen: boolean;
   kitchen_status: KitchenStatus;
   created_at: string;
+  order_item_options?: OrderItemOption[] | null;
 };
 
 type Order = {
@@ -284,7 +293,14 @@ export default function CozinhaPage() {
           notes,
           send_to_kitchen,
           kitchen_status,
-          created_at
+          created_at,
+          order_item_options (
+            id,
+            group_name,
+            option_name,
+            price_delta,
+            quantity
+          )
         )
       `
       )
@@ -630,9 +646,20 @@ export default function CozinhaPage() {
       const customer = order.customer_name?.toLowerCase() || "";
       const table = order.table_name?.toLowerCase() || "";
 
-      const itemMatch = order.order_items.some((item) =>
-        item.product_name.toLowerCase().includes(normalizedSearch)
-      );
+      const itemMatch = order.order_items.some((item) => {
+        const productMatch = item.product_name
+          .toLowerCase()
+          .includes(normalizedSearch);
+
+        const optionsMatch = (item.order_item_options || []).some((option) => {
+          return (
+            option.option_name.toLowerCase().includes(normalizedSearch) ||
+            option.group_name?.toLowerCase().includes(normalizedSearch)
+          );
+        });
+
+        return productMatch || optionsMatch;
+      });
 
       return (
         orderNumber.includes(normalizedSearch) ||
@@ -713,7 +740,7 @@ export default function CozinhaPage() {
       <div className="mb-6 flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
         <PageHeader
           title="Cozinha / KDS"
-          description="Pedidos centralizados do sistema, organizados em um painel estilo Kanban."
+          description="Acompanhe preparo, adicionais, observações e status dos pedidos em tempo real."
         />
 
         <button
@@ -722,7 +749,7 @@ export default function CozinhaPage() {
             clearForm();
             setCreateOrderModalOpen(true);
           }}
-          className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600"
+          className="inline-flex h-11 items-center justify-center gap-2 rounded-2xl bg-orange-500 px-5 text-sm font-semibold text-white shadow-lg shadow-orange-500/20 transition hover:-translate-y-0.5 hover:bg-orange-600"
         >
           <Plus className="h-4 w-4" />
           Novo pedido
@@ -736,7 +763,7 @@ export default function CozinhaPage() {
           return (
             <div
               key={stat.title}
-              className="rounded-2xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900"
+              className="rounded-3xl border border-neutral-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg dark:border-neutral-800 dark:bg-neutral-900"
             >
               <div className="flex items-start justify-between gap-4">
                 <div>
@@ -750,7 +777,7 @@ export default function CozinhaPage() {
                 </div>
 
                 <div
-                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${stat.bg}`}
+                  className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${stat.bg}`}
                 >
                   <Icon className={`h-5 w-5 ${stat.color}`} />
                 </div>
@@ -765,7 +792,7 @@ export default function CozinhaPage() {
           title="Painel da cozinha"
           description="Arraste os pedidos entre as colunas para alterar o status."
         >
-          <div className="mb-5 flex items-center gap-3 rounded-xl border border-neutral-300 bg-white px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950">
+          <div className="mb-5 flex min-h-12 items-center gap-3 rounded-2xl border border-neutral-200 bg-white px-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-950">
             <Search className="h-4 w-4 text-neutral-400" />
 
             <input
@@ -1090,7 +1117,7 @@ function KitchenColumn({
   return (
     <div
       ref={setNodeRef}
-      className={`min-h-[520px] rounded-2xl border p-4 transition ${
+      className={`min-h-[560px] rounded-3xl border p-4 transition ${
         isOver
           ? "border-orange-300 bg-orange-50 dark:border-orange-500/40 dark:bg-orange-500/10"
           : "border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-950"
@@ -1121,7 +1148,7 @@ function KitchenColumn({
         strategy={verticalListSortingStrategy}
       >
         {column.orders.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-neutral-300 bg-white p-6 text-center dark:border-neutral-700 dark:bg-neutral-900">
+          <div className="rounded-3xl border border-dashed border-neutral-300 bg-white p-8 text-center dark:border-neutral-700 dark:bg-neutral-900">
             <p className="text-sm font-medium text-neutral-500 dark:text-neutral-400">
               Solte pedidos aqui.
             </p>
@@ -1237,11 +1264,11 @@ function KitchenOrderCard({
 
   return (
     <div
-      className={`rounded-2xl border border-neutral-200 bg-white p-4 shadow-sm transition dark:border-neutral-800 dark:bg-neutral-900 ${
+      className={`rounded-3xl border border-neutral-200 bg-white p-4 shadow-sm transition hover:shadow-lg dark:border-neutral-800 dark:bg-neutral-900 ${
         isOverlay ? "w-80 shadow-2xl" : "cursor-grab active:cursor-grabbing"
       }`}
     >
-      <div className="mb-3 flex items-center justify-between gap-3 rounded-xl bg-neutral-50 px-3 py-2 dark:bg-neutral-950">
+      <div className="mb-3 flex items-center justify-between gap-3 rounded-2xl bg-neutral-50 px-3 py-2 dark:bg-neutral-950">
         <div className="flex items-center gap-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">
           <GripVertical className="h-4 w-4" />
           Arraste para mover
@@ -1284,24 +1311,59 @@ function KitchenOrderCard({
       <div className="mt-4 space-y-2">
         {order.order_items
           .filter((item) => item.send_to_kitchen && item.kitchen_status !== "canceled")
-          .map((item) => (
-            <div
-              key={item.id}
-              className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-950"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <p className="text-sm font-semibold text-neutral-950 dark:text-neutral-50">
-                  {item.quantity}x {item.product_name}
-                </p>
-              </div>
+          .map((item) => {
+            const itemOptions = item.order_item_options || [];
 
-              {item.notes && (
-                <p className="mt-1 text-xs leading-5 text-orange-600 dark:text-orange-400">
-                  Obs: {item.notes}
-                </p>
-              )}
-            </div>
-          ))}
+            return (
+              <div
+                key={item.id}
+                className="rounded-2xl border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-950"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <p className="text-sm font-semibold text-neutral-950 dark:text-neutral-50">
+                    {item.quantity}x {item.product_name}
+                  </p>
+                </div>
+
+                {itemOptions.length > 0 && (
+                  <div className="mt-3 rounded-xl border border-orange-200 bg-orange-50 p-3 dark:border-orange-500/20 dark:bg-orange-500/10">
+                    <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-orange-700 dark:text-orange-400">
+                      Acréscimos
+                    </p>
+
+                    <div className="space-y-1">
+                      {itemOptions.map((option) => (
+                        <div
+                          key={option.id}
+                          className="flex items-center justify-between gap-3 text-xs text-orange-700 dark:text-orange-300"
+                        >
+                          <span>
+                            + {option.option_name}
+                            {option.group_name ? ` · ${option.group_name}` : ""}
+                          </span>
+
+                          {Number(option.price_delta || 0) > 0 && (
+                            <span className="font-semibold">
+                              {formatMoney(Number(option.price_delta || 0))}
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {item.notes && (
+                  <p className="mt-2 rounded-xl bg-white px-3 py-2 text-xs leading-5 text-neutral-600 ring-1 ring-neutral-200 dark:bg-neutral-900 dark:text-neutral-300 dark:ring-neutral-800">
+                    <span className="font-semibold text-orange-600 dark:text-orange-400">
+                      Obs:
+                    </span>{" "}
+                    {item.notes}
+                  </p>
+                )}
+              </div>
+            );
+          })}
       </div>
 
       {order.notes && (

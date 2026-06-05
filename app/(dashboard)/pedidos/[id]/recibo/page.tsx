@@ -29,6 +29,14 @@ type CompanyReceiptData = {
   service_fee_percent: number | null;
 };
 
+type OrderItemOption = {
+  id: string;
+  group_name: string | null;
+  option_name: string;
+  price_delta: number | null;
+  quantity: number | null;
+};
+
 type OrderItem = {
   id: string;
   product_id: string | null;
@@ -39,6 +47,7 @@ type OrderItem = {
   total: number | null;
   notes: string | null;
   canceled?: boolean | null;
+  order_item_options: OrderItemOption[] | null;
   products:
     | {
         name: string;
@@ -138,6 +147,13 @@ export default function PedidoReciboPage() {
           total,
           notes,
           canceled,
+          order_item_options (
+            id,
+            group_name,
+            option_name,
+            price_delta,
+            quantity
+          ),
           products:product_id (
             name,
             description
@@ -249,6 +265,48 @@ export default function PedidoReciboPage() {
 
   function getItemTotal(item: OrderItem) {
     return Number(item.total ?? getItemPrice(item) * Number(item.quantity));
+  }
+
+  function getItemOptions(item: OrderItem) {
+    return item.order_item_options || [];
+  }
+
+  function getItemOptionsTotal(item: OrderItem) {
+    return getItemOptions(item).reduce((acc, option) => {
+      return (
+        acc +
+        Number(option.price_delta || 0) * Number(option.quantity || 1)
+      );
+    }, 0);
+  }
+
+  function getManualItemNotes(item: OrderItem) {
+    const itemOptions = getItemOptions(item);
+
+    if (!item.notes) return null;
+
+    if (itemOptions.length === 0) return item.notes;
+
+    const groupNames = Array.from(
+      new Set(
+        itemOptions
+          .map((option) => option.group_name)
+          .filter(Boolean) as string[]
+      )
+    );
+
+    const filteredLines = item.notes
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => {
+        if (!line) return false;
+
+        return !groupNames.some((groupName) =>
+          line.toLowerCase().startsWith(`${groupName.toLowerCase()}:`)
+        );
+      });
+
+    return filteredLines.join("\n") || null;
   }
 
   function getPaymentMethodLabel(method: string | null | undefined) {
@@ -586,9 +644,42 @@ export default function PedidoReciboPage() {
                       </span>
                     </div>
 
-                    {item.notes && (
-                      <p className="mt-1 text-neutral-500 dark:text-neutral-400">
-                        Obs: {item.notes}
+                    {getItemOptions(item).length > 0 && (
+                      <div className="mt-2 space-y-1">
+                        {getItemOptions(item).map((option) => {
+                          const optionQuantity = Number(option.quantity || 1);
+                          const optionTotal =
+                            Number(option.price_delta || 0) * optionQuantity;
+
+                          return (
+                            <div
+                              key={option.id}
+                              className="flex justify-between gap-3 text-neutral-500 dark:text-neutral-400"
+                            >
+                              <span>
+                                + {option.option_name}
+                                {optionQuantity > 1 ? ` x${optionQuantity}` : ""}
+                              </span>
+
+                              {optionTotal > 0 && (
+                                <span>{formatMoney(optionTotal)}</span>
+                              )}
+                            </div>
+                          );
+                        })}
+
+                        {getItemOptionsTotal(item) > 0 && (
+                          <div className="flex justify-between gap-3 text-neutral-500 dark:text-neutral-400">
+                            <span>Total dos acréscimos</span>
+                            <span>{formatMoney(getItemOptionsTotal(item))}</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {getManualItemNotes(item) && (
+                      <p className="mt-1 whitespace-pre-line text-neutral-500 dark:text-neutral-400">
+                        Obs: {getManualItemNotes(item)}
                       </p>
                     )}
                   </div>
