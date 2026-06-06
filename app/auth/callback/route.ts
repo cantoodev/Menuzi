@@ -33,30 +33,15 @@ function sanitizeNextPath(value: string | null) {
   return value;
 }
 
-function getUserDisplayName(user: {
-  email?: string;
-  user_metadata?: {
-    name?: string;
-    full_name?: string;
-    preferred_username?: string;
-  };
-}) {
-  return (
-    user.user_metadata?.name ||
-    user.user_metadata?.full_name ||
-    user.user_metadata?.preferred_username ||
-    user.email?.split("@")[0] ||
-    "Usuário"
-  );
-}
-
 export async function GET(request: Request) {
   const requestUrl = new URL(request.url);
   const code = requestUrl.searchParams.get("code");
   const next = sanitizeNextPath(requestUrl.searchParams.get("next"));
 
   if (!code) {
-    return NextResponse.redirect(getRedirectUrl(request, "/login"));
+    return NextResponse.redirect(
+      getRedirectUrl(request, "/login?error=missing_code")
+    );
   }
 
   const supabase = await createClient();
@@ -75,7 +60,9 @@ export async function GET(request: Request) {
   } = await supabase.auth.getUser();
 
   if (userError || !user) {
-    return NextResponse.redirect(getRedirectUrl(request, "/login"));
+    return NextResponse.redirect(
+      getRedirectUrl(request, "/login?error=user_not_found")
+    );
   }
 
   const { data: profileData, error: profileError } = await supabase
@@ -86,27 +73,13 @@ export async function GET(request: Request) {
 
   if (profileError) {
     return NextResponse.redirect(
-      getRedirectUrl(request, "/login?error=profile")
+      getRedirectUrl(request, "/login?error=profile_query")
     );
   }
 
   const profile = profileData?.[0] || null;
 
   if (!profile) {
-    const { error: createProfileError } = await supabase.from("profiles").insert({
-      id: user.id,
-      name: getUserDisplayName(user),
-      email: user.email || "",
-      role: "owner",
-      company_id: null,
-    });
-
-    if (createProfileError) {
-      return NextResponse.redirect(
-        getRedirectUrl(request, "/login?error=create_profile")
-      );
-    }
-
     return NextResponse.redirect(getRedirectUrl(request, "/onboarding"));
   }
 
@@ -114,11 +87,17 @@ export async function GET(request: Request) {
     return NextResponse.redirect(getRedirectUrl(request, "/onboarding"));
   }
 
-  const { data: companyData } = await supabase
+  const { data: companyData, error: companyError } = await supabase
     .from("companies")
     .select("id, onboarding_completed")
     .eq("id", profile.company_id)
     .limit(1);
+
+  if (companyError) {
+    return NextResponse.redirect(
+      getRedirectUrl(request, "/login?error=company_query")
+    );
+  }
 
   const company = companyData?.[0] || null;
 
