@@ -477,74 +477,6 @@ export default function OnboardingPage() {
     return `${baseSlug || "minha-loja"}-${randomSuffix}`;
   }
 
-  function getUserDisplayName(user: {
-  email?: string;
-  user_metadata?: {
-    name?: string;
-    full_name?: string;
-    preferred_username?: string;
-  };
-}) {
-  return (
-    user.user_metadata?.name ||
-    user.user_metadata?.full_name ||
-    user.user_metadata?.preferred_username ||
-    user.email?.split("@")[0] ||
-    "Usuário"
-  );
-}
-
-async function createInitialCompanyForUser(user: {
-  id: string;
-  email?: string;
-  user_metadata?: {
-    name?: string;
-    full_name?: string;
-    preferred_username?: string;
-  };
-}) {
-  const trialEndsAt = new Date();
-  trialEndsAt.setDate(trialEndsAt.getDate() + 10);
-
-  const { data: companyData, error: companyError } = await supabase
-    .from("companies")
-    .insert({
-      name: "Minha Loja",
-      slug: generateSlug("minha-loja"),
-      brand_color: "#f97316",
-      menu_theme: "light",
-      menu_layout: "list",
-      plan_type: "basic",
-      subscription_status: "trialing",
-      trial_starts_at: new Date().toISOString(),
-      trial_ends_at: trialEndsAt.toISOString(),
-      onboarding_completed: false,
-      onboarding_step: 1,
-    })
-    .select("id")
-    .single();
-
-  if (companyError) {
-    throw new Error(companyError.message);
-  }
-
-  const displayName = getUserDisplayName(user);
-
-  const { error: profileError } = await supabase.from("profiles").upsert({
-    id: user.id,
-    company_id: companyData.id,
-    name: displayName,
-    email: user.email || "",
-    role: "owner",
-  });
-
-  if (profileError) {
-    throw new Error(profileError.message);
-  }
-
-  return companyData.id as string;
-  }
-
   function formatMoney(value: number) {
     return Number(value || 0).toLocaleString("pt-BR", {
       style: "currency",
@@ -644,23 +576,10 @@ async function createInitialCompanyForUser(user: {
       return;
     }
 
-    let currentCompanyId = profileData?.[0]?.company_id || null;
+    const currentCompanyId = profileData?.[0]?.company_id;
 
-    try {
-      if (!currentCompanyId) {
-        currentCompanyId = await createInitialCompanyForUser({
-          id: user.id,
-          email: user.email || "",
-          user_metadata: user.user_metadata,
-        });
-      }
-    } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : "Não foi possível criar a empresa inicial.";
-
-      toast.error(message);
+    if (!currentCompanyId) {
+      toast.error("Empresa não encontrada para este usuário.");
       setLoading(false);
       return;
     }
@@ -739,7 +658,9 @@ async function createInitialCompanyForUser(user: {
         (template) => template.id === currentCompany.business_type
       ) || businessTemplates[0];
 
-    setSelectedProductIds(selectedTemplate.products.map((product) => product.id));
+    setSelectedProductIds(
+      selectedTemplate.products.map((product) => product.id)
+    );
 
     setStep(Number(currentCompany.onboarding_step || 1));
     setLoading(false);
