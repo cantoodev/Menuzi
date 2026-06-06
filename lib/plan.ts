@@ -23,28 +23,25 @@ export type PlanAccess = {
   isTrialing: boolean;
   isTrialActive: boolean;
   isTrialExpired: boolean;
+  isSubscriptionActive: boolean;
+  isSubscriptionExpired: boolean;
   daysRemaining: number;
+  subscriptionDaysRemaining: number | null;
   hasProAccess: boolean;
   isBlocked: boolean;
   blockedReason: string | null;
 };
 
 function normalizePlanType(value: string | null): PlanType {
-  const normalizedValue = String(value || "basic")
-    .trim()
-    .toLowerCase();
+  const normalizedValue = String(value || "basic").trim().toLowerCase();
 
   if (normalizedValue === "pro") return "pro";
 
   return "basic";
 }
 
-function normalizeSubscriptionStatus(
-  value: string | null
-): SubscriptionStatus {
-  const normalizedValue = String(value || "expired")
-    .trim()
-    .toLowerCase();
+function normalizeSubscriptionStatus(value: string | null): SubscriptionStatus {
+  const normalizedValue = String(value || "expired").trim().toLowerCase();
 
   if (
     normalizedValue === "trialing" ||
@@ -59,11 +56,20 @@ function normalizeSubscriptionStatus(
   return "expired";
 }
 
-export function getCompanyPlanAccess(company: CompanyPlanData): PlanAccess {
+function getDaysUntil(date: Date | null) {
+  if (!date) return null;
+
   const now = new Date();
 
-  const planType = normalizePlanType(company.plan_type);
+  return Math.max(
+    Math.ceil((date.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)),
+    0
+  );
+}
 
+export function getCompanyPlanAccess(company: CompanyPlanData): PlanAccess {
+  const now = new Date();
+  const planType = normalizePlanType(company.plan_type);
   const subscriptionStatus = normalizeSubscriptionStatus(
     company.subscription_status
   );
@@ -76,32 +82,33 @@ export function getCompanyPlanAccess(company: CompanyPlanData): PlanAccess {
     ? new Date(company.subscription_ends_at)
     : null;
 
-  const isBlocked = subscriptionStatus === "blocked";
+  const isBlocked = subscriptionStatus === "blocked" || !!company.blocked_at;
   const isTrialing = subscriptionStatus === "trialing";
 
   const isTrialActive =
-    isTrialing && !!trialEndsAt && trialEndsAt.getTime() >= now.getTime();
+    !isBlocked && isTrialing && !!trialEndsAt && trialEndsAt.getTime() >= now.getTime();
 
   const isTrialExpired =
     isTrialing && !!trialEndsAt && trialEndsAt.getTime() < now.getTime();
 
-  const activeSubscriptionStillValid =
+  const isSubscriptionActive =
+    !isBlocked &&
     subscriptionStatus === "active" &&
     (!subscriptionEndsAt || subscriptionEndsAt.getTime() >= now.getTime());
 
-  const daysRemaining =
-    isTrialActive && trialEndsAt
-      ? Math.max(
-          Math.ceil(
-            (trialEndsAt.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)
-          ),
-          0
-        )
-      : 0;
+  const isSubscriptionExpired =
+    subscriptionStatus === "active" &&
+    !!subscriptionEndsAt &&
+    subscriptionEndsAt.getTime() < now.getTime();
+
+  const daysRemaining = isTrialActive ? getDaysUntil(trialEndsAt) || 0 : 0;
+
+  const subscriptionDaysRemaining = isSubscriptionActive
+    ? getDaysUntil(subscriptionEndsAt)
+    : null;
 
   const hasProAccess =
-    !isBlocked &&
-    ((planType === "pro" && activeSubscriptionStillValid) || isTrialActive);
+    !isBlocked && ((planType === "pro" && isSubscriptionActive) || isTrialActive);
 
   return {
     planType,
@@ -109,7 +116,10 @@ export function getCompanyPlanAccess(company: CompanyPlanData): PlanAccess {
     isTrialing,
     isTrialActive,
     isTrialExpired,
+    isSubscriptionActive,
+    isSubscriptionExpired,
     daysRemaining,
+    subscriptionDaysRemaining,
     hasProAccess,
     isBlocked,
     blockedReason: company.blocked_reason,
@@ -124,6 +134,7 @@ export function getPlanBadgeLabel(access: PlanAccess) {
   if (access.isBlocked) return "Bloqueado";
   if (access.isTrialActive) return `Trial · ${access.daysRemaining} dia(s)`;
   if (access.isTrialExpired) return "Trial expirado";
+  if (access.isSubscriptionExpired) return "Assinatura expirada";
   if (access.subscriptionStatus === "active") return "Plano ativo";
   if (access.subscriptionStatus === "canceled") return "Cancelado";
   if (access.subscriptionStatus === "expired") return "Expirado";

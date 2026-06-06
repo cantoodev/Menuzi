@@ -31,13 +31,45 @@ function getSubscriptionMessage(company: CompanySubscription | null) {
     };
   }
 
+  if (access.isSubscriptionExpired) {
+    return {
+      type: "expired",
+      iconName: "danger" as const,
+      title: "Assinatura expirada",
+      description:
+        "A assinatura desta empresa venceu. Renove o plano para continuar usando os recursos avançados do Menuzi.",
+      className:
+        "border-red-200 bg-red-50 text-red-800 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-300",
+      iconClassName: "text-red-600 dark:text-red-400",
+    };
+  }
+
   if (access.subscriptionStatus === "active") {
+    if (
+      access.subscriptionDaysRemaining !== null &&
+      access.subscriptionDaysRemaining <= 3
+    ) {
+      return {
+        type: "active-warning",
+        iconName: "warning" as const,
+        title:
+          access.subscriptionDaysRemaining === 0
+            ? "Sua assinatura vence hoje"
+            : `Sua assinatura vence em ${access.subscriptionDaysRemaining} dia(s)`,
+        description:
+          "Renove o plano para manter o acesso aos recursos do Menuzi sem interrupções.",
+        className:
+          "border-orange-200 bg-orange-50 text-orange-800 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-300",
+        iconClassName: "text-orange-600 dark:text-orange-400",
+      };
+    }
+
     return {
       type: "success",
       iconName: "success" as const,
       title: "Assinatura ativa",
       description:
-        "Sua empresa está com acesso liberado ao Menuzi. Continue utilizando todos os recursos normalmente.",
+        "Sua empresa está com acesso liberado ao Menuzi. Continue utilizando os recursos normalmente.",
       className:
         "border-green-200 bg-green-50 text-green-800 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-300",
       iconClassName: "text-green-600 dark:text-green-400",
@@ -158,7 +190,6 @@ export default async function DashboardLayout({
   }
 
   const access = getCompanyPlanAccess(company);
-
   const effectivePlanType: PlanType = access.hasProAccess ? "pro" : "basic";
   const planLabel = getPlanAccessLabel(effectivePlanType);
   const subscriptionMessage = getSubscriptionMessage(company);
