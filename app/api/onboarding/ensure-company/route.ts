@@ -19,23 +19,6 @@ function generateSlug(value: string) {
   return `${baseSlug || "minha-loja"}-${randomSuffix}`;
 }
 
-function getUserDisplayName(user: {
-  email?: string;
-  user_metadata?: {
-    name?: string;
-    full_name?: string;
-    preferred_username?: string;
-  };
-}) {
-  return (
-    user.user_metadata?.name ||
-    user.user_metadata?.full_name ||
-    user.user_metadata?.preferred_username ||
-    user.email?.split("@")[0] ||
-    "Usuário"
-  );
-}
-
 function getSupabaseAdmin() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -72,7 +55,7 @@ export async function POST() {
 
     const { data: profileData, error: profileError } = await supabaseAdmin
       .from("profiles")
-      .select("id, company_id")
+      .select("id, company_id, role")
       .eq("id", user.id)
       .limit(1);
 
@@ -120,18 +103,6 @@ export async function POST() {
       );
     }
 
-    const displayName = getUserDisplayName({
-      email: user.email || "",
-      user_metadata: user.user_metadata,
-    });
-
-    const profilePayload = {
-      id: user.id,
-      company_id: companyData.id,
-      name: displayName,
-      role: "owner",
-    };
-
     let saveProfileError = null;
 
     if (existingProfile?.id) {
@@ -139,16 +110,17 @@ export async function POST() {
         .from("profiles")
         .update({
           company_id: companyData.id,
-          name: displayName,
-          role: "owner",
+          role: existingProfile.role || "owner",
         })
         .eq("id", user.id);
 
       saveProfileError = error;
     } else {
-      const { error } = await supabaseAdmin
-        .from("profiles")
-        .insert(profilePayload);
+      const { error } = await supabaseAdmin.from("profiles").insert({
+        id: user.id,
+        company_id: companyData.id,
+        role: "owner",
+      });
 
       saveProfileError = error;
     }

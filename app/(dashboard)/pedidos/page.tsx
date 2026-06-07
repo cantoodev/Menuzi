@@ -258,6 +258,64 @@ export default function PedidosPage() {
     await getOrders();
   }
 
+  async function handleQuickStatusChange(
+    order: Order,
+    nextStatus: OrderStatus,
+    nextKitchenStatus: KitchenStatus
+  ) {
+    const { error: orderError } = await supabase
+      .from("orders")
+      .update({
+        status: nextStatus,
+        kitchen_status: nextKitchenStatus,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", order.id);
+
+    if (orderError) {
+      toast.error(orderError.message);
+      return;
+    }
+
+    const { error: itemsError } = await supabase
+      .from("order_items")
+      .update({
+        kitchen_status: nextKitchenStatus,
+      })
+      .eq("order_id", order.id)
+      .eq("canceled", false)
+      .eq("send_to_kitchen", true);
+
+    if (itemsError) {
+      toast.error(itemsError.message);
+      return;
+    }
+
+    toast.success(`Pedido #${order.order_number || ""} atualizado.`);
+
+    await getOrders();
+  }
+
+  async function handleMarkOrderAsPaid(order: Order) {
+    const { error } = await supabase
+      .from("orders")
+      .update({
+        payment_status: "paid",
+        status: order.status === "canceled" ? order.status : "closed",
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", order.id);
+
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+
+    toast.success(`Pedido #${order.order_number || ""} marcado como pago.`);
+
+    await getOrders();
+  }
+
   async function getCompanyId() {
     const {
       data: { user },
@@ -1105,6 +1163,12 @@ export default function PedidosPage() {
               const items = getOrderItems(order);
               const kitchenItems = getKitchenItems(order);
               const isPendingOrder = order.status === "pending";
+              const canUseQuickActions =
+                order.status !== "pending" &&
+                order.status !== "canceled" &&
+                order.status !== "closed" &&
+                order.status !== "finished" &&
+                order.status !== "delivered";
               const deliveryAddressSummary = getDeliveryAddressSummary(order);
               const deliveryInfoText = getDeliveryInfoText(order);
 
@@ -1271,6 +1335,68 @@ export default function PedidosPage() {
                               Recusar
                             </button>
                           </div>
+                        </div>
+                      )}
+
+                      {canUseQuickActions && (
+                        <div className="grid w-full gap-2 sm:grid-cols-2 xl:w-72 xl:grid-cols-1">
+                          {(order.status === "confirmed" || order.status === "open") && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleQuickStatusChange(
+                                  order,
+                                  "in_progress",
+                                  "preparing"
+                                )
+                              }
+                              className="inline-flex h-9 items-center justify-center gap-2 rounded-xl border border-orange-200 bg-orange-50 px-3 text-xs font-semibold text-orange-700 transition hover:bg-orange-100 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400 dark:hover:bg-orange-500/20"
+                            >
+                              Preparar
+                            </button>
+                          )}
+
+                          {order.status === "in_progress" && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleQuickStatusChange(order, "ready", "ready")
+                              }
+                              className="inline-flex h-9 items-center justify-center gap-2 rounded-xl border border-green-200 bg-green-50 px-3 text-xs font-semibold text-green-700 transition hover:bg-green-100 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-400 dark:hover:bg-green-500/20"
+                            >
+                              Marcar pronto
+                            </button>
+                          )}
+
+                          {order.status === "ready" && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleQuickStatusChange(
+                                  order,
+                                  order.order_type === "delivery"
+                                    ? "delivered"
+                                    : "finished",
+                                  "delivered"
+                                )
+                              }
+                              className="inline-flex h-9 items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                            >
+                              {order.order_type === "delivery"
+                                ? "Marcar entregue"
+                                : "Finalizar"}
+                            </button>
+                          )}
+
+                          {order.payment_status !== "paid" && (
+                            <button
+                              type="button"
+                              onClick={() => handleMarkOrderAsPaid(order)}
+                              className="inline-flex h-9 items-center justify-center gap-2 rounded-xl bg-green-600 px-3 text-xs font-semibold text-white transition hover:bg-green-700"
+                            >
+                              Marcar pago
+                            </button>
+                          )}
                         </div>
                       )}
 

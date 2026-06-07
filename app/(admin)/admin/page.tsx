@@ -11,10 +11,14 @@ import {
   Clock,
   Crown,
   ExternalLink,
+  Filter,
   Globe2,
   Lock,
+  MessageCircle,
   Plus,
+  RefreshCw,
   RotateCcw,
+  Search,
   ShieldCheck,
   Timer,
   Unlock,
@@ -34,6 +38,8 @@ type SubscriptionStatus =
   | "canceled"
   | "blocked";
 
+type EffectiveStatus = SubscriptionStatus;
+
 type Company = {
   id: string;
   name: string;
@@ -50,6 +56,16 @@ type Company = {
   blocked_reason: string | null;
   onboarding_completed: boolean | null;
 };
+
+type AdminSearchParams = {
+  q?: string | string[];
+  status?: string | string[];
+  plan?: string | string[];
+  onboarding?: string | string[];
+};
+
+const BASIC_PRICE = 49.9;
+const PRO_PRICE = 79.9;
 
 async function requireAdmin() {
   const supabase = await createClient();
@@ -310,6 +326,33 @@ async function updateCompanyPlan(formData: FormData) {
   revalidatePath("/admin");
 }
 
+function getStringSearchParam(value: string | string[] | undefined) {
+  if (Array.isArray(value)) return value[0] || "";
+  return value || "";
+}
+
+function normalizeText(value: string | null | undefined) {
+  return String(value || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim();
+}
+
+function normalizePhone(value: string | null | undefined) {
+  return String(value || "").replace(/\D/g, "");
+}
+
+function getWhatsAppUrl(phone: string | null) {
+  const digits = normalizePhone(phone);
+
+  if (!digits) return null;
+
+  const normalizedPhone = digits.length <= 11 ? `55${digits}` : digits;
+
+  return `https://wa.me/${normalizedPhone}`;
+}
+
 function getDaysRemaining(value: string | null) {
   if (!value) return null;
 
@@ -332,13 +375,22 @@ function formatDate(date: string | null) {
   });
 }
 
-function getEffectiveStatus(company: Company) {
+function formatMoney(value: number) {
+  return Number(value || 0).toLocaleString("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+  });
+}
+
+function getEffectiveStatus(company: Company): EffectiveStatus {
   const status = company.subscription_status;
 
   if (status === "blocked" || company.blocked_at) return "blocked";
 
   if (status === "active") {
-    const subscriptionDaysRemaining = getDaysRemaining(company.subscription_ends_at);
+    const subscriptionDaysRemaining = getDaysRemaining(
+      company.subscription_ends_at,
+    );
 
     if (subscriptionDaysRemaining !== null && subscriptionDaysRemaining < 0) {
       return "expired";
@@ -375,7 +427,9 @@ function getStatusLabel(company: Company) {
 function getStatusClass(company: Company) {
   const status = getEffectiveStatus(company);
   const trialDaysRemaining = getDaysRemaining(company.trial_ends_at);
-  const subscriptionDaysRemaining = getDaysRemaining(company.subscription_ends_at);
+  const subscriptionDaysRemaining = getDaysRemaining(
+    company.subscription_ends_at,
+  );
 
   if (status === "active") {
     if (subscriptionDaysRemaining !== null && subscriptionDaysRemaining <= 3) {
@@ -389,7 +443,11 @@ function getStatusClass(company: Company) {
     return "border-red-200 bg-red-50 text-red-700 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400";
   }
 
-  if (status === "trialing" && trialDaysRemaining !== null && trialDaysRemaining <= 3) {
+  if (
+    status === "trialing" &&
+    trialDaysRemaining !== null &&
+    trialDaysRemaining <= 3
+  ) {
     return "border-orange-200 bg-orange-50 text-orange-700 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400";
   }
 
@@ -400,11 +458,16 @@ function getStatusIcon(company: Company) {
   const status = getEffectiveStatus(company);
 
   if (status === "active") return CheckCircle2;
-  if (status === "expired" || status === "canceled" || status === "blocked") return XCircle;
+  if (status === "expired" || status === "canceled" || status === "blocked")
+    return XCircle;
 
   const trialDaysRemaining = getDaysRemaining(company.trial_ends_at);
 
-  if (status === "trialing" && trialDaysRemaining !== null && trialDaysRemaining <= 3) {
+  if (
+    status === "trialing" &&
+    trialDaysRemaining !== null &&
+    trialDaysRemaining <= 3
+  ) {
     return AlertTriangle;
   }
 
@@ -465,8 +528,96 @@ function getPlanIcon(planType: PlanType | null) {
   return Lock;
 }
 
-export default async function AdminPage() {
+function companyMatchesFilters(
+  company: Company,
+  filters: {
+    query: string;
+    status: string;
+    plan: string;
+    onboarding: string;
+  },
+) {
+  const searchable = normalizeText(
+    [
+      company.name,
+      company.slug,
+      company.whatsapp,
+      company.city,
+      company.state,
+      company.id,
+    ]
+      .filter(Boolean)
+      .join(" "),
+  );
+
+  if (filters.query && !searchable.includes(normalizeText(filters.query))) {
+    return false;
+  }
+
+  if (filters.status && filters.status !== "all") {
+    if (getEffectiveStatus(company) !== filters.status) {
+      return false;
+    }
+  }
+
+  if (filters.plan && filters.plan !== "all") {
+    if ((company.plan_type || "basic") !== filters.plan) {
+      return false;
+    }
+  }
+
+  if (filters.onboarding && filters.onboarding !== "all") {
+    const onboardingValue =
+      company.onboarding_completed === true ? "completed" : "pending";
+
+    if (onboardingValue !== filters.onboarding) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function sortCompanies(companies: Company[]) {
+  return [...companies].sort((a, b) => {
+    const statusPriority: Record<EffectiveStatus, number> = {
+      blocked: 0,
+      expired: 1,
+      trialing: 2,
+      active: 3,
+      canceled: 4,
+    };
+
+    const statusA = getEffectiveStatus(a);
+    const statusB = getEffectiveStatus(b);
+
+    if (statusPriority[statusA] !== statusPriority[statusB]) {
+      return statusPriority[statusA] - statusPriority[statusB];
+    }
+
+    const dateA = new Date(
+      a.trial_starts_at || a.subscription_ends_at || 0,
+    ).getTime();
+    const dateB = new Date(
+      b.trial_starts_at || b.subscription_ends_at || 0,
+    ).getTime();
+
+    return dateB - dateA;
+  });
+}
+
+export default async function AdminPage({
+  searchParams,
+}: {
+  searchParams?: Promise<AdminSearchParams>;
+}) {
   const supabase = await requireAdmin();
+  const params = (await searchParams) || {};
+
+  const query = getStringSearchParam(params.q);
+  const statusFilter = getStringSearchParam(params.status) || "all";
+  const planFilter = getStringSearchParam(params.plan) || "all";
+  const onboardingFilter = getStringSearchParam(params.onboarding) || "all";
 
   const { data: companiesData, error } = await supabase
     .from("companies")
@@ -486,7 +637,7 @@ export default async function AdminPage() {
       blocked_at,
       blocked_reason,
       onboarding_completed
-    `
+    `,
     )
     .order("trial_starts_at", { ascending: false });
 
@@ -496,12 +647,42 @@ export default async function AdminPage() {
 
   const companies = (companiesData || []) as Company[];
 
+  const filteredCompanies = sortCompanies(
+    companies.filter((company) =>
+      companyMatchesFilters(company, {
+        query,
+        status: statusFilter,
+        plan: planFilter,
+        onboarding: onboardingFilter,
+      }),
+    ),
+  );
+
   const totalCompanies = companies.length;
-  const activeTrials = companies.filter((company) => getEffectiveStatus(company) === "trialing").length;
-  const expiredCompanies = companies.filter((company) => getEffectiveStatus(company) === "expired").length;
-  const activeSubscriptions = companies.filter((company) => getEffectiveStatus(company) === "active").length;
-  const proCompanies = companies.filter((company) => company.plan_type === "pro").length;
-  const blockedCompanies = companies.filter((company) => getEffectiveStatus(company) === "blocked").length;
+  const activeTrials = companies.filter(
+    (company) => getEffectiveStatus(company) === "trialing",
+  ).length;
+  const expiredCompanies = companies.filter(
+    (company) => getEffectiveStatus(company) === "expired",
+  ).length;
+  const activeSubscriptions = companies.filter(
+    (company) => getEffectiveStatus(company) === "active",
+  ).length;
+  const proCompanies = companies.filter(
+    (company) => company.plan_type === "pro",
+  ).length;
+  const blockedCompanies = companies.filter(
+    (company) => getEffectiveStatus(company) === "blocked",
+  ).length;
+  const canceledCompanies = companies.filter(
+    (company) => getEffectiveStatus(company) === "canceled",
+  ).length;
+
+  const estimatedMrr = companies
+    .filter((company) => getEffectiveStatus(company) === "active")
+    .reduce((total, company) => {
+      return total + (company.plan_type === "pro" ? PRO_PRICE : BASIC_PRICE);
+    }, 0);
 
   const expiringSoon = companies.filter((company) => {
     const status = getEffectiveStatus(company);
@@ -510,7 +691,12 @@ export default async function AdminPage() {
         ? getDaysRemaining(company.subscription_ends_at)
         : getDaysRemaining(company.trial_ends_at);
 
-    return (status === "trialing" || status === "active") && daysRemaining !== null && daysRemaining >= 0 && daysRemaining <= 3;
+    return (
+      (status === "trialing" || status === "active") &&
+      daysRemaining !== null &&
+      daysRemaining >= 0 &&
+      daysRemaining <= 3
+    );
   }).length;
 
   const stats = [
@@ -539,9 +725,9 @@ export default async function AdminPage() {
       bg: "bg-green-50 dark:bg-green-500/10",
     },
     {
-      title: "Plano Pro",
-      value: String(proCompanies),
-      description: "Empresas no Pro",
+      title: "MRR estimado",
+      value: formatMoney(estimatedMrr),
+      description: "Baseado nos planos ativos",
       icon: Crown,
       color: "text-orange-600 dark:text-orange-400",
       bg: "bg-orange-50 dark:bg-orange-500/10",
@@ -563,8 +749,9 @@ export default async function AdminPage() {
                 </span>
               </div>
 
-              <p className="mt-3 max-w-2xl text-sm leading-6 text-neutral-500 dark:text-neutral-400">
-                Controle planos, trials, assinaturas, bloqueios e ativações manuais das empresas cadastradas no Menuzi.
+              <p className="mt-3 max-w-3xl text-sm leading-6 text-neutral-500 dark:text-neutral-400">
+                Controle empresas, planos, trials, ativações manuais e bloqueios
+                do Menuzi em uma visão mais organizada para operação e suporte.
               </p>
             </div>
 
@@ -584,7 +771,7 @@ export default async function AdminPage() {
               return (
                 <div
                   key={stat.title}
-                  className="rounded-2xl border border-neutral-200 bg-neutral-50 p-5 dark:border-neutral-800 dark:bg-neutral-950"
+                  className="rounded-2xl border border-neutral-200 bg-neutral-50 p-5 transition hover:-translate-y-0.5 hover:bg-white dark:border-neutral-800 dark:bg-neutral-950 dark:hover:bg-neutral-900"
                 >
                   <div className="flex items-start justify-between gap-4">
                     <div>
@@ -601,7 +788,9 @@ export default async function AdminPage() {
                       </p>
                     </div>
 
-                    <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${stat.bg}`}>
+                    <div
+                      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${stat.bg}`}
+                    >
                       <Icon className={`h-5 w-5 ${stat.color}`} />
                     </div>
                   </div>
@@ -610,71 +799,131 @@ export default async function AdminPage() {
             })}
           </div>
 
-          <div className="mt-4 grid gap-3 md:grid-cols-3">
+          <div className="mt-4 grid gap-3 md:grid-cols-4">
             {expiringSoon > 0 && (
-              <div className="rounded-2xl border border-orange-200 bg-orange-50 p-4 dark:border-orange-500/20 dark:bg-orange-500/10">
-                <p className="flex items-center gap-2 text-sm font-semibold text-orange-700 dark:text-orange-400">
-                  <AlertTriangle className="h-4 w-4" />
-                  {expiringSoon} empresa(s) vencendo em até 3 dias.
-                </p>
-              </div>
+              <AlertCard
+                icon={AlertTriangle}
+                text={`${expiringSoon} empresa(s) vencendo em até 3 dias.`}
+                className="border-orange-200 bg-orange-50 text-orange-700 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400"
+              />
             )}
 
             {expiredCompanies > 0 && (
-              <div className="rounded-2xl border border-red-200 bg-red-50 p-4 dark:border-red-500/20 dark:bg-red-500/10">
-                <p className="flex items-center gap-2 text-sm font-semibold text-red-700 dark:text-red-400">
-                  <XCircle className="h-4 w-4" />
-                  {expiredCompanies} empresa(s) expirada(s).
-                </p>
-              </div>
+              <AlertCard
+                icon={XCircle}
+                text={`${expiredCompanies} empresa(s) expirada(s).`}
+                className="border-red-200 bg-red-50 text-red-700 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400"
+              />
             )}
 
             {blockedCompanies > 0 && (
-              <div className="rounded-2xl border border-red-200 bg-red-50 p-4 dark:border-red-500/20 dark:bg-red-500/10">
-                <p className="flex items-center gap-2 text-sm font-semibold text-red-700 dark:text-red-400">
-                  <Ban className="h-4 w-4" />
-                  {blockedCompanies} empresa(s) bloqueada(s).
-                </p>
-              </div>
+              <AlertCard
+                icon={Ban}
+                text={`${blockedCompanies} empresa(s) bloqueada(s).`}
+                className="border-red-200 bg-red-50 text-red-700 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400"
+              />
+            )}
+
+            {canceledCompanies > 0 && (
+              <AlertCard
+                icon={XCircle}
+                text={`${canceledCompanies} empresa(s) cancelada(s).`}
+                className="border-neutral-200 bg-neutral-50 text-neutral-700 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-300"
+              />
             )}
           </div>
         </div>
       </section>
 
       <section className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
-        <div className="mb-5 flex flex-col gap-2 md:flex-row md:items-end md:justify-between">
+        <div className="mb-5 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div>
             <h2 className="text-xl font-bold text-neutral-950 dark:text-neutral-50">
               Empresas cadastradas
             </h2>
 
             <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
-              Gerencie o período de teste, assinatura, bloqueio e plano de cada empresa.
+              Gerencie o período de teste, assinatura, bloqueio e plano de cada
+              empresa.
             </p>
           </div>
 
           <div className="rounded-full bg-white px-4 py-2 text-xs font-medium text-neutral-600 ring-1 ring-neutral-200 dark:bg-neutral-900 dark:text-neutral-400 dark:ring-neutral-800">
-            {totalCompanies} empresa(s)
+            {filteredCompanies.length} de {totalCompanies} empresa(s)
           </div>
         </div>
 
-        {companies.length === 0 ? (
-          <div className="rounded-2xl border border-neutral-200 bg-white p-8 text-center dark:border-neutral-800 dark:bg-neutral-900">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-neutral-50 ring-1 ring-neutral-200 dark:bg-neutral-950 dark:ring-neutral-800">
-              <Building2 className="h-6 w-6 text-neutral-400" />
+        <form className="mb-5 rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900">
+          <div className="grid gap-3 lg:grid-cols-[1fr_180px_160px_190px_auto]">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
+              <input
+                name="q"
+                defaultValue={query}
+                placeholder="Buscar por nome, slug, WhatsApp ou ID..."
+                className="h-11 w-full rounded-xl border border-neutral-200 bg-neutral-50 pl-10 pr-3 text-sm outline-none transition focus:border-orange-500 focus:ring-4 focus:ring-orange-500/10 dark:border-neutral-800 dark:bg-neutral-950"
+              />
             </div>
 
-            <h3 className="mt-4 font-semibold text-neutral-950 dark:text-neutral-50">
-              Nenhuma empresa cadastrada
-            </h3>
+            <SelectFilter
+              name="status"
+              defaultValue={statusFilter}
+              label="Status"
+            >
+              <option value="all">Todos status</option>
+              <option value="trialing">Trial ativo</option>
+              <option value="active">Ativo</option>
+              <option value="expired">Expirado</option>
+              <option value="blocked">Bloqueado</option>
+              <option value="canceled">Cancelado</option>
+            </SelectFilter>
 
-            <p className="mt-2 text-sm text-neutral-500 dark:text-neutral-400">
-              As empresas criadas no cadastro aparecerão aqui.
-            </p>
+            <SelectFilter name="plan" defaultValue={planFilter} label="Plano">
+              <option value="all">Todos planos</option>
+              <option value="basic">Básico</option>
+              <option value="pro">Pro</option>
+            </SelectFilter>
+
+            <SelectFilter
+              name="onboarding"
+              defaultValue={onboardingFilter}
+              label="Onboarding"
+            >
+              <option value="all">Todos</option>
+              <option value="completed">Concluído</option>
+              <option value="pending">Pendente</option>
+            </SelectFilter>
+
+            <div className="grid grid-cols-2 gap-2 lg:grid-cols-1">
+              <button className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600">
+                <Filter className="h-4 w-4" />
+                Filtrar
+              </button>
+
+              <Link
+                href="/admin"
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-4 text-sm font-semibold text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
+              >
+                <RefreshCw className="h-4 w-4" />
+                Limpar
+              </Link>
+            </div>
           </div>
+        </form>
+
+        {companies.length === 0 ? (
+          <EmptyState
+            title="Nenhuma empresa cadastrada"
+            description="As empresas criadas no cadastro aparecerão aqui."
+          />
+        ) : filteredCompanies.length === 0 ? (
+          <EmptyState
+            title="Nenhuma empresa encontrada"
+            description="Ajuste os filtros ou limpe a busca para ver todas as empresas."
+          />
         ) : (
           <div className="grid gap-4">
-            {companies.map((company) => {
+            {filteredCompanies.map((company) => {
               const statusLabel = getStatusLabel(company);
               const statusClass = getStatusClass(company);
               const StatusIcon = getStatusIcon(company);
@@ -682,64 +931,82 @@ export default async function AdminPage() {
               const planClass = getPlanClass(company.plan_type);
               const planLabel = getPlanLabel(company.plan_type);
 
-              const publicMenuPath = company.slug ? `/cardapio/${company.slug}` : null;
+              const publicMenuPath = company.slug
+                ? `/cardapio/${company.slug}`
+                : null;
               const isBlocked = getEffectiveStatus(company) === "blocked";
+              const whatsAppUrl = getWhatsAppUrl(company.whatsapp);
 
               return (
                 <article
                   key={company.id}
-                  className="rounded-2xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900"
+                  className="overflow-hidden rounded-3xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900"
                 >
-                  <div className="grid gap-5 xl:grid-cols-[1fr_300px] xl:items-start">
-                    <div className="min-w-0">
+                  <div className="grid gap-0 xl:grid-cols-[1fr_330px] xl:items-stretch">
+                    <div className="min-w-0 p-5">
                       <div className="flex min-w-0 items-start gap-4">
                         <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-orange-50 ring-1 ring-orange-100 dark:bg-orange-500/10 dark:ring-orange-500/20">
                           <Building2 className="h-6 w-6 text-orange-600 dark:text-orange-400" />
                         </div>
 
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <h3 className="truncate text-lg font-bold text-neutral-950 dark:text-neutral-50">
                               {company.name}
                             </h3>
 
-                            <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${statusClass}`}>
-                              <StatusIcon className="h-3.5 w-3.5" />
+                            <Badge className={statusClass} icon={StatusIcon}>
                               {statusLabel}
-                            </span>
+                            </Badge>
 
-                            <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${planClass}`}>
-                              <PlanIcon className="h-3.5 w-3.5" />
+                            <Badge className={planClass} icon={PlanIcon}>
                               Plano {planLabel}
-                            </span>
+                            </Badge>
 
                             {company.onboarding_completed === true ? (
-                              <span className="inline-flex items-center gap-1.5 rounded-full border border-green-200 bg-green-50 px-3 py-1 text-xs font-semibold text-green-700 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-400">
+                              <Badge
+                                className="border-green-200 bg-green-50 text-green-700 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-400"
+                                icon={CheckCircle2}
+                              >
                                 Onboarding OK
-                              </span>
+                              </Badge>
                             ) : (
-                              <span className="inline-flex items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-3 py-1 text-xs font-semibold text-orange-700 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400">
+                              <Badge
+                                className="border-orange-200 bg-orange-50 text-orange-700 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400"
+                                icon={AlertTriangle}
+                              >
                                 Onboarding pendente
-                              </span>
+                              </Badge>
                             )}
                           </div>
 
                           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-neutral-500 dark:text-neutral-400">
-                            <span>{company.slug ? `/cardapio/${company.slug}` : "Sem slug"}</span>
+                            <span>
+                              {company.slug
+                                ? `/cardapio/${company.slug}`
+                                : "Sem slug"}
+                            </span>
                             <span className="hidden h-1 w-1 rounded-full bg-neutral-300 sm:block" />
-                            <span>{company.whatsapp || "WhatsApp não configurado"}</span>
+                            <span>
+                              {company.whatsapp || "WhatsApp não configurado"}
+                            </span>
+                            <span className="hidden h-1 w-1 rounded-full bg-neutral-300 sm:block" />
+                            <span>ID: {company.id.slice(0, 8)}...</span>
                           </div>
 
                           {company.blocked_reason && (
                             <div className="mt-3 rounded-2xl border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-300">
-                              <strong>Motivo do bloqueio:</strong> {company.blocked_reason}
+                              <strong>Motivo do bloqueio:</strong>{" "}
+                              {company.blocked_reason}
                             </div>
                           )}
 
                           <div className="mt-3 flex flex-wrap gap-2">
                             <span className="inline-flex items-center gap-1.5 rounded-full bg-neutral-100 px-3 py-1 text-xs font-medium text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
                               <Globe2 className="h-3.5 w-3.5" />
-                              {[company.city, company.state].filter(Boolean).join(" - ") || "Local não informado"}
+                              {[company.city, company.state]
+                                .filter(Boolean)
+                                .join(" - ") || "Local não informado"}
                             </span>
 
                             {publicMenuPath && (
@@ -752,28 +1019,53 @@ export default async function AdminPage() {
                                 Cardápio
                               </a>
                             )}
+
+                            {whatsAppUrl && (
+                              <a
+                                href={whatsAppUrl}
+                                target="_blank"
+                                className="inline-flex items-center gap-1.5 rounded-full bg-green-50 px-3 py-1 text-xs font-medium text-green-700 transition hover:bg-green-100 dark:bg-green-500/10 dark:text-green-400 dark:hover:bg-green-500/20"
+                              >
+                                <MessageCircle className="h-3.5 w-3.5" />
+                                WhatsApp
+                              </a>
+                            )}
                           </div>
                         </div>
                       </div>
 
                       <div className="mt-5 grid gap-3 md:grid-cols-4">
-                        <InfoBox icon={CalendarClock} title="Início do teste" value={formatDate(company.trial_starts_at)} />
-                        <InfoBox icon={Timer} title="Fim do teste" value={formatDate(company.trial_ends_at)} />
-                        <InfoBox icon={CalendarClock} title="Fim assinatura" value={formatDate(company.subscription_ends_at)} />
+                        <InfoBox
+                          icon={CalendarClock}
+                          title="Início do teste"
+                          value={formatDate(company.trial_starts_at)}
+                        />
+                        <InfoBox
+                          icon={Timer}
+                          title="Fim do teste"
+                          value={formatDate(company.trial_ends_at)}
+                        />
+                        <InfoBox
+                          icon={CalendarClock}
+                          title="Fim assinatura"
+                          value={formatDate(company.subscription_ends_at)}
+                        />
                         <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
                           <div className="flex items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400">
                             <Clock className="h-4 w-4" />
                             Restante
                           </div>
 
-                          <p className={`mt-2 font-semibold ${getRemainingClass(company)}`}>
+                          <p
+                            className={`mt-2 font-semibold ${getRemainingClass(company)}`}
+                          >
                             {getRemainingLabel(company)}
                           </p>
                         </div>
                       </div>
                     </div>
 
-                    <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
+                    <div className="border-t border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950 xl:border-l xl:border-t-0">
                       <p className="text-sm font-semibold text-neutral-950 dark:text-neutral-50">
                         Ações administrativas
                       </p>
@@ -786,20 +1078,40 @@ export default async function AdminPage() {
 
                           <div className="grid grid-cols-2 gap-2">
                             <form action={updateCompanyPlan}>
-                              <input type="hidden" name="companyId" value={company.id} />
-                              <input type="hidden" name="planType" value="basic" />
+                              <input
+                                type="hidden"
+                                name="companyId"
+                                value={company.id}
+                              />
+                              <input
+                                type="hidden"
+                                name="planType"
+                                value="basic"
+                              />
 
-                              <button className={`inline-flex h-9 w-full items-center justify-center gap-2 rounded-xl px-3 text-xs font-semibold transition ${company.plan_type !== "pro" ? "bg-neutral-950 text-white dark:bg-neutral-100 dark:text-neutral-950" : "border border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"}`}>
+                              <button
+                                className={`inline-flex h-9 w-full items-center justify-center gap-2 rounded-xl px-3 text-xs font-semibold transition ${company.plan_type !== "pro" ? "bg-neutral-950 text-white dark:bg-neutral-100 dark:text-neutral-950" : "border border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"}`}
+                              >
                                 <Lock className="h-3.5 w-3.5" />
                                 Básico
                               </button>
                             </form>
 
                             <form action={updateCompanyPlan}>
-                              <input type="hidden" name="companyId" value={company.id} />
-                              <input type="hidden" name="planType" value="pro" />
+                              <input
+                                type="hidden"
+                                name="companyId"
+                                value={company.id}
+                              />
+                              <input
+                                type="hidden"
+                                name="planType"
+                                value="pro"
+                              />
 
-                              <button className={`inline-flex h-9 w-full items-center justify-center gap-2 rounded-xl px-3 text-xs font-semibold transition ${company.plan_type === "pro" ? "bg-orange-500 text-white" : "border border-orange-200 bg-orange-50 text-orange-700 hover:bg-orange-100 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400 dark:hover:bg-orange-500/20"}`}>
+                              <button
+                                className={`inline-flex h-9 w-full items-center justify-center gap-2 rounded-xl px-3 text-xs font-semibold transition ${company.plan_type === "pro" ? "bg-orange-500 text-white" : "border border-orange-200 bg-orange-50 text-orange-700 hover:bg-orange-100 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400 dark:hover:bg-orange-500/20"}`}
+                              >
                                 <Crown className="h-3.5 w-3.5" />
                                 Pro
                               </button>
@@ -809,87 +1121,125 @@ export default async function AdminPage() {
 
                         <div className="grid grid-cols-2 gap-2">
                           <form action={extendTrial}>
-                            <input type="hidden" name="companyId" value={company.id} />
+                            <input
+                              type="hidden"
+                              name="companyId"
+                              value={company.id}
+                            />
                             <input type="hidden" name="days" value="7" />
 
-                            <button className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-3 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800">
-                              <Plus className="h-3.5 w-3.5" />
+                            <ActionButton variant="neutral" icon={Plus}>
                               Trial +7
-                            </button>
+                            </ActionButton>
                           </form>
 
                           <form action={extendTrial}>
-                            <input type="hidden" name="companyId" value={company.id} />
+                            <input
+                              type="hidden"
+                              name="companyId"
+                              value={company.id}
+                            />
                             <input type="hidden" name="days" value="10" />
 
-                            <button className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-3 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800">
-                              <Plus className="h-3.5 w-3.5" />
+                            <ActionButton variant="neutral" icon={Plus}>
                               Trial +10
-                            </button>
+                            </ActionButton>
                           </form>
                         </div>
 
                         <form action={activateBasicCompany}>
-                          <input type="hidden" name="companyId" value={company.id} />
+                          <input
+                            type="hidden"
+                            name="companyId"
+                            value={company.id}
+                          />
 
-                          <button className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-800 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800">
-                            <Lock className="h-3.5 w-3.5" />
+                          <ActionButton variant="neutral" icon={Lock}>
                             Ativar Básico por 30 dias
-                          </button>
+                          </ActionButton>
                         </form>
 
                         <form action={activateProCompany}>
-                          <input type="hidden" name="companyId" value={company.id} />
+                          <input
+                            type="hidden"
+                            name="companyId"
+                            value={company.id}
+                          />
 
-                          <button className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-xl bg-green-600 px-3 text-xs font-semibold text-white transition hover:bg-green-700">
-                            <CheckCircle2 className="h-3.5 w-3.5" />
+                          <ActionButton variant="success" icon={CheckCircle2}>
                             Ativar Pro por 30 dias
-                          </button>
+                          </ActionButton>
                         </form>
 
                         <form action={renewSubscription}>
-                          <input type="hidden" name="companyId" value={company.id} />
-                          <input type="hidden" name="planType" value={company.plan_type || "pro"} />
+                          <input
+                            type="hidden"
+                            name="companyId"
+                            value={company.id}
+                          />
+                          <input
+                            type="hidden"
+                            name="planType"
+                            value={company.plan_type || "pro"}
+                          />
                           <input type="hidden" name="days" value="30" />
 
-                          <button className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-xl border border-green-200 bg-green-50 px-3 text-xs font-semibold text-green-700 transition hover:bg-green-100 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-400 dark:hover:bg-green-500/20">
-                            <RotateCcw className="h-3.5 w-3.5" />
+                          <ActionButton variant="softSuccess" icon={RotateCcw}>
                             Renovar plano atual +30 dias
-                          </button>
+                          </ActionButton>
                         </form>
 
                         <div className="grid grid-cols-2 gap-2">
                           <form action={expireCompany}>
-                            <input type="hidden" name="companyId" value={company.id} />
+                            <input
+                              type="hidden"
+                              name="companyId"
+                              value={company.id}
+                            />
 
-                            <button className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-xl border border-orange-200 bg-orange-50 px-3 text-xs font-semibold text-orange-700 transition hover:bg-orange-100 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400 dark:hover:bg-orange-500/20">
-                              <AlertTriangle className="h-3.5 w-3.5" />
+                            <ActionButton
+                              variant="warning"
+                              icon={AlertTriangle}
+                            >
                               Expirar
-                            </button>
+                            </ActionButton>
                           </form>
 
                           <form action={cancelCompany}>
-                            <input type="hidden" name="companyId" value={company.id} />
+                            <input
+                              type="hidden"
+                              name="companyId"
+                              value={company.id}
+                            />
 
-                            <button className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3 text-xs font-semibold text-red-700 transition hover:bg-red-100 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400 dark:hover:bg-red-500/20">
-                              <XCircle className="h-3.5 w-3.5" />
+                            <ActionButton variant="danger" icon={XCircle}>
                               Cancelar
-                            </button>
+                            </ActionButton>
                           </form>
                         </div>
 
                         {isBlocked ? (
                           <form action={unblockCompany}>
-                            <input type="hidden" name="companyId" value={company.id} />
+                            <input
+                              type="hidden"
+                              name="companyId"
+                              value={company.id}
+                            />
 
-                            <button className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-xl bg-green-600 px-3 text-xs font-semibold text-white transition hover:bg-green-700">
-                              <Unlock className="h-3.5 w-3.5" />
+                            <ActionButton variant="success" icon={Unlock}>
                               Desbloquear empresa
-                            </button>
+                            </ActionButton>
                           </form>
                         ) : (
-                          <form action={blockCompany} className="rounded-xl border border-red-200 bg-red-50 p-3 dark:border-red-500/20 dark:bg-red-500/10">
-                            <input type="hidden" name="companyId" value={company.id} />
+                          <form
+                            action={blockCompany}
+                            className="rounded-xl border border-red-200 bg-red-50 p-3 dark:border-red-500/20 dark:bg-red-500/10"
+                          >
+                            <input
+                              type="hidden"
+                              name="companyId"
+                              value={company.id}
+                            />
 
                             <input
                               name="blockedReason"
@@ -897,10 +1247,9 @@ export default async function AdminPage() {
                               className="mb-2 h-9 w-full rounded-lg border border-red-200 bg-white px-3 text-xs text-neutral-950 outline-none placeholder:text-red-300 focus:border-red-400 dark:border-red-500/20 dark:bg-neutral-950 dark:text-neutral-50"
                             />
 
-                            <button className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-xl bg-red-600 px-3 text-xs font-semibold text-white transition hover:bg-red-700">
-                              <Ban className="h-3.5 w-3.5" />
+                            <ActionButton variant="solidDanger" icon={Ban}>
                               Bloquear empresa
-                            </button>
+                            </ActionButton>
                           </form>
                         )}
                       </div>
@@ -913,6 +1262,68 @@ export default async function AdminPage() {
         )}
       </section>
     </main>
+  );
+}
+
+function AlertCard({
+  icon: Icon,
+  text,
+  className,
+}: {
+  icon: LucideIcon;
+  text: string;
+  className: string;
+}) {
+  return (
+    <div className={`rounded-2xl border p-4 ${className}`}>
+      <p className="flex items-center gap-2 text-sm font-semibold">
+        <Icon className="h-4 w-4" />
+        {text}
+      </p>
+    </div>
+  );
+}
+
+function EmptyState({
+  title,
+  description,
+}: {
+  title: string;
+  description: string;
+}) {
+  return (
+    <div className="rounded-2xl border border-neutral-200 bg-white p-8 text-center dark:border-neutral-800 dark:bg-neutral-900">
+      <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-neutral-50 ring-1 ring-neutral-200 dark:bg-neutral-950 dark:ring-neutral-800">
+        <Building2 className="h-6 w-6 text-neutral-400" />
+      </div>
+
+      <h3 className="mt-4 font-semibold text-neutral-950 dark:text-neutral-50">
+        {title}
+      </h3>
+
+      <p className="mt-2 text-sm text-neutral-500 dark:text-neutral-400">
+        {description}
+      </p>
+    </div>
+  );
+}
+
+function Badge({
+  icon: Icon,
+  children,
+  className,
+}: {
+  icon: LucideIcon;
+  children: React.ReactNode;
+  className: string;
+}) {
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${className}`}
+    >
+      <Icon className="h-3.5 w-3.5" />
+      {children}
+    </span>
   );
 }
 
@@ -936,5 +1347,68 @@ function InfoBox({
         {value}
       </p>
     </div>
+  );
+}
+
+function SelectFilter({
+  name,
+  defaultValue,
+  label,
+  children,
+}: {
+  name: string;
+  defaultValue: string;
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <label className="block">
+      <span className="sr-only">{label}</span>
+      <select
+        name={name}
+        defaultValue={defaultValue}
+        className="h-11 w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3 text-sm outline-none transition focus:border-orange-500 focus:ring-4 focus:ring-orange-500/10 dark:border-neutral-800 dark:bg-neutral-950"
+      >
+        {children}
+      </select>
+    </label>
+  );
+}
+
+function ActionButton({
+  icon: Icon,
+  children,
+  variant,
+}: {
+  icon: LucideIcon;
+  children: React.ReactNode;
+  variant:
+    | "neutral"
+    | "success"
+    | "softSuccess"
+    | "warning"
+    | "danger"
+    | "solidDanger";
+}) {
+  const classes = {
+    neutral:
+      "border border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800",
+    success: "bg-green-600 text-white hover:bg-green-700",
+    softSuccess:
+      "border border-green-200 bg-green-50 text-green-700 hover:bg-green-100 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-400 dark:hover:bg-green-500/20",
+    warning:
+      "border border-orange-200 bg-orange-50 text-orange-700 hover:bg-orange-100 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400 dark:hover:bg-orange-500/20",
+    danger:
+      "border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400 dark:hover:bg-red-500/20",
+    solidDanger: "bg-red-600 text-white hover:bg-red-700",
+  };
+
+  return (
+    <button
+      className={`inline-flex h-9 w-full items-center justify-center gap-2 rounded-xl px-3 text-xs font-semibold transition ${classes[variant]}`}
+    >
+      <Icon className="h-3.5 w-3.5" />
+      {children}
+    </button>
   );
 }

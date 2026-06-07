@@ -799,6 +799,20 @@ export async function POST(request: Request) {
       }
     }
 
+    const { error: notificationError } = await supabase.rpc(
+      "create_order_notification",
+      {
+        p_company_id: companyId,
+        p_order_id: order.id,
+        p_order_number: order.order_number,
+        p_customer_name: customerName,
+      }
+    );
+
+    if (notificationError) {
+      console.error("Erro ao criar notificação do pedido:", notificationError);
+    }
+
     return NextResponse.json({
       success: true,
       order_id: order.id,

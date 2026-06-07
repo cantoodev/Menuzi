@@ -167,6 +167,20 @@ export function SidebarContent({
   const supabase = createClient();
 
   const [companyName, setCompanyName] = useState("Meu Restaurante");
+  const [companyId, setCompanyId] = useState<string | null>(null);
+  const [pendingOrdersCount, setPendingOrdersCount] = useState(0);
+
+  async function loadPendingOrdersCount(currentCompanyId: string) {
+    const { count, error } = await supabase
+      .from("orders")
+      .select("id", { count: "exact", head: true })
+      .eq("company_id", currentCompanyId)
+      .eq("status", "pending");
+
+    if (!error) {
+      setPendingOrdersCount(count || 0);
+    }
+  }
 
   async function getCompanyName() {
     const {
@@ -183,14 +197,17 @@ export function SidebarContent({
 
     if (profileError) return;
 
-    const companyId = profileData?.[0]?.company_id;
+    const currentCompanyId = profileData?.[0]?.company_id;
 
-    if (!companyId) return;
+    if (!currentCompanyId) return;
+
+    setCompanyId(currentCompanyId);
+    await loadPendingOrdersCount(currentCompanyId);
 
     const { data: companyData, error: companyError } = await supabase
       .from("companies")
       .select("name")
-      .eq("id", companyId)
+      .eq("id", currentCompanyId)
       .limit(1);
 
     if (companyError) return;
@@ -205,6 +222,30 @@ export function SidebarContent({
   useEffect(() => {
     getCompanyName();
   }, []);
+
+  useEffect(() => {
+    if (!companyId) return;
+
+    const channel = supabase
+      .channel(`menuzi-pending-orders-sidebar-${companyId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "orders",
+          filter: `company_id=eq.${companyId}`,
+        },
+        async () => {
+          await loadPendingOrdersCount(companyId);
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [companyId]);
 
   const hasProAccess = planType === "pro";
 
@@ -313,6 +354,9 @@ export function SidebarContent({
                   ? `/upgrade?from=${encodeURIComponent(item.href)}`
                   : item.href;
 
+                const showPendingOrdersBadge =
+                  item.href === "/pedidos" && pendingOrdersCount > 0;
+
                 return (
                   <Link
                     key={item.href}
@@ -353,6 +397,12 @@ export function SidebarContent({
                           {item.title}
                         </span>
 
+                        {showPendingOrdersBadge && (
+                          <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1.5 text-[11px] font-bold text-white">
+                            {pendingOrdersCount > 99 ? "99+" : pendingOrdersCount}
+                          </span>
+                        )}
+
                         {locked && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-orange-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-orange-700 ring-1 ring-orange-200 dark:bg-orange-500/10 dark:text-orange-400 dark:ring-orange-500/20">
                             <Lock className="h-3 w-3" />
@@ -362,7 +412,13 @@ export function SidebarContent({
                       </>
                     )}
 
-                    {collapsed && locked && (
+                    {collapsed && showPendingOrdersBadge && (
+                      <span className="absolute right-1 top-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-bold text-white ring-2 ring-white dark:ring-neutral-950">
+                        {pendingOrdersCount > 9 ? "9+" : pendingOrdersCount}
+                      </span>
+                    )}
+
+                    {collapsed && locked && !showPendingOrdersBadge && (
                       <span className="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full bg-orange-500 text-white">
                         <Lock className="h-2.5 w-2.5" />
                       </span>

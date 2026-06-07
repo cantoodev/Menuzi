@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Menu } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Bell, CheckCheck, Menu } from "lucide-react";
+import { useRouter } from "next/navigation";
 
 import { SubscriptionCountdown } from "@/components/layout/subscription-countdown";
 import { createClient } from "@/lib/supabase/client";
@@ -23,13 +24,60 @@ type DashboardHeaderProps = {
   planLabel: string;
 };
 
+type NotificationItem = {
+  id: string;
+  type: string;
+  title: string;
+  message: string | null;
+  href: string | null;
+  read_at: string | null;
+  created_at: string;
+};
+
+function formatNotificationDate(value: string) {
+  const date = new Date(value);
+
+  return date.toLocaleString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
   const supabase = createClient();
+  const router = useRouter();
 
+  const [companyId, setCompanyId] = useState<string | null>(null);
   const [companyName, setCompanyName] = useState("Meu Restaurante");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [loadingNotifications, setLoadingNotifications] = useState(false);
 
-  async function getCompanyName() {
+  const unreadCount = useMemo(() => {
+    return notifications.filter((notification) => !notification.read_at).length;
+  }, [notifications]);
+
+  async function loadNotifications(currentCompanyId: string) {
+    setLoadingNotifications(true);
+
+    const { data, error } = await supabase
+      .from("notifications")
+      .select("id, type, title, message, href, read_at, created_at")
+      .eq("company_id", currentCompanyId)
+      .order("created_at", { ascending: false })
+      .limit(8);
+
+    if (!error) {
+      setNotifications((data || []) as NotificationItem[]);
+    }
+
+    setLoadingNotifications(false);
+  }
+
+  async function getCompanyData() {
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -46,14 +94,17 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
       return;
     }
 
-    const companyId = profileData?.[0]?.company_id;
+    const currentCompanyId = profileData?.[0]?.company_id;
 
-    if (!companyId) return;
+    if (!currentCompanyId) return;
+
+    setCompanyId(currentCompanyId);
+    await loadNotifications(currentCompanyId);
 
     const { data: companyData, error: companyError } = await supabase
       .from("companies")
       .select("name")
-      .eq("id", companyId)
+      .eq("id", currentCompanyId)
       .limit(1);
 
     if (companyError) {
@@ -67,9 +118,77 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
     }
   }
 
+  async function handleNotificationClick(notification: NotificationItem) {
+    if (!notification.read_at) {
+      const readAt = new Date().toISOString();
+
+      setNotifications((currentNotifications) =>
+        currentNotifications.map((currentNotification) =>
+          currentNotification.id === notification.id
+            ? { ...currentNotification, read_at: readAt }
+            : currentNotification
+        )
+      );
+
+      await supabase
+        .from("notifications")
+        .update({ read_at: readAt })
+        .eq("id", notification.id);
+    }
+
+    setNotificationsOpen(false);
+
+    if (notification.href) {
+      router.push(notification.href);
+    }
+  }
+
+  async function handleMarkAllAsRead() {
+    if (!companyId || unreadCount === 0) return;
+
+    const readAt = new Date().toISOString();
+
+    setNotifications((currentNotifications) =>
+      currentNotifications.map((notification) => ({
+        ...notification,
+        read_at: notification.read_at || readAt,
+      }))
+    );
+
+    await supabase
+      .from("notifications")
+      .update({ read_at: readAt })
+      .eq("company_id", companyId)
+      .is("read_at", null);
+  }
+
   useEffect(() => {
-    getCompanyName();
+    getCompanyData();
   }, []);
+
+  useEffect(() => {
+    if (!companyId) return;
+
+    const channel = supabase
+      .channel(`menuzi-notifications-header-${companyId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "notifications",
+          filter: `company_id=eq.${companyId}`,
+        },
+        async () => {
+          await loadNotifications(companyId);
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [companyId]);
 
   return (
     <header className="sticky top-0 z-50 border-b border-neutral-200/50 bg-neutral-50/70 px-4 py-3 backdrop-blur-md backdrop-saturate-150 supports-backdrop-filter:bg-neutral-50/60 dark:border-neutral-800/50 dark:bg-neutral-950/70 dark:supports-backdrop-filter:bg-neutral-950/60 sm:px-6 lg:px-8">
@@ -111,6 +230,100 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
 
         <div className="flex shrink-0 items-center gap-2 sm:gap-3">
           <SubscriptionCountdown />
+
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setNotificationsOpen((currentValue) => !currentValue)}
+              className="relative inline-flex h-10 w-10 items-center justify-center rounded-xl border border-neutral-200 bg-white text-neutral-600 transition hover:bg-neutral-100 hover:text-neutral-950 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800 dark:hover:text-neutral-50"
+              title="Notificações"
+            >
+              <Bell className="h-4 w-4" />
+
+              {unreadCount > 0 && (
+                <span className="absolute -right-1 -top-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-bold text-white ring-2 ring-neutral-50 dark:ring-neutral-950">
+                  {unreadCount > 9 ? "9+" : unreadCount}
+                </span>
+              )}
+            </button>
+
+            {notificationsOpen && (
+              <div className="absolute right-0 top-12 z-50 w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-xl shadow-neutral-950/10 dark:border-neutral-800 dark:bg-neutral-900 dark:shadow-black/30">
+                <div className="flex items-center justify-between gap-3 border-b border-neutral-200 px-4 py-3 dark:border-neutral-800">
+                  <div>
+                    <p className="text-sm font-bold text-neutral-950 dark:text-neutral-50">
+                      Notificações
+                    </p>
+
+                    <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                      {unreadCount > 0
+                        ? `${unreadCount} não lida(s)`
+                        : "Tudo em dia"}
+                    </p>
+                  </div>
+
+                  {unreadCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleMarkAllAsRead}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-neutral-100 px-3 py-1.5 text-xs font-semibold text-neutral-700 transition hover:bg-neutral-200 dark:bg-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-700"
+                    >
+                      <CheckCheck className="h-3.5 w-3.5" />
+                      Ler tudo
+                    </button>
+                  )}
+                </div>
+
+                <div className="max-h-96 overflow-y-auto">
+                  {loadingNotifications ? (
+                    <div className="px-4 py-8 text-center text-sm text-neutral-500 dark:text-neutral-400">
+                      Carregando notificações...
+                    </div>
+                  ) : notifications.length === 0 ? (
+                    <div className="px-4 py-8 text-center text-sm text-neutral-500 dark:text-neutral-400">
+                      Nenhuma notificação por enquanto.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-neutral-200 dark:divide-neutral-800">
+                      {notifications.map((notification) => (
+                        <button
+                          key={notification.id}
+                          type="button"
+                          onClick={() => handleNotificationClick(notification)}
+                          className="flex w-full gap-3 px-4 py-3 text-left transition hover:bg-neutral-50 dark:hover:bg-neutral-800/70"
+                        >
+                          <span
+                            className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${
+                              notification.read_at
+                                ? "bg-neutral-300 dark:bg-neutral-700"
+                                : "bg-orange-500"
+                            }`}
+                          />
+
+                          <span className="min-w-0">
+                            <span className="block text-sm font-semibold text-neutral-950 dark:text-neutral-50">
+                              {notification.title}
+                            </span>
+
+                            {notification.message && (
+                              <span className="mt-1 line-clamp-2 block text-xs leading-5 text-neutral-500 dark:text-neutral-400">
+                                {notification.message}
+                              </span>
+                            )}
+
+                            <span className="mt-1 block text-[11px] font-medium text-neutral-400 dark:text-neutral-500">
+                              {formatNotificationDate(notification.created_at)}
+                            </span>
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
           <ThemeToggle />
           <LogoutButton />
         </div>

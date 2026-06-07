@@ -6,13 +6,17 @@ import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import {
+  AlertTriangle,
   ArrowLeft,
+  Ban,
   CheckCircle2,
   ChefHat,
   Clock,
   CreditCard,
   MapPin,
+  MessageCircle,
   PackageCheck,
+  RefreshCw,
   ReceiptText,
   Table2,
   Truck,
@@ -152,6 +156,7 @@ export default function PedidoDetalhesPage() {
   const [paymentMethod, setPaymentMethod] = useState("pix");
   const [paymentAmount, setPaymentAmount] = useState("");
   const [registeringPayment, setRegisteringPayment] = useState(false);
+  const [actionLoading, setActionLoading] = useState<string | null>(null);
 
   async function getOrder() {
     setLoading(true);
@@ -753,6 +758,254 @@ export default function PedidoDetalhesPage() {
     setRegisteringPayment(false);
   }
 
+  function getCustomerWhatsAppUrl() {
+    if (!order?.customer_phone) return null;
+
+    const phone = order.customer_phone.replace(/\D/g, "");
+
+    if (!phone) return null;
+
+    const normalizedPhone = phone.startsWith("55") ? phone : `55${phone}`;
+    const message = encodeURIComponent(
+      `Olá${order.customer_name ? `, ${order.customer_name}` : ""}! Aqui é do restaurante. Estamos falando sobre seu pedido #${order.order_number || ""}.`
+    );
+
+    return `https://wa.me/${normalizedPhone}?text=${message}`;
+  }
+
+  async function deductOrderStock(currentOrder: Order) {
+    try {
+      const response = await fetch("/api/stock/deduct-order", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          orderId: currentOrder.id,
+        }),
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        if (result?.insufficientItems?.length > 0) {
+          const firstItem = result.insufficientItems[0];
+
+          toast.warning(
+            firstItem?.message ||
+              "Pedido aceito, mas não foi possível baixar o estoque por falta de insumo."
+          );
+
+          return;
+        }
+
+        toast.warning(
+          result?.error ||
+            "Pedido aceito, mas não foi possível baixar o estoque automaticamente."
+        );
+
+        return;
+      }
+
+      if (result?.alreadyDeducted || result?.skipped) return;
+
+      if (result?.success) {
+        toast.success("Estoque baixado automaticamente.");
+      }
+    } catch {
+      toast.warning(
+        "Pedido aceito, mas ocorreu um erro ao baixar o estoque automaticamente."
+      );
+    }
+  }
+
+  async function handleAcceptOrder() {
+    if (!order) return;
+
+    setActionLoading("accept");
+
+    const { error: orderError } = await supabase
+      .from("orders")
+      .update({
+        status: "confirmed",
+        kitchen_status: "pending",
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", order.id);
+
+    if (orderError) {
+      toast.error(orderError.message);
+      setActionLoading(null);
+      return;
+    }
+
+    const { error: itemsError } = await supabase
+      .from("order_items")
+      .update({
+        send_to_kitchen: true,
+        kitchen_status: "pending",
+      })
+      .eq("order_id", order.id)
+      .eq("canceled", false);
+
+    if (itemsError) {
+      toast.error(itemsError.message);
+      setActionLoading(null);
+      return;
+    }
+
+    await deductOrderStock(order);
+    await getOrder();
+
+    toast.success(`Pedido #${order.order_number || ""} aceito com sucesso!`);
+    setActionLoading(null);
+  }
+
+  async function handleCancelOrder(mode: "cancel" | "reject") {
+    if (!order) return;
+
+    const label = mode === "reject" ? "recusar" : "cancelar";
+    const confirmed = window.confirm(
+      `Tem certeza que deseja ${label} este pedido?`
+    );
+
+    if (!confirmed) return;
+
+    const reason =
+      window.prompt(
+        `Informe o motivo para ${label} o pedido:`,
+        mode === "reject" ? "Pedido recusado pelo restaurante." : "Pedido cancelado pelo restaurante."
+      ) || (mode === "reject" ? "Pedido recusado pelo restaurante." : "Pedido cancelado pelo restaurante.");
+
+    setActionLoading(mode);
+
+    const nextPaymentStatus =
+      order.payment_status === "paid" || order.payment_status === "partial"
+        ? order.payment_status
+        : "canceled";
+
+    const { error: orderError } = await supabase
+      .from("orders")
+      .update({
+        status: "canceled",
+        kitchen_status: "canceled",
+        payment_status: nextPaymentStatus,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", order.id);
+
+    if (orderError) {
+      toast.error(orderError.message);
+      setActionLoading(null);
+      return;
+    }
+
+    const { error: itemsError } = await supabase
+      .from("order_items")
+      .update({
+        canceled: true,
+        cancel_reason: reason,
+        canceled_at: new Date().toISOString(),
+        kitchen_status: "canceled",
+      })
+      .eq("order_id", order.id);
+
+    if (itemsError) {
+      toast.error(itemsError.message);
+      setActionLoading(null);
+      return;
+    }
+
+    await getOrder();
+
+    toast.success(mode === "reject" ? "Pedido recusado." : "Pedido cancelado.");
+    setActionLoading(null);
+  }
+
+  async function handleChangeOrderStatus(
+    nextStatus: OrderStatus,
+    nextKitchenStatus?: KitchenStatus | null
+  ) {
+    if (!order) return;
+
+    setActionLoading(`status-${nextStatus}`);
+
+    const payload: {
+      status: OrderStatus;
+      updated_at: string;
+      kitchen_status?: KitchenStatus | null;
+    } = {
+      status: nextStatus,
+      updated_at: new Date().toISOString(),
+    };
+
+    if (nextKitchenStatus !== undefined) {
+      payload.kitchen_status = nextKitchenStatus;
+    }
+
+    const { error: orderError } = await supabase
+      .from("orders")
+      .update(payload)
+      .eq("id", order.id);
+
+    if (orderError) {
+      toast.error(orderError.message);
+      setActionLoading(null);
+      return;
+    }
+
+    if (nextKitchenStatus) {
+      const { error: itemsError } = await supabase
+        .from("order_items")
+        .update({ kitchen_status: nextKitchenStatus })
+        .eq("order_id", order.id)
+        .eq("canceled", false)
+        .eq("send_to_kitchen", true);
+
+      if (itemsError) {
+        toast.error(itemsError.message);
+        setActionLoading(null);
+        return;
+      }
+    }
+
+    await getOrder();
+
+    toast.success("Status do pedido atualizado.");
+    setActionLoading(null);
+  }
+
+  async function handleChangePaymentStatus(nextStatus: PaymentStatus) {
+    if (!order) return;
+
+    setActionLoading(`payment-${nextStatus}`);
+
+    const nextOrderStatus =
+      nextStatus === "paid" && order.status !== "canceled"
+        ? "closed"
+        : order.status;
+
+    const { error } = await supabase
+      .from("orders")
+      .update({
+        payment_status: nextStatus,
+        status: nextOrderStatus,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", order.id);
+
+    if (error) {
+      toast.error(error.message);
+      setActionLoading(null);
+      return;
+    }
+
+    await getOrder();
+
+    toast.success("Status de pagamento atualizado.");
+    setActionLoading(null);
+  }
+
   useEffect(() => {
     if (!orderId) return;
 
@@ -1043,6 +1296,156 @@ export default function PedidoDetalhesPage() {
           </div>
 
           <div className="space-y-6 xl:sticky xl:top-24 xl:self-start">
+            {order && (
+              <ContentCard
+                title="Ações do pedido"
+                description="Controle status, pagamento, contato do cliente e fluxo operacional."
+              >
+                <div className="space-y-4">
+                  {order.status === "pending" && (
+                    <div className="rounded-2xl border border-orange-200 bg-orange-50 p-4 dark:border-orange-500/20 dark:bg-orange-500/10">
+                      <p className="flex items-center gap-2 text-sm font-bold text-orange-700 dark:text-orange-400">
+                        <AlertTriangle className="h-4 w-4" />
+                        Pedido aguardando confirmação
+                      </p>
+
+                      <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                        <button
+                          type="button"
+                          onClick={handleAcceptOrder}
+                          disabled={!!actionLoading}
+                          className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-green-600 px-4 text-sm font-semibold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          <CheckCircle2 className="h-4 w-4" />
+                          {actionLoading === "accept" ? "Aceitando..." : "Aceitar"}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleCancelOrder("reject")}
+                          disabled={!!actionLoading}
+                          className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 text-sm font-semibold text-red-700 transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400 dark:hover:bg-red-500/20"
+                        >
+                          <XCircle className="h-4 w-4" />
+                          {actionLoading === "reject" ? "Recusando..." : "Recusar"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid gap-2">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                      Status do pedido
+                    </p>
+
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <button
+                        type="button"
+                        onClick={() => handleChangeOrderStatus("confirmed", "pending")}
+                        disabled={!!actionLoading || order.status === "canceled"}
+                        className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-700 transition hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-400 dark:hover:bg-blue-500/20"
+                      >
+                        Confirmar
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleChangeOrderStatus("in_progress", "preparing")}
+                        disabled={!!actionLoading || order.status === "canceled"}
+                        className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-orange-200 bg-orange-50 px-3 text-xs font-semibold text-orange-700 transition hover:bg-orange-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400 dark:hover:bg-orange-500/20"
+                      >
+                        Em preparo
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleChangeOrderStatus("ready", "ready")}
+                        disabled={!!actionLoading || order.status === "canceled"}
+                        className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-green-200 bg-green-50 px-3 text-xs font-semibold text-green-700 transition hover:bg-green-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-400 dark:hover:bg-green-500/20"
+                      >
+                        Pronto
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleChangeOrderStatus(
+                            order.order_type === "delivery" ? "delivered" : "finished",
+                            "delivered"
+                          )
+                        }
+                        disabled={!!actionLoading || order.status === "canceled"}
+                        className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-700 transition hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                      >
+                        {order.order_type === "delivery" ? "Entregue" : "Finalizar"}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid gap-2">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                      Pagamento
+                    </p>
+
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <button
+                        type="button"
+                        onClick={() => handleChangePaymentStatus("paid")}
+                        disabled={!!actionLoading || order.payment_status === "paid"}
+                        className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-green-600 px-3 text-xs font-semibold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        Pago
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleChangePaymentStatus("pending")}
+                        disabled={!!actionLoading}
+                        className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-yellow-200 bg-yellow-50 px-3 text-xs font-semibold text-yellow-700 transition hover:bg-yellow-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-yellow-500/20 dark:bg-yellow-500/10 dark:text-yellow-400 dark:hover:bg-yellow-500/20"
+                      >
+                        Pendente
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid gap-2">
+                    {getCustomerWhatsAppUrl() && (
+                      <a
+                        href={getCustomerWhatsAppUrl() || "#"}
+                        target="_blank"
+                        className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-green-200 bg-green-50 px-4 text-sm font-semibold text-green-700 transition hover:bg-green-100 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-400 dark:hover:bg-green-500/20"
+                      >
+                        <MessageCircle className="h-4 w-4" />
+                        Chamar cliente no WhatsApp
+                      </a>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={getOrder}
+                      disabled={!!actionLoading}
+                      className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-4 text-sm font-medium text-neutral-700 transition hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                    >
+                      <RefreshCw className="h-4 w-4" />
+                      Atualizar pedido
+                    </button>
+
+                    {order.status !== "canceled" && (
+                      <button
+                        type="button"
+                        onClick={() => handleCancelOrder("cancel")}
+                        disabled={!!actionLoading}
+                        className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 text-sm font-semibold text-red-700 transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400 dark:hover:bg-red-500/20"
+                      >
+                        <Ban className="h-4 w-4" />
+                        Cancelar pedido
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </ContentCard>
+            )}
+
             <ContentCard title="Resumo do pedido">
               <div className="space-y-5">
                 <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
