@@ -477,6 +477,24 @@ export default function OnboardingPage() {
     return `${baseSlug || "minha-loja"}-${randomSuffix}`;
   }
 
+  async function ensureCompanyForCurrentUser() {
+    const response = await fetch("/api/onboarding/ensure-company", {
+      method: "POST",
+    });
+
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(result.error || "Empresa não cadastrada.");
+    }
+
+    if (!result.companyId) {
+      throw new Error("Empresa não cadastrada.");
+    }
+
+    return result.companyId as string;
+  }
+
   function formatMoney(value: number) {
     return Number(value || 0).toLocaleString("pt-BR", {
       style: "currency",
@@ -576,10 +594,19 @@ export default function OnboardingPage() {
       return;
     }
 
-    const currentCompanyId = profileData?.[0]?.company_id;
+    let currentCompanyId = profileData?.[0]?.company_id || null;
 
-    if (!currentCompanyId) {
-      toast.error("Empresa não encontrada para este usuário.");
+    try {
+      if (!currentCompanyId) {
+        currentCompanyId = await ensureCompanyForCurrentUser();
+      }
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Não foi possível criar a empresa inicial.";
+
+      toast.error(message);
       setLoading(false);
       return;
     }
@@ -665,6 +692,7 @@ export default function OnboardingPage() {
     setStep(Number(currentCompany.onboarding_step || 1));
     setLoading(false);
   }
+
 
   async function createInitialTables(currentCompanyId: string) {
     if (tablesCount <= 0) return;
@@ -763,9 +791,19 @@ export default function OnboardingPage() {
   }
 
   async function handleFinishOnboarding() {
-    if (!companyId) {
-      toast.error("Empresa não encontrada.");
-      return;
+    let activeCompanyId = companyId;
+
+    if (!activeCompanyId) {
+      try {
+        activeCompanyId = await ensureCompanyForCurrentUser();
+        setCompanyId(activeCompanyId);
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : "Empresa não encontrada.";
+
+        toast.error(message);
+        return;
+      }
     }
 
     if (!companyName.trim()) {
@@ -801,14 +839,14 @@ export default function OnboardingPage() {
           onboarding_step: 5,
           updated_at: new Date().toISOString(),
         })
-        .eq("id", companyId);
+        .eq("id", activeCompanyId);
 
       if (companyError) {
         throw new Error(companyError.message);
       }
 
-      await createInitialTables(companyId);
-      await createInitialMenu(companyId);
+      await createInitialTables(activeCompanyId);
+      await createInitialMenu(activeCompanyId);
 
       toast.success("Loja configurada com sucesso!");
 
@@ -824,6 +862,7 @@ export default function OnboardingPage() {
       setFinishing(false);
     }
   }
+
 
   async function saveCurrentStep(nextStepValue: number) {
     if (!companyId) return;
