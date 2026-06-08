@@ -97,6 +97,32 @@ async function requireAdmin() {
   return supabase;
 }
 
+type AdminSupabaseClient = Awaited<ReturnType<typeof createClient>>;
+
+async function recordAdminCompanyEvent(
+  supabase: AdminSupabaseClient,
+  params: {
+    companyId: string;
+    eventType: string;
+    title: string;
+    description?: string | null;
+    metadata?: Record<string, unknown>;
+  },
+) {
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  await supabase.rpc("create_admin_company_event", {
+    p_company_id: params.companyId,
+    p_actor_id: user?.id || null,
+    p_event_type: params.eventType,
+    p_title: params.title,
+    p_description: params.description || null,
+    p_metadata: params.metadata || {},
+  });
+}
+
 async function extendTrial(formData: FormData) {
   "use server";
 
@@ -132,6 +158,14 @@ async function extendTrial(formData: FormData) {
     })
     .eq("id", companyId);
 
+  await recordAdminCompanyEvent(supabase, {
+    companyId,
+    eventType: "trial_extended",
+    title: `Trial prorrogado por ${days} dia(s)`,
+    description: `Novo vencimento do trial: ${formatDate(baseDate.toISOString())}.`,
+    metadata: { days, trial_ends_at: baseDate.toISOString() },
+  });
+
   revalidatePath("/admin");
 }
 
@@ -157,6 +191,14 @@ async function activateBasicCompany(formData: FormData) {
     })
     .eq("id", companyId);
 
+  await recordAdminCompanyEvent(supabase, {
+    companyId,
+    eventType: "plan_activated",
+    title: "Plano Básico ativado por 30 dias",
+    description: `Assinatura ativa até ${formatDate(subscriptionEndsAt.toISOString())}.`,
+    metadata: { plan_type: "basic", subscription_ends_at: subscriptionEndsAt.toISOString() },
+  });
+
   revalidatePath("/admin");
 }
 
@@ -181,6 +223,14 @@ async function activateProCompany(formData: FormData) {
       blocked_reason: null,
     })
     .eq("id", companyId);
+
+  await recordAdminCompanyEvent(supabase, {
+    companyId,
+    eventType: "plan_activated",
+    title: "Plano Pro ativado por 30 dias",
+    description: `Assinatura ativa até ${formatDate(subscriptionEndsAt.toISOString())}.`,
+    metadata: { plan_type: "pro", subscription_ends_at: subscriptionEndsAt.toISOString() },
+  });
 
   revalidatePath("/admin");
 }
@@ -222,6 +272,14 @@ async function renewSubscription(formData: FormData) {
     })
     .eq("id", companyId);
 
+  await recordAdminCompanyEvent(supabase, {
+    companyId,
+    eventType: "subscription_renewed",
+    title: `Plano ${getPlanLabel(planType)} renovado por ${days} dia(s)`,
+    description: `Novo vencimento da assinatura: ${formatDate(baseDate.toISOString())}.`,
+    metadata: { plan_type: planType, days, subscription_ends_at: baseDate.toISOString() },
+  });
+
   revalidatePath("/admin");
 }
 
@@ -233,14 +291,24 @@ async function expireCompany(formData: FormData) {
 
   if (!companyId) return;
 
+  const now = new Date().toISOString();
+
   await supabase
     .from("companies")
     .update({
       subscription_status: "expired",
-      trial_ends_at: new Date().toISOString(),
-      subscription_ends_at: new Date().toISOString(),
+      trial_ends_at: now,
+      subscription_ends_at: now,
     })
     .eq("id", companyId);
+
+  await recordAdminCompanyEvent(supabase, {
+    companyId,
+    eventType: "company_expired",
+    title: "Empresa expirada manualmente",
+    description: "Trial e assinatura foram encerrados manualmente.",
+    metadata: { expired_at: now },
+  });
 
   revalidatePath("/admin");
 }
@@ -260,6 +328,13 @@ async function cancelCompany(formData: FormData) {
     })
     .eq("id", companyId);
 
+  await recordAdminCompanyEvent(supabase, {
+    companyId,
+    eventType: "company_canceled",
+    title: "Empresa cancelada",
+    description: "Assinatura/conta marcada como cancelada manualmente.",
+  });
+
   revalidatePath("/admin");
 }
 
@@ -273,16 +348,27 @@ async function blockCompany(formData: FormData) {
 
   if (!companyId) return;
 
+  const blockedAt = new Date().toISOString();
+  const reason =
+    blockedReason ||
+    "Empresa bloqueada manualmente pelo administrador do Menuzi.";
+
   await supabase
     .from("companies")
     .update({
       subscription_status: "blocked",
-      blocked_at: new Date().toISOString(),
-      blocked_reason:
-        blockedReason ||
-        "Empresa bloqueada manualmente pelo administrador do Menuzi.",
+      blocked_at: blockedAt,
+      blocked_reason: reason,
     })
     .eq("id", companyId);
+
+  await recordAdminCompanyEvent(supabase, {
+    companyId,
+    eventType: "company_blocked",
+    title: "Empresa bloqueada",
+    description: reason,
+    metadata: { blocked_at: blockedAt },
+  });
 
   revalidatePath("/admin");
 }
@@ -304,6 +390,13 @@ async function unblockCompany(formData: FormData) {
     })
     .eq("id", companyId);
 
+  await recordAdminCompanyEvent(supabase, {
+    companyId,
+    eventType: "company_unblocked",
+    title: "Empresa desbloqueada",
+    description: "Bloqueio removido manualmente pelo administrador.",
+  });
+
   revalidatePath("/admin");
 }
 
@@ -322,6 +415,14 @@ async function updateCompanyPlan(formData: FormData) {
     .from("companies")
     .update({ plan_type: planType })
     .eq("id", companyId);
+
+  await recordAdminCompanyEvent(supabase, {
+    companyId,
+    eventType: "plan_changed",
+    title: `Plano alterado para ${getPlanLabel(planType)}`,
+    description: "Plano da empresa alterado manualmente pelo administrador.",
+    metadata: { plan_type: planType },
+  });
 
   revalidatePath("/admin");
 }
@@ -736,7 +837,7 @@ export default async function AdminPage({
 
   return (
     <main className="min-h-screen bg-neutral-100 text-neutral-950 dark:bg-neutral-950 dark:text-neutral-50">
-      <section className="border-b border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
+      <section id="visao-geral" className="border-b border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
         <div className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
           <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
             <div>
@@ -799,7 +900,7 @@ export default async function AdminPage({
             })}
           </div>
 
-          <div className="mt-4 grid gap-3 md:grid-cols-4">
+          <div id="alertas" className="mt-4 grid gap-3 md:grid-cols-4">
             {expiringSoon > 0 && (
               <AlertCard
                 icon={AlertTriangle}
@@ -835,7 +936,19 @@ export default async function AdminPage({
         </div>
       </section>
 
-      <section className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
+
+
+      <AdminNavbar
+        totalCompanies={totalCompanies}
+        activeTrials={activeTrials}
+        activeSubscriptions={activeSubscriptions}
+        expiredCompanies={expiredCompanies}
+        blockedCompanies={blockedCompanies}
+        canceledCompanies={canceledCompanies}
+        expiringSoon={expiringSoon}
+      />
+
+      <section id="empresas" className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
         <div className="mb-5 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div>
             <h2 className="text-xl font-bold text-neutral-950 dark:text-neutral-50">
@@ -1071,6 +1184,14 @@ export default async function AdminPage({
                       </p>
 
                       <div className="mt-4 grid gap-3">
+                        <Link
+                          href={`/admin/empresas/${company.id}`}
+                          className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-neutral-950 px-3 text-xs font-bold text-white transition hover:bg-neutral-800 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
+                        >
+                          Ver detalhes da empresa
+                          <ArrowUpRight className="h-3.5 w-3.5" />
+                        </Link>
+
                         <div className="rounded-xl border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900">
                           <p className="mb-2 text-xs font-semibold text-neutral-500 dark:text-neutral-400">
                             Plano da empresa
@@ -1262,6 +1383,126 @@ export default async function AdminPage({
         )}
       </section>
     </main>
+  );
+}
+
+
+function AdminNavbar({
+  totalCompanies,
+  activeTrials,
+  activeSubscriptions,
+  expiredCompanies,
+  blockedCompanies,
+  canceledCompanies,
+  expiringSoon,
+}: {
+  totalCompanies: number;
+  activeTrials: number;
+  activeSubscriptions: number;
+  expiredCompanies: number;
+  blockedCompanies: number;
+  canceledCompanies: number;
+  expiringSoon: number;
+}) {
+  const navItems = [
+    {
+      label: "Visão geral",
+      href: "/admin#visao-geral",
+      icon: ShieldCheck,
+      count: null,
+      className: "text-neutral-700 dark:text-neutral-300",
+    },
+    {
+      label: "Empresas",
+      href: "/admin#empresas",
+      icon: Building2,
+      count: totalCompanies,
+      className: "text-neutral-700 dark:text-neutral-300",
+    },
+    {
+      label: "Trials",
+      href: "/admin?status=trialing#empresas",
+      icon: Timer,
+      count: activeTrials,
+      className: "text-blue-700 dark:text-blue-400",
+    },
+    {
+      label: "Ativas",
+      href: "/admin?status=active#empresas",
+      icon: CheckCircle2,
+      count: activeSubscriptions,
+      className: "text-green-700 dark:text-green-400",
+    },
+    {
+      label: "Vencendo",
+      href: "/admin#alertas",
+      icon: AlertTriangle,
+      count: expiringSoon,
+      className: "text-orange-700 dark:text-orange-400",
+    },
+    {
+      label: "Expiradas",
+      href: "/admin?status=expired#empresas",
+      icon: XCircle,
+      count: expiredCompanies,
+      className: "text-red-700 dark:text-red-400",
+    },
+    {
+      label: "Bloqueadas",
+      href: "/admin?status=blocked#empresas",
+      icon: Ban,
+      count: blockedCompanies,
+      className: "text-red-700 dark:text-red-400",
+    },
+    {
+      label: "Canceladas",
+      href: "/admin?status=canceled#empresas",
+      icon: XCircle,
+      count: canceledCompanies,
+      className: "text-neutral-700 dark:text-neutral-300",
+    },
+  ];
+
+  return (
+    <div className="sticky top-0 z-30 border-b border-neutral-200/80 bg-neutral-100/90 backdrop-blur-2xl dark:border-neutral-800/80 dark:bg-neutral-950/90">
+      <div className="mx-auto w-full max-w-7xl px-4 py-3 sm:px-6 lg:px-8">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-orange-600 dark:text-orange-400">
+              Central SaaS
+            </p>
+            <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
+              Navegue por status, alertas e empresas sem perder o contexto.
+            </p>
+          </div>
+
+          <div className="-mx-4 overflow-x-auto px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:mx-0 lg:px-0">
+            <div className="flex w-max items-center gap-2">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+
+                return (
+                  <Link
+                    key={item.label}
+                    href={item.href}
+                    className={`inline-flex h-10 shrink-0 items-center gap-2 rounded-2xl border border-neutral-200 bg-white px-3 text-xs font-bold shadow-sm transition hover:-translate-y-0.5 hover:border-orange-200 hover:bg-orange-50 dark:border-neutral-800 dark:bg-neutral-900 dark:hover:border-orange-500/20 dark:hover:bg-orange-500/10 ${item.className}`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    {item.label}
+
+                    {item.count !== null && (
+                      <span className="ml-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-neutral-100 px-1.5 text-[11px] font-black text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200">
+                        {item.count}
+                      </span>
+                    )}
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
 

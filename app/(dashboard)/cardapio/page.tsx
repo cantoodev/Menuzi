@@ -41,7 +41,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
-type TabKey = "products" | "categories" | "addons" | "daily" | "publish";
+type TabKey = "products" | "categories" | "addons" | "daily" | "banners" | "publish";
 
 type Company = {
   id: string;
@@ -126,6 +126,22 @@ type ProductDailySpecial = {
         active: boolean;
       }[]
     | null;
+};
+
+type PublicMenuBanner = {
+  id: string;
+  company_id: string;
+  title: string;
+  description: string | null;
+  image_url: string | null;
+  badge_text: string | null;
+  button_text: string | null;
+  button_href: string | null;
+  active: boolean;
+  sort_order: number;
+  starts_at: string | null;
+  ends_at: string | null;
+  created_at: string;
 };
 
 
@@ -346,6 +362,12 @@ const tabs: {
     icon: CalendarDays,
   },
   {
+    key: "banners",
+    label: "Banners",
+    description: "Promoções do cardápio",
+    icon: ImageIcon,
+  },
+  {
     key: "publish",
     label: "Publicação",
     description: "Link público e QR Code",
@@ -366,6 +388,9 @@ export default function CardapioPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [optionGroups, setOptionGroups] = useState<ProductOptionGroup[]>([]);
   const [dailySpecials, setDailySpecials] = useState<ProductDailySpecial[]>([]);
+  const [publicMenuBanners, setPublicMenuBanners] = useState<PublicMenuBanner[]>(
+    [],
+  );
   const [loadingPage, setLoadingPage] = useState(true);
 
   const [searchTerm, setSearchTerm] = useState("");
@@ -449,6 +474,20 @@ export default function CardapioPage() {
   const [savingDailySpecial, setSavingDailySpecial] = useState(false);
   const [deletingDailySpecialId, setDeletingDailySpecialId] = useState<string | null>(null);
 
+  const [editingBannerId, setEditingBannerId] = useState<string | null>(null);
+  const [bannerTitle, setBannerTitle] = useState("");
+  const [bannerDescription, setBannerDescription] = useState("");
+  const [bannerImageUrl, setBannerImageUrl] = useState("");
+  const [bannerBadgeText, setBannerBadgeText] = useState("Promoção");
+  const [bannerButtonText, setBannerButtonText] = useState("");
+  const [bannerButtonHref, setBannerButtonHref] = useState("");
+  const [bannerSortOrder, setBannerSortOrder] = useState("0");
+  const [bannerStartsAt, setBannerStartsAt] = useState("");
+  const [bannerEndsAt, setBannerEndsAt] = useState("");
+  const [bannerActive, setBannerActive] = useState(true);
+  const [savingBanner, setSavingBanner] = useState(false);
+  const [deletingBannerId, setDeletingBannerId] = useState<string | null>(null);
+
   const publicMenuUrl = useMemo(() => {
     if (!company?.slug || !baseUrl) return "";
     return `${baseUrl}/cardapio/${company.slug}`;
@@ -524,6 +563,7 @@ export default function CardapioPage() {
       getProducts(currentCompanyId),
       getOptionGroups(currentCompanyId),
       getDailySpecials(currentCompanyId),
+      getPublicMenuBanners(currentCompanyId),
     ]);
 
     setLoadingPage(false);
@@ -669,6 +709,37 @@ export default function CardapioPage() {
     }
 
     setDailySpecials((data || []) as unknown as ProductDailySpecial[]);
+  }
+
+
+
+  async function getPublicMenuBanners(currentCompanyId: string) {
+    const { data, error } = await supabase
+      .from("public_menu_banners")
+      .select(
+        "id, company_id, title, description, image_url, badge_text, button_text, button_href, active, sort_order, starts_at, ends_at, created_at",
+      )
+      .eq("company_id", currentCompanyId)
+      .order("sort_order", { ascending: true })
+      .order("created_at", { ascending: false });
+
+    if (error) {
+      const errorMessage = error.message.toLowerCase();
+
+      if (
+        errorMessage.includes("public_menu_banners") ||
+        errorMessage.includes("schema cache") ||
+        errorMessage.includes("does not exist")
+      ) {
+        setPublicMenuBanners([]);
+        return;
+      }
+
+      toast.error(error.message);
+      return;
+    }
+
+    setPublicMenuBanners((data || []) as PublicMenuBanner[]);
   }
 
 
@@ -1393,6 +1464,157 @@ export default function CardapioPage() {
   }
 
 
+  function formatDateTimeLocalValue(value: string | null) {
+    if (!value) return "";
+
+    const date = new Date(value);
+
+    if (Number.isNaN(date.getTime())) return "";
+
+    const offset = date.getTimezoneOffset();
+    const localDate = new Date(date.getTime() - offset * 60 * 1000);
+
+    return localDate.toISOString().slice(0, 16);
+  }
+
+  function clearBannerForm() {
+    setEditingBannerId(null);
+    setBannerTitle("");
+    setBannerDescription("");
+    setBannerImageUrl("");
+    setBannerBadgeText("Promoção");
+    setBannerButtonText("");
+    setBannerButtonHref("");
+    setBannerSortOrder("0");
+    setBannerStartsAt("");
+    setBannerEndsAt("");
+    setBannerActive(true);
+  }
+
+  function handleEditBanner(banner: PublicMenuBanner) {
+    setEditingBannerId(banner.id);
+    setBannerTitle(banner.title);
+    setBannerDescription(banner.description || "");
+    setBannerImageUrl(banner.image_url || "");
+    setBannerBadgeText(banner.badge_text || "Promoção");
+    setBannerButtonText(banner.button_text || "");
+    setBannerButtonHref(banner.button_href || "");
+    setBannerSortOrder(String(banner.sort_order || 0));
+    setBannerStartsAt(formatDateTimeLocalValue(banner.starts_at));
+    setBannerEndsAt(formatDateTimeLocalValue(banner.ends_at));
+    setBannerActive(banner.active);
+    setActiveTab("banners");
+  }
+
+  async function handleSaveBanner(e: FormEvent) {
+    e.preventDefault();
+
+    if (!companyId) {
+      toast.error("Empresa não encontrada.");
+      return;
+    }
+
+    const formattedTitle = bannerTitle.trim();
+
+    if (!formattedTitle) {
+      toast.warning("Informe o título do banner.");
+      return;
+    }
+
+    const formattedSortOrder = Number(bannerSortOrder || 0);
+
+    if (Number.isNaN(formattedSortOrder)) {
+      toast.warning("Informe uma ordem válida.");
+      return;
+    }
+
+    setSavingBanner(true);
+
+    const payload = {
+      company_id: companyId,
+      title: formattedTitle,
+      description: bannerDescription.trim() || null,
+      image_url: bannerImageUrl.trim() || null,
+      badge_text: bannerBadgeText.trim() || null,
+      button_text: bannerButtonText.trim() || null,
+      button_href: bannerButtonHref.trim() || null,
+      active: bannerActive,
+      sort_order: formattedSortOrder,
+      starts_at: bannerStartsAt ? new Date(bannerStartsAt).toISOString() : null,
+      ends_at: bannerEndsAt ? new Date(bannerEndsAt).toISOString() : null,
+      updated_at: new Date().toISOString(),
+    };
+
+    const query = editingBannerId
+      ? supabase
+          .from("public_menu_banners")
+          .update(payload)
+          .eq("id", editingBannerId)
+          .eq("company_id", companyId)
+      : supabase.from("public_menu_banners").insert(payload);
+
+    const { error } = await query;
+
+    if (error) {
+      toast.error(error.message);
+      setSavingBanner(false);
+      return;
+    }
+
+    toast.success(
+      editingBannerId ? "Banner atualizado com sucesso!" : "Banner cadastrado!",
+    );
+
+    clearBannerForm();
+    await getPublicMenuBanners(companyId);
+    setSavingBanner(false);
+  }
+
+  async function handleToggleBanner(banner: PublicMenuBanner) {
+    if (!companyId) return;
+
+    const { error } = await supabase
+      .from("public_menu_banners")
+      .update({
+        active: !banner.active,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", banner.id)
+      .eq("company_id", companyId);
+
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+
+    toast.success(banner.active ? "Banner desativado." : "Banner ativado.");
+    await getPublicMenuBanners(companyId);
+  }
+
+  async function handleDeleteBanner(bannerId: string) {
+    if (!companyId) return;
+
+    setDeletingBannerId(bannerId);
+
+    const { error } = await supabase
+      .from("public_menu_banners")
+      .delete()
+      .eq("id", bannerId)
+      .eq("company_id", companyId);
+
+    if (error) {
+      toast.error(error.message);
+      setDeletingBannerId(null);
+      return;
+    }
+
+    toast.success("Banner removido.");
+    await getPublicMenuBanners(companyId);
+    setDeletingBannerId(null);
+  }
+
+
+
   async function handleCreateDailySpecial(e: FormEvent) {
     e.preventDefault();
 
@@ -1522,6 +1744,10 @@ export default function CardapioPage() {
     0,
   );
 
+  const activePublicMenuBanners = publicMenuBanners.filter(
+    (banner) => banner.active,
+  ).length;
+
   if (loadingPage) {
     return (
       <div>
@@ -1585,7 +1811,7 @@ export default function CardapioPage() {
       </div>
 
       <div className="mb-6 rounded-2xl border border-neutral-200 bg-white p-2 dark:border-neutral-800 dark:bg-neutral-900">
-        <div className="grid gap-2 md:grid-cols-5">
+        <div className="grid gap-2 md:grid-cols-3 xl:grid-cols-6">
           {tabs.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.key;
@@ -2611,6 +2837,373 @@ export default function CardapioPage() {
                     </div>
                   );
                 })}
+              </div>
+            )}
+          </ContentCard>
+        </div>
+      )}
+
+
+      {activeTab === "banners" && (
+        <div className="grid gap-6 xl:grid-cols-[440px_1fr]">
+          <ContentCard
+            title={editingBannerId ? "Editar banner" : "Novo banner"}
+            description="Cadastre promoções, avisos e destaques para aparecer no cardápio público."
+          >
+            <form onSubmit={handleSaveBanner} className="space-y-4">
+              <div className="rounded-2xl border border-orange-200 bg-orange-50 p-4 dark:border-orange-500/20 dark:bg-orange-500/10">
+                <div className="flex items-start gap-3">
+                  <ImageIcon className="mt-0.5 h-5 w-5 shrink-0 text-orange-600 dark:text-orange-400" />
+
+                  <div>
+                    <p className="text-sm font-semibold text-orange-800 dark:text-orange-300">
+                      Banners do cardápio público
+                    </p>
+
+                    <p className="mt-1 text-xs leading-5 text-orange-700/80 dark:text-orange-300/80">
+                      Use para divulgar combos, promoções, frete grátis, avisos
+                      da loja ou campanhas rápidas. Os banners ativos aparecem
+                      no cardápio online.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {bannerImageUrl && (
+                <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-950">
+                  <img
+                    src={bannerImageUrl}
+                    alt="Prévia do banner"
+                    className="h-40 w-full object-cover"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                  Título
+                </label>
+
+                <input
+                  type="text"
+                  value={bannerTitle}
+                  onChange={(e) => setBannerTitle(e.target.value)}
+                  placeholder="Ex: Combo especial do dia"
+                  className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                  Descrição
+                </label>
+
+                <textarea
+                  value={bannerDescription}
+                  onChange={(e) => setBannerDescription(e.target.value)}
+                  placeholder="Ex: Aproveite nosso combo com lanche, batata e refrigerante."
+                  rows={3}
+                  className="w-full resize-none rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
+                />
+              </div>
+
+              <div>
+                <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                  URL da imagem
+                </label>
+
+                <input
+                  type="url"
+                  value={bannerImageUrl}
+                  onChange={(e) => setBannerImageUrl(e.target.value)}
+                  placeholder="https://..."
+                  className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
+                />
+
+                <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                  Pode usar uma imagem hospedada. Upload direto para banners
+                  pode ser adicionado depois.
+                </p>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                    Badge
+                  </label>
+
+                  <input
+                    type="text"
+                    value={bannerBadgeText}
+                    onChange={(e) => setBannerBadgeText(e.target.value)}
+                    placeholder="Ex: Promoção"
+                    className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                    Ordem
+                  </label>
+
+                  <input
+                    type="number"
+                    value={bannerSortOrder}
+                    onChange={(e) => setBannerSortOrder(e.target.value)}
+                    className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50"
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                    Texto do botão
+                  </label>
+
+                  <input
+                    type="text"
+                    value={bannerButtonText}
+                    onChange={(e) => setBannerButtonText(e.target.value)}
+                    placeholder="Ex: Ver promoção"
+                    className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                    Link do botão
+                  </label>
+
+                  <input
+                    type="text"
+                    value={bannerButtonHref}
+                    onChange={(e) => setBannerButtonHref(e.target.value)}
+                    placeholder="#produtos ou https://..."
+                    className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                    Início opcional
+                  </label>
+
+                  <input
+                    type="datetime-local"
+                    value={bannerStartsAt}
+                    onChange={(e) => setBannerStartsAt(e.target.value)}
+                    className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                    Fim opcional
+                  </label>
+
+                  <input
+                    type="datetime-local"
+                    value={bannerEndsAt}
+                    onChange={(e) => setBannerEndsAt(e.target.value)}
+                    className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50"
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 rounded-2xl border border-neutral-200 bg-neutral-50 p-3 text-sm text-neutral-700 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-300">
+                <input
+                  type="checkbox"
+                  checked={bannerActive}
+                  onChange={(e) => setBannerActive(e.target.checked)}
+                  className="h-4 w-4 rounded border-neutral-300 accent-orange-500"
+                />
+                Banner ativo no cardápio público
+              </label>
+
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <button
+                  type="submit"
+                  disabled={savingBanner}
+                  className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <PlusCircle className="h-4 w-4" />
+                  {savingBanner
+                    ? "Salvando..."
+                    : editingBannerId
+                      ? "Salvar alterações"
+                      : "Cadastrar banner"}
+                </button>
+
+                {editingBannerId && (
+                  <button
+                    type="button"
+                    onClick={clearBannerForm}
+                    className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-4 text-sm font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                  >
+                    <X className="h-4 w-4" />
+                    Cancelar edição
+                  </button>
+                )}
+              </div>
+            </form>
+          </ContentCard>
+
+          <ContentCard
+            title="Banners cadastrados"
+            description="Gerencie promoções e avisos exibidos no cardápio público."
+          >
+            <div className="mb-4 grid gap-3 sm:grid-cols-3">
+              <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
+                <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                  Total de banners
+                </p>
+                <p className="mt-2 text-2xl font-bold">
+                  {publicMenuBanners.length}
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-green-200 bg-green-50 p-4 text-green-700 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-400">
+                <p className="text-xs font-medium">Ativos</p>
+                <p className="mt-2 text-2xl font-bold">
+                  {activePublicMenuBanners}
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
+                <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                  Inativos
+                </p>
+                <p className="mt-2 text-2xl font-bold">
+                  {publicMenuBanners.length - activePublicMenuBanners}
+                </p>
+              </div>
+            </div>
+
+            {publicMenuBanners.length === 0 ? (
+              <EmptyState
+                icon={ImageIcon}
+                title="Nenhum banner cadastrado"
+                description="Crie o primeiro banner para destacar promoções no cardápio público."
+              />
+            ) : (
+              <div className="grid gap-3">
+                {publicMenuBanners.map((banner) => (
+                  <div
+                    key={banner.id}
+                    className="overflow-hidden rounded-2xl border border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-950"
+                  >
+                    <div className="grid gap-0 lg:grid-cols-[220px_1fr]">
+                      <div className="min-h-40 bg-neutral-200 dark:bg-neutral-900">
+                        {banner.image_url ? (
+                          <img
+                            src={banner.image_url}
+                            alt={banner.title}
+                            className="h-full min-h-40 w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-full min-h-40 items-center justify-center">
+                            <ImageIcon className="h-8 w-8 text-neutral-400" />
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="p-4">
+                        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="font-semibold text-neutral-950 dark:text-neutral-50">
+                                {banner.title}
+                              </h3>
+
+                              <span
+                                className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+                                  banner.active
+                                    ? "bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-400"
+                                    : "bg-neutral-100 text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400"
+                                }`}
+                              >
+                                {banner.active ? "Ativo" : "Inativo"}
+                              </span>
+
+                              {banner.badge_text && (
+                                <span className="rounded-full bg-orange-50 px-2.5 py-1 text-xs font-semibold text-orange-700 dark:bg-orange-500/10 dark:text-orange-400">
+                                  {banner.badge_text}
+                                </span>
+                              )}
+                            </div>
+
+                            <p className="mt-2 text-sm leading-6 text-neutral-500 dark:text-neutral-400">
+                              {banner.description || "Sem descrição"}
+                            </p>
+
+                            <div className="mt-3 flex flex-wrap gap-2 text-xs text-neutral-500 dark:text-neutral-400">
+                              <span className="rounded-full bg-white px-2.5 py-1 ring-1 ring-neutral-200 dark:bg-neutral-900 dark:ring-neutral-800">
+                                Ordem {banner.sort_order}
+                              </span>
+
+                              {banner.starts_at && (
+                                <span className="rounded-full bg-white px-2.5 py-1 ring-1 ring-neutral-200 dark:bg-neutral-900 dark:ring-neutral-800">
+                                  Início:{" "}
+                                  {new Date(banner.starts_at).toLocaleString(
+                                    "pt-BR",
+                                  )}
+                                </span>
+                              )}
+
+                              {banner.ends_at && (
+                                <span className="rounded-full bg-white px-2.5 py-1 ring-1 ring-neutral-200 dark:bg-neutral-900 dark:ring-neutral-800">
+                                  Fim:{" "}
+                                  {new Date(banner.ends_at).toLocaleString(
+                                    "pt-BR",
+                                  )}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap gap-2 lg:justify-end">
+                            <button
+                              type="button"
+                              onClick={() => handleEditBanner(banner)}
+                              className="inline-flex h-9 items-center gap-2 rounded-xl border border-neutral-300 bg-white px-3 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                            >
+                              <Settings2 className="h-4 w-4" />
+                              Editar
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleToggleBanner(banner)}
+                              className={`inline-flex h-9 items-center gap-2 rounded-xl px-3 text-xs font-semibold transition ${
+                                banner.active
+                                  ? "border border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                                  : "bg-green-600 text-white hover:bg-green-700"
+                              }`}
+                            >
+                              {banner.active ? "Desativar" : "Ativar"}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteBanner(banner.id)}
+                              disabled={deletingBannerId === banner.id}
+                              className="inline-flex h-9 items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3 text-xs font-semibold text-red-700 transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                              {deletingBannerId === banner.id
+                                ? "Removendo..."
+                                : "Excluir"}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
           </ContentCard>

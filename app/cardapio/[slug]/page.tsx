@@ -79,6 +79,21 @@ type ProductDailySpecial = {
   sort_order: number | null;
 };
 
+type PublicMenuBanner = {
+  id: string;
+  company_id: string;
+  title: string;
+  description: string | null;
+  image_url: string | null;
+  badge_text: string | null;
+  button_text: string | null;
+  button_href: string | null;
+  active: boolean;
+  sort_order: number | null;
+  starts_at: string | null;
+  ends_at: string | null;
+};
+
 type OptionItem = {
   id: string;
   group_id: string;
@@ -141,6 +156,7 @@ export default function PublicMenuPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [optionGroups, setOptionGroups] = useState<OptionGroup[]>([]);
   const [dailySpecials, setDailySpecials] = useState<ProductDailySpecial[]>([]);
+  const [menuBanners, setMenuBanners] = useState<PublicMenuBanner[]>([]);
 
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [search, setSearch] = useState("");
@@ -257,6 +273,7 @@ export default function PublicMenuPage() {
       getProducts(currentCompany.id),
       getOptionGroups(currentCompany.id),
       getDailySpecials(currentCompany.id),
+      getMenuBanners(currentCompany.id),
     ]);
 
     setLoading(false);
@@ -362,6 +379,39 @@ export default function PublicMenuPage() {
     }
 
     setDailySpecials((data || []) as ProductDailySpecial[]);
+  }
+
+  async function getMenuBanners(companyId: string) {
+    const { data, error } = await supabase
+      .from("public_menu_banners")
+      .select(
+        "id, company_id, title, description, image_url, badge_text, button_text, button_href, active, sort_order, starts_at, ends_at"
+      )
+      .eq("company_id", companyId)
+      .eq("active", true)
+      .order("sort_order", { ascending: true });
+
+    if (error) {
+      // Mantém o cardápio funcionando mesmo se a tabela de banners ainda não existir.
+      setMenuBanners([]);
+      return;
+    }
+
+    setMenuBanners((data || []) as PublicMenuBanner[]);
+  }
+
+  function isMenuBannerVisible(banner: PublicMenuBanner) {
+    const now = new Date().getTime();
+
+    if (banner.starts_at && new Date(banner.starts_at).getTime() > now) {
+      return false;
+    }
+
+    if (banner.ends_at && new Date(banner.ends_at).getTime() < now) {
+      return false;
+    }
+
+    return banner.active;
   }
 
   function getProductOptionGroups(productId: string) {
@@ -971,6 +1021,14 @@ export default function PublicMenuPage() {
     });
   }, [products, selectedCategory, search]);
 
+  const visibleMenuBanners = useMemo(() => {
+    return menuBanners
+      .filter(isMenuBannerVisible)
+      .sort((a, b) => Number(a.sort_order || 0) - Number(b.sort_order || 0));
+  }, [menuBanners]);
+
+  const mainMenuBanner = visibleMenuBanners[0] || null;
+
   const currentDailySpecial = useMemo(() => {
     const currentDay = new Date().getDay();
 
@@ -1022,7 +1080,7 @@ export default function PublicMenuPage() {
 
   if (loading) {
     return (
-      <main className="min-h-screen bg-neutral-100 text-neutral-950 dark:bg-neutral-950 dark:text-neutral-50">
+      <main className="min-h-screen bg-[#f7f3ef] text-neutral-950 dark:bg-neutral-950 dark:text-neutral-50">
         <div className="mx-auto flex min-h-screen w-full max-w-6xl items-center justify-center px-4">
           <div className="text-center">
             <div className="mx-auto h-12 w-12 animate-spin rounded-full border-4 border-neutral-300 border-t-orange-500 dark:border-neutral-800 dark:border-t-orange-500" />
@@ -1061,7 +1119,7 @@ export default function PublicMenuPage() {
 
   return (
     <main className="min-h-screen bg-neutral-100 text-neutral-950 dark:bg-neutral-950 dark:text-neutral-50">
-      <div className="fixed inset-x-0 top-0 z-40 border-b border-white/20 bg-white/75 backdrop-blur-2xl dark:border-neutral-800/70 dark:bg-neutral-950/75">
+      <div className="fixed inset-x-0 top-0 z-40 border-b border-white/70 bg-white/85 shadow-sm shadow-neutral-950/5 backdrop-blur-2xl dark:border-neutral-800/70 dark:bg-neutral-950/80">
         <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between px-4">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-2xl bg-orange-500 shadow-lg shadow-orange-500/20">
@@ -1087,13 +1145,13 @@ export default function PublicMenuPage() {
 
           <button
             onClick={() => setCartOpen(true)}
-            className="relative inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-neutral-950 px-4 text-sm font-semibold text-white transition hover:bg-neutral-800 dark:bg-orange-500 dark:hover:bg-orange-600"
+            className="relative inline-flex h-10 items-center justify-center gap-2 rounded-2xl bg-orange-500 px-4 text-sm font-semibold text-white shadow-lg shadow-orange-500/20 transition hover:bg-orange-600"
           >
             <ShoppingBag className="h-4 w-4" />
             Carrinho
 
             {cartItemsCount > 0 && (
-              <span className="absolute -right-2 -top-2 flex h-5 min-w-5 items-center justify-center rounded-full bg-orange-500 px-1.5 text-xs font-bold text-white ring-2 ring-white dark:bg-white dark:text-orange-600 dark:ring-neutral-950">
+              <span className="absolute -right-2 -top-2 flex h-5 min-w-5 items-center justify-center rounded-full bg-orange-500 px-1.5 text-xs font-semibold text-white ring-2 ring-white dark:bg-white dark:text-orange-600 dark:ring-neutral-950">
                 {cartItemsCount}
               </span>
             )}
@@ -1109,96 +1167,235 @@ export default function PublicMenuPage() {
               alt={company.name}
               className="h-full w-full object-cover"
             />
-            <div className="absolute inset-0 bg-neutral-950/75" />
-            <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_10%,rgba(249,115,22,0.30),transparent_32%)]" />
+            <div className="absolute inset-0 bg-gradient-to-br from-neutral-950/85 via-neutral-950/70 to-orange-950/60" />
           </div>
         ) : (
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_10%,rgba(249,115,22,0.28),transparent_32%),radial-gradient(circle_at_80%_0%,rgba(251,146,60,0.18),transparent_28%),linear-gradient(135deg,#171717,#0a0a0a)]" />
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_12%_15%,rgba(249,115,22,0.34),transparent_30%),radial-gradient(circle_at_90%_0%,rgba(251,146,60,0.24),transparent_26%),linear-gradient(135deg,#171717,#0a0a0a)]" />
         )}
 
-        <div className="absolute left-1/2 top-20 h-80 w-80 -translate-x-1/2 rounded-full bg-orange-500/20 blur-3xl" />
+        <div className="absolute left-1/2 top-24 h-80 w-80 -translate-x-1/2 rounded-full bg-orange-500/20 blur-3xl" />
 
-        <div className="relative mx-auto w-full max-w-6xl px-4 py-10 sm:py-14">
-          <div className="mx-auto max-w-3xl text-center">
-            <div className="mx-auto mb-5 flex h-20 w-20 items-center justify-center overflow-hidden rounded-3xl bg-white/10 ring-1 ring-white/15 backdrop-blur">
-              {company.logo_url ? (
-                <img
-                  src={company.logo_url}
-                  alt={company.name}
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                <Store className="h-9 w-9 text-white" />
-              )}
-            </div>
+        <div className="relative mx-auto w-full max-w-6xl px-4 py-8 sm:py-12">
+          <div className="grid gap-6 lg:grid-cols-[1.05fr_0.95fr] lg:items-center">
+            <div>
+              <div className="mt-6 flex items-center gap-4">
+                <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-[1.75rem] bg-white/10 ring-1 ring-white/15 backdrop-blur">
+                  {company.logo_url ? (
+                    <img
+                      src={company.logo_url}
+                      alt={company.name}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <Store className="h-9 w-9 text-white" />
+                  )}
+                </div>
 
-            <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-4 py-2 text-xs font-semibold text-white/90 backdrop-blur">
-              <Sparkles className="h-3.5 w-3.5 text-orange-300" />
-              Cardápio digital Menuzi
-            </div>
+                <div className="min-w-0">
+                  <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-5xl">
+                    {company.name}
+                  </h1>
 
-            <h1 className="mx-auto mt-6 max-w-3xl text-4xl font-semibold tracking-tight text-white sm:text-5xl lg:text-6xl">
-              {company.name}
-            </h1>
-
-            <p className="mx-auto mt-5 max-w-2xl text-sm leading-7 text-white/70 sm:text-base">
-              {company.public_message ||
-                "Veja os produtos, escolha seus favoritos e envie o pedido diretamente para o restaurante."}
-            </p>
-
-            <div className="mt-6 flex flex-wrap justify-center gap-3">
-              <div
-                className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold ring-1 ${
-                  openNow
-                    ? "bg-green-500/15 text-green-300 ring-green-400/20"
-                    : "bg-red-500/15 text-red-300 ring-red-400/20"
-                }`}
-              >
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    openNow ? "bg-green-400" : "bg-red-400"
-                  }`}
-                />
-
-                {openNow ? "Aberto agora" : "Fechado agora"}
+                  <p className="mt-2 line-clamp-2 text-sm leading-6 text-white/70 sm:text-base">
+                    {company.public_message ||
+                      "Escolha seus favoritos e envie o pedido diretamente para o restaurante."}
+                  </p>
+                </div>
               </div>
 
-              {company.opening_time && company.closing_time && (
-                <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-2 text-sm font-medium text-white/80 ring-1 ring-white/10">
-                  <Clock className="h-4 w-4" />
-                  {formatMenuTime(company.opening_time)} às{" "}
-                  {formatMenuTime(company.closing_time)}
+              <div className="mt-6 flex flex-wrap gap-3">
+                <div
+                  className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold ring-1 ${
+                    openNow
+                      ? "bg-green-500/15 text-green-300 ring-green-400/20"
+                      : "bg-red-500/15 text-red-300 ring-red-400/20"
+                  }`}
+                >
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      openNow ? "bg-green-400" : "bg-red-400"
+                    }`}
+                  />
+                  {openNow ? "Aberto agora" : "Fechado agora"}
                 </div>
-              )}
 
-              {preparationTimeLabel && (
-                <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-2 text-sm font-medium text-white/80 ring-1 ring-white/10">
-                  <ShoppingBag className="h-4 w-4" />
-                  Preparo médio: {preparationTimeLabel}
-                </div>
-              )}
+                {company.opening_time && company.closing_time && (
+                  <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-2 text-sm font-medium text-white/80 ring-1 ring-white/10">
+                    <Clock className="h-4 w-4" />
+                    {formatMenuTime(company.opening_time)} às {" "}
+                    {formatMenuTime(company.closing_time)}
+                  </div>
+                )}
 
-              {pickupMinimumOrder > 0 && (
-                <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-2 text-sm font-medium text-white/80 ring-1 ring-white/10">
-                  Retirada mínima: {formatMoney(pickupMinimumOrder)}
-                </div>
-              )}
+                {preparationTimeLabel && (
+                  <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-2 text-sm font-medium text-white/80 ring-1 ring-white/10">
+                    <ShoppingBag className="h-4 w-4" />
+                    Preparo: {preparationTimeLabel}
+                  </div>
+                )}
 
-              {(company.city || company.state) && (
-                <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-2 text-sm font-medium text-white/80 ring-1 ring-white/10">
-                  <MapPin className="h-4 w-4" />
-                  {[company.city, company.state].filter(Boolean).join(" - ")}
-                </div>
-              )}
+                {(company.city || company.state) && (
+                  <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-2 text-sm font-medium text-white/80 ring-1 ring-white/10">
+                    <MapPin className="h-4 w-4" />
+                    {[company.city, company.state].filter(Boolean).join(" - ")}
+                  </div>
+                )}
+              </div>
+
+              <div className="mt-6 grid max-w-xl grid-cols-2 gap-3 rounded-[1.5rem] border border-white/10 bg-white/10 p-2 backdrop-blur">
+                <button
+                  type="button"
+                  onClick={() => setOrderType("pickup")}
+                  className={`h-11 rounded-2xl text-sm font-semibold transition ${
+                    orderType === "pickup"
+                      ? "bg-white text-orange-600 shadow-lg shadow-black/10"
+                      : "text-white/75 hover:bg-white/10 hover:text-white"
+                  }`}
+                >
+                  Retirada
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setOrderType("delivery")}
+                  className={`h-11 rounded-2xl text-sm font-semibold transition ${
+                    orderType === "delivery"
+                      ? "bg-white text-orange-600 shadow-lg shadow-black/10"
+                      : "text-white/75 hover:bg-white/10 hover:text-white"
+                  }`}
+                >
+                  Delivery
+                </button>
+              </div>
+
+              <p
+                className={`mt-4 max-w-xl text-sm font-medium ${
+                  openNow ? "text-green-300" : "text-red-300"
+                }`}
+              >
+                {getOpeningStatusText()}
+              </p>
             </div>
 
-            <p
-              className={`mx-auto mt-4 max-w-xl text-sm font-medium ${
-                openNow ? "text-green-300" : "text-red-300"
-              }`}
-            >
-              {getOpeningStatusText()}
-            </p>
+            <div className="relative hidden lg:block">
+              <div className="absolute -inset-4 rounded-[2.5rem] bg-orange-500/20 blur-2xl" />
+
+              <div className="relative overflow-hidden rounded-[2rem] border border-white/15 bg-white/95 p-4 shadow-2xl shadow-black/20 dark:bg-neutral-950/95">
+                {currentDailySpecial ? (
+                  <div>
+                    <div className="relative overflow-hidden rounded-[1.5rem] bg-neutral-100 dark:bg-neutral-900">
+                      {currentDailySpecial.product.image_url ? (
+                        <img
+                          src={currentDailySpecial.product.image_url}
+                          alt={currentDailySpecial.product.name}
+                          className="h-72 w-full object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-72 w-full items-center justify-center bg-[radial-gradient(circle_at_30%_20%,rgba(249,115,22,0.35),transparent_35%),linear-gradient(135deg,#171717,#404040)]">
+                          <ShoppingBag className="h-14 w-14 text-white/70" />
+                        </div>
+                      )}
+
+                      <div className="absolute left-4 top-4 rounded-full bg-orange-500 px-3 py-1 text-xs font-bold uppercase tracking-wide text-white shadow-lg shadow-orange-500/30">
+                        Prato do dia
+                      </div>
+                    </div>
+
+                    <div className="p-2 pt-4">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-orange-600 dark:text-orange-400">
+                        Especial de {currentDailySpecial.dayLabel}
+                      </p>
+
+                      <div className="mt-2 flex items-start justify-between gap-4">
+                        <div>
+                          <h2 className="text-2xl font-bold tracking-tight">
+                            {currentDailySpecial.product.name}
+                          </h2>
+
+                          <p className="mt-2 line-clamp-2 text-sm leading-6 text-neutral-500 dark:text-neutral-400">
+                            {currentDailySpecial.description ||
+                              currentDailySpecial.product.description ||
+                              "Produto destacado automaticamente para hoje."}
+                          </p>
+                        </div>
+
+                        <p className="shrink-0 text-xl font-bold text-orange-600 dark:text-orange-400">
+                          {formatMoney(currentDailySpecial.product.price)}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleProductClick(currentDailySpecial.product)}
+                        disabled={!openNow}
+                        className="mt-4 inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        Adicionar ao carrinho
+                        <Plus className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                ) : mainMenuBanner ? (
+                  <div>
+                    <div className="relative overflow-hidden rounded-[1.5rem] bg-neutral-100 dark:bg-neutral-900">
+                      {mainMenuBanner.image_url ? (
+                        <img
+                          src={mainMenuBanner.image_url}
+                          alt={mainMenuBanner.title}
+                          className="h-72 w-full object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-72 w-full items-center justify-center bg-[radial-gradient(circle_at_30%_20%,rgba(249,115,22,0.35),transparent_35%),linear-gradient(135deg,#171717,#404040)]">
+                          <Sparkles className="h-14 w-14 text-white/70" />
+                        </div>
+                      )}
+
+                      <div className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-neutral-950/80 to-transparent" />
+
+                      <div className="absolute left-4 top-4 rounded-full bg-orange-500 px-3 py-1 text-xs font-bold uppercase tracking-wide text-white shadow-lg shadow-orange-500/30">
+                        {mainMenuBanner.badge_text || "Promoção"}
+                      </div>
+                    </div>
+
+                    <div className="p-2 pt-4">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-orange-600 dark:text-orange-400">
+                        Destaque da loja
+                      </p>
+
+                      <h2 className="mt-2 text-2xl font-semibold tracking-tight">
+                        {mainMenuBanner.title}
+                      </h2>
+
+                      {mainMenuBanner.description && (
+                        <p className="mt-2 line-clamp-3 text-sm leading-6 text-neutral-500 dark:text-neutral-400">
+                          {mainMenuBanner.description}
+                        </p>
+                      )}
+
+                      {mainMenuBanner.button_href && (
+                        <a
+                          href={mainMenuBanner.button_href}
+                          className="mt-4 inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600"
+                        >
+                          {mainMenuBanner.button_text || "Ver promoção"}
+                          <Sparkles className="h-4 w-4" />
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex min-h-96 flex-col items-center justify-center rounded-[1.5rem] bg-neutral-100 p-8 text-center dark:bg-neutral-900">
+                    <ShoppingBag className="h-12 w-12 text-orange-500" />
+                    <h2 className="mt-4 text-2xl font-bold tracking-tight">
+                      Monte seu pedido
+                    </h2>
+                    <p className="mt-2 text-sm leading-6 text-neutral-500 dark:text-neutral-400">
+                      Escolha produtos, personalize acréscimos e finalize pelo carrinho.
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       </section>
@@ -1222,7 +1419,7 @@ export default function PublicMenuPage() {
         </div>
       )}
 
-      <section className="relative -mt-5 rounded-t-[2rem] bg-neutral-100 pb-28 pt-6 dark:bg-neutral-950">
+      <section className="relative -mt-1 bg-neutral-100 pb-28 pt-6 dark:bg-neutral-950">
         <div className="mx-auto w-full max-w-6xl px-4">
           {company.public_message && (
             <div className="mb-5 rounded-3xl border border-orange-200 bg-orange-50 p-4 dark:border-orange-500/20 dark:bg-orange-500/10">
@@ -1236,14 +1433,72 @@ export default function PublicMenuPage() {
             </div>
           )}
 
-          <div className="sticky top-16 z-30 -mx-4 border-b border-neutral-200/70 bg-neutral-100/85 px-4 py-4 backdrop-blur-2xl dark:border-neutral-800/70 dark:bg-neutral-950/85">
-            <div className="flex flex-col gap-3 md:flex-row md:items-center">
-              <div className="flex min-h-12 flex-1 items-center gap-3 rounded-2xl border border-neutral-200 bg-white px-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
-                <Search className="h-4 w-4 text-neutral-400" />
+          {visibleMenuBanners.length > 0 && selectedCategory === "all" && !search && (
+            <div className="mb-5 -mx-1 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <div className="flex gap-3 lg:grid lg:grid-cols-2">
+                {visibleMenuBanners.slice(0, 4).map((banner) => (
+                  <div
+                    key={banner.id}
+                    className="relative min-w-[86%] overflow-hidden rounded-[1.75rem] border border-orange-200 bg-white p-4 shadow-sm dark:border-orange-500/20 dark:bg-neutral-900 sm:min-w-[420px] lg:min-w-0"
+                  >
+                    <div className="absolute inset-0 bg-[radial-gradient(circle_at_15%_15%,rgba(249,115,22,0.16),transparent_34%)]" />
+
+                    <div className="relative grid gap-4 sm:grid-cols-[1fr_132px] sm:items-center">
+                      <div className="min-w-0">
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-50 px-3 py-1 text-[11px] font-bold uppercase tracking-wide text-orange-700 ring-1 ring-orange-100 dark:bg-orange-500/10 dark:text-orange-400 dark:ring-orange-500/20">
+                          <Sparkles className="h-3.5 w-3.5" />
+                          {banner.badge_text || "Promoção"}
+                        </span>
+
+                        <h3 className="mt-3 line-clamp-2 text-xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
+                          {banner.title}
+                        </h3>
+
+                        {banner.description && (
+                          <p className="mt-2 line-clamp-2 text-sm leading-6 text-neutral-500 dark:text-neutral-400">
+                            {banner.description}
+                          </p>
+                        )}
+
+                        {banner.button_href && (
+                          <a
+                            href={banner.button_href}
+                            className="mt-4 inline-flex h-10 items-center justify-center rounded-2xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600"
+                          >
+                            {banner.button_text || "Ver agora"}
+                          </a>
+                        )}
+                      </div>
+
+                      <div className="hidden h-32 overflow-hidden rounded-[1.25rem] bg-neutral-100 dark:bg-neutral-800 sm:block">
+                        {banner.image_url ? (
+                          <img
+                            src={banner.image_url}
+                            alt={banner.title}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_30%_20%,rgba(249,115,22,0.35),transparent_35%),linear-gradient(135deg,#171717,#404040)]">
+                            <Sparkles className="h-8 w-8 text-white/70" />
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+        <div className="sticky top-16 z-30 -mx-4 border-b border-neutral-200/70 bg-neutral-100/90 px-4 py-3 backdrop-blur-2xl dark:border-neutral-800/70 dark:bg-neutral-950/90">
+          <div className="mx-auto w-full max-w-6xl">
+            <div className="flex items-center gap-2">
+              <div className="flex h-11 flex-1 items-center gap-3 rounded-2xl border border-neutral-200 bg-white px-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
+                <Search className="h-4 w-4 shrink-0 text-neutral-400" />
 
                 <input
                   type="text"
-                  placeholder="Buscar produto, categoria ou ingrediente..."
+                  placeholder="Buscar produto..."
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   className="w-full bg-transparent text-sm outline-none placeholder:text-neutral-400"
@@ -1252,52 +1507,59 @@ export default function PublicMenuPage() {
 
               <button
                 onClick={() => setInfoOpen(true)}
-                className="inline-flex h-12 items-center justify-center gap-2 rounded-2xl border border-neutral-200 bg-white px-4 text-sm font-semibold text-neutral-700 shadow-sm transition hover:bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-neutral-200 bg-white text-neutral-600 shadow-sm transition hover:bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800 sm:w-auto sm:px-4"
+                aria-label="Informações"
               >
                 <Info className="h-4 w-4" />
-                Informações
+
+                <span className="ml-2 hidden text-sm font-semibold sm:inline">
+                  Informações
+                </span>
               </button>
             </div>
 
-            <div className="mt-4 flex gap-2 overflow-x-auto pb-1">
-              <button
-                onClick={() => setSelectedCategory("all")}
-                className={`shrink-0 rounded-full px-4 py-2 text-sm font-semibold transition ${
-                  selectedCategory === "all"
-                    ? "bg-orange-500 text-white shadow-lg shadow-orange-500/20"
-                    : "bg-white text-neutral-600 ring-1 ring-neutral-200 hover:bg-neutral-50 dark:bg-neutral-900 dark:text-neutral-400 dark:ring-neutral-800 dark:hover:bg-neutral-800"
-                }`}
-              >
-                Todos
-              </button>
-
-              {categories.map((category) => (
+            <div className="-mx-4 mt-3 overflow-x-auto px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <div className="flex w-max gap-2">
                 <button
-                  key={category.id}
-                  onClick={() => setSelectedCategory(category.id)}
+                  onClick={() => setSelectedCategory("all")}
                   className={`shrink-0 rounded-full px-4 py-2 text-sm font-semibold transition ${
-                    selectedCategory === category.id
+                    selectedCategory === "all"
                       ? "bg-orange-500 text-white shadow-lg shadow-orange-500/20"
                       : "bg-white text-neutral-600 ring-1 ring-neutral-200 hover:bg-neutral-50 dark:bg-neutral-900 dark:text-neutral-400 dark:ring-neutral-800 dark:hover:bg-neutral-800"
                   }`}
                 >
-                  {category.name}
+                  Todos
                 </button>
-              ))}
+
+                {categories.map((category) => (
+                  <button
+                    key={category.id}
+                    onClick={() => setSelectedCategory(category.id)}
+                    className={`shrink-0 rounded-full px-4 py-2 text-sm font-semibold transition ${
+                      selectedCategory === category.id
+                        ? "bg-orange-500 text-white shadow-lg shadow-orange-500/20"
+                        : "bg-white text-neutral-600 ring-1 ring-neutral-200 hover:bg-neutral-50 dark:bg-neutral-900 dark:text-neutral-400 dark:ring-neutral-800 dark:hover:bg-neutral-800"
+                    }`}
+                  >
+                    {category.name}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
+        </div>
 
           {currentDailySpecial && selectedCategory === "all" && !search && (
             <div className="mt-7 overflow-hidden rounded-[2rem] border border-orange-200 bg-gradient-to-br from-orange-500 to-orange-600 p-1 shadow-xl shadow-orange-500/20 dark:border-orange-500/20">
               <div className="rounded-[1.75rem] bg-white/95 p-5 dark:bg-neutral-950/95">
                 <div className="grid gap-5 lg:grid-cols-[1.15fr_0.85fr] lg:items-center">
                   <div>
-                    <div className="inline-flex items-center gap-2 rounded-full bg-orange-50 px-4 py-2 text-xs font-bold uppercase tracking-wide text-orange-700 ring-1 ring-orange-100 dark:bg-orange-500/10 dark:text-orange-300 dark:ring-orange-500/20">
+                    <div className="inline-flex items-center gap-2 rounded-full bg-orange-50 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-orange-700 ring-1 ring-orange-100 dark:bg-orange-500/10 dark:text-orange-300 dark:ring-orange-500/20">
                       <Sparkles className="h-4 w-4" />
                       {currentDailySpecial.title || "Prato do Dia"}
                     </div>
 
-                    <h2 className="mt-4 text-3xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
+                    <h2 className="mt-4 text-3xl font-semibold tracking-tight text-neutral-950 dark:text-neutral-50">
                       {currentDailySpecial.product.name}
                     </h2>
 
@@ -1312,7 +1574,7 @@ export default function PublicMenuPage() {
                     </p>
 
                     <div className="mt-5 flex flex-wrap items-center gap-3">
-                      <span className="text-2xl font-bold text-orange-600 dark:text-orange-400">
+                      <span className="text-2xl font-semibold text-orange-600 dark:text-orange-400">
                         {formatMoney(currentDailySpecial.product.price)}
                       </span>
 
@@ -1343,7 +1605,7 @@ export default function PublicMenuPage() {
                   type="button"
                   onClick={() => handleProductClick(currentDailySpecial.product)}
                   disabled={!openNow}
-                  className="mt-5 inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-orange-500 px-4 text-sm font-bold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+                  className="mt-5 inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
                 >
                   {openNow ? "Adicionar prato do dia" : "Loja fechada"}
                   <ShoppingBag className="h-4 w-4" />
@@ -1406,15 +1668,28 @@ export default function PublicMenuPage() {
             </div>
 
             {!openNow && (
-              <div className="mb-5 rounded-3xl border border-red-200 bg-red-50 p-4 dark:border-red-500/20 dark:bg-red-500/10">
-                <p className="text-sm font-semibold text-red-700 dark:text-red-400">
-                  O estabelecimento está fechado no momento
-                </p>
+              <div className="mb-5 overflow-hidden rounded-[1.75rem] border border-red-200 bg-red-50 dark:border-red-500/20 dark:bg-red-500/10">
+                <div className="flex items-start gap-3 p-4">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-red-100 text-red-600 dark:bg-red-500/15 dark:text-red-400">
+                    <Clock className="h-5 w-5" />
+                  </div>
 
-                <p className="mt-1 text-sm text-red-700/80 dark:text-red-300">
-                  Você pode visualizar o cardápio, mas os pedidos ficam
-                  bloqueados enquanto a loja estiver fechada.
-                </p>
+                  <div>
+                    <p className="text-sm font-bold text-red-700 dark:text-red-400">
+                      Loja fechada para pedidos agora
+                    </p>
+
+                    <p className="mt-1 text-sm leading-6 text-red-700/80 dark:text-red-300">
+                      Você ainda pode consultar o cardápio. Os botões de compra serão liberados quando a loja abrir.
+                    </p>
+
+                    {company.opening_time && company.closing_time && (
+                      <p className="mt-2 text-xs font-semibold text-red-700 dark:text-red-300">
+                        Horário: {formatMenuTime(company.opening_time)} às {formatMenuTime(company.closing_time)}
+                      </p>
+                    )}
+                  </div>
+                </div>
               </div>
             )}
 
@@ -1482,14 +1757,14 @@ export default function PublicMenuPage() {
       {cartItemsCount > 0 && (
         <button
           onClick={() => setCartOpen(true)}
-          className="fixed inset-x-4 bottom-4 z-40 mx-auto flex h-14 max-w-xl items-center justify-between rounded-2xl bg-orange-500 px-5 text-white shadow-2xl shadow-orange-500/30 transition hover:bg-orange-600"
+          className="fixed inset-x-4 bottom-4 z-40 mx-auto flex h-14 max-w-xl items-center justify-between rounded-[1.25rem] bg-orange-500 px-5 text-white shadow-2xl shadow-orange-500/30 ring-1 ring-orange-300/30 transition hover:-translate-y-0.5 hover:bg-orange-600 sm:bottom-6"
         >
           <span className="flex items-center gap-2 text-sm font-semibold">
             <ShoppingBag className="h-4 w-4" />
             {cartItemsCount} item(ns)
           </span>
 
-          <span className="text-sm font-bold">{formatMoney(cartTotal)}</span>
+          <span className="text-sm font-semibold">{formatMoney(cartTotal)}</span>
         </button>
       )}
 
@@ -1530,7 +1805,7 @@ export default function PublicMenuPage() {
                       {getCategoryName(selectedProduct)}
                     </p>
 
-                    <h3 className="mt-1 text-2xl font-bold tracking-tight">
+                    <h3 className="mt-1 text-2xl font-semibold tracking-tight">
                       {selectedProduct.name}
                     </h3>
 
@@ -1541,7 +1816,7 @@ export default function PublicMenuPage() {
                     )}
                   </div>
 
-                  <p className="shrink-0 text-lg font-bold text-orange-600 dark:text-orange-400">
+                  <p className="shrink-0 text-lg font-semibold text-orange-600 dark:text-orange-400">
                     {formatMoney(selectedProduct.price)}
                   </p>
                 </div>
@@ -1659,7 +1934,7 @@ export default function PublicMenuPage() {
                       <Minus className="h-4 w-4" />
                     </button>
 
-                    <span className="min-w-8 text-center font-bold">
+                    <span className="min-w-8 text-center font-semibold">
                       {selectedProductQuantity}
                     </span>
 
@@ -1681,7 +1956,7 @@ export default function PublicMenuPage() {
                       Total do item
                     </p>
 
-                    <p className="text-xl font-bold text-orange-600 dark:text-orange-400">
+                    <p className="text-xl font-semibold text-orange-600 dark:text-orange-400">
                       {formatMoney(selectedProductTotal)}
                     </p>
                   </div>
@@ -1690,7 +1965,7 @@ export default function PublicMenuPage() {
                 <button
                   type="button"
                   onClick={handleAddConfiguredProduct}
-                  className="mt-5 inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-orange-500 px-4 text-sm font-bold text-white transition hover:bg-orange-600"
+                  className="mt-5 inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600"
                 >
                   Adicionar ao carrinho
                   <ShoppingBag className="h-4 w-4" />
@@ -1782,7 +2057,7 @@ export default function PublicMenuPage() {
                           <Minus className="h-4 w-4" />
                         </button>
 
-                        <span className="min-w-6 text-center text-sm font-bold">
+                        <span className="min-w-6 text-center text-sm font-semibold">
                           {item.quantity}
                         </span>
 
@@ -1795,7 +2070,7 @@ export default function PublicMenuPage() {
                         </button>
                       </div>
 
-                      <p className="font-bold text-neutral-950 dark:text-neutral-50">
+                      <p className="font-semibold text-neutral-950 dark:text-neutral-50">
                         {formatMoney(getCartItemTotal(item))}
                       </p>
                     </div>
@@ -1820,7 +2095,7 @@ export default function PublicMenuPage() {
                   Total
                 </span>
 
-                <span className="text-2xl font-bold text-orange-600 dark:text-orange-400">
+                <span className="text-2xl font-semibold text-orange-600 dark:text-orange-400">
                   {formatMoney(cartTotal)}
                 </span>
               </div>
@@ -1828,7 +2103,7 @@ export default function PublicMenuPage() {
               <button
                 onClick={() => setCheckoutOpen(true)}
                 disabled={cart.length === 0 || !openNow}
-                className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-orange-500 px-4 text-sm font-bold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {openNow ? "Finalizar pedido" : "Loja fechada"}
               </button>
@@ -2181,7 +2456,7 @@ export default function PublicMenuPage() {
                         Total
                       </span>
 
-                      <span className="text-xl font-bold text-orange-600 dark:text-orange-400">
+                      <span className="text-xl font-semibold text-orange-600 dark:text-orange-400">
                         {formatMoney(checkoutTotal)}
                       </span>
                     </div>
@@ -2202,7 +2477,7 @@ export default function PublicMenuPage() {
                   pickupMinimumMissing ||
                   (orderType === "delivery" && !deliveryCalculated)
                 }
-                className="inline-flex h-12 w-full items-center justify-center rounded-2xl bg-orange-500 px-4 text-sm font-bold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-60"
+                className="inline-flex h-12 w-full items-center justify-center rounded-2xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {submittingOrder ? "Enviando pedido..." : "Confirmar pedido"}
               </button>
@@ -2355,7 +2630,12 @@ function FeaturedProductCard({
   hasOptions?: boolean;
 }) {
   return (
-    <div className="group overflow-hidden rounded-3xl border border-neutral-200 bg-white shadow-sm transition hover:-translate-y-1 hover:shadow-xl dark:border-neutral-800 dark:bg-neutral-900">
+    <button
+      type="button"
+      onClick={onAdd}
+      disabled={disabled}
+      className="group overflow-hidden rounded-[1.75rem] border border-neutral-200 bg-white text-left shadow-sm transition hover:-translate-y-1 hover:border-orange-200 hover:shadow-xl hover:shadow-orange-500/10 disabled:cursor-not-allowed disabled:opacity-60 dark:border-neutral-800 dark:bg-neutral-900 dark:hover:border-orange-500/20"
+    >
       <div className="relative h-44 overflow-hidden bg-neutral-200 dark:bg-neutral-800">
         {product.image_url ? (
           <img
@@ -2369,19 +2649,23 @@ function FeaturedProductCard({
           </div>
         )}
 
-        <div className="absolute left-3 top-3 rounded-full bg-white/90 px-3 py-1 text-xs font-bold text-orange-600 backdrop-blur">
-          {index === 0 ? "Mais vendido" : "Destaque"}
+        <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-neutral-950/75 to-transparent" />
+
+        <div className="absolute left-3 top-3 rounded-full bg-white/95 px-3 py-1 text-xs font-bold text-orange-600 shadow-sm backdrop-blur">
+          {index === 0 ? "Mais pedido" : "Destaque"}
         </div>
 
         {hasOptions && (
-          <div className="absolute bottom-3 left-3 rounded-full bg-neutral-950/80 px-3 py-1 text-xs font-semibold text-white backdrop-blur">
+          <div className="absolute bottom-3 left-3 rounded-full bg-orange-500 px-3 py-1 text-xs font-semibold text-white shadow-lg shadow-orange-500/20">
             Personalizável
           </div>
         )}
       </div>
 
       <div className="p-4">
-        <h3 className="line-clamp-1 font-semibold">{product.name}</h3>
+        <h3 className="line-clamp-1 font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
+          {product.name}
+        </h3>
 
         {product.description && (
           <p className="mt-1 line-clamp-2 text-sm leading-6 text-neutral-500 dark:text-neutral-400">
@@ -2397,21 +2681,17 @@ function FeaturedProductCard({
               </p>
             )}
 
-            <p className="text-lg font-bold text-orange-600 dark:text-orange-400">
+            <p className="text-xl font-semibold text-orange-600 dark:text-orange-400">
               {formatMoney(product.price)}
             </p>
           </div>
 
-          <button
-            onClick={onAdd}
-            disabled={disabled}
-            className="flex h-10 w-10 items-center justify-center rounded-2xl bg-orange-500 text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-40"
-          >
+          <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-orange-500 text-white shadow-lg shadow-orange-500/20 transition group-hover:bg-orange-600">
             <Plus className="h-5 w-5" />
-          </button>
+          </span>
         </div>
       </div>
-    </div>
+    </button>
   );
 }
 
@@ -2431,8 +2711,13 @@ function ProductCard({
   hasOptions?: boolean;
 }) {
   return (
-    <div className="group grid grid-cols-[104px_1fr] gap-4 rounded-3xl border border-neutral-200 bg-white p-3 shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg dark:border-neutral-800 dark:bg-neutral-900 sm:grid-cols-[132px_1fr]">
-      <div className="relative h-28 overflow-hidden rounded-2xl bg-neutral-200 dark:bg-neutral-800 sm:h-32">
+    <button
+      type="button"
+      onClick={onAdd}
+      disabled={disabled}
+      className="group grid grid-cols-[104px_1fr] gap-4 rounded-[1.75rem] border border-neutral-200 bg-white p-3 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-orange-200 hover:shadow-lg hover:shadow-orange-500/10 disabled:cursor-not-allowed disabled:opacity-60 dark:border-neutral-800 dark:bg-neutral-900 dark:hover:border-orange-500/20 sm:grid-cols-[132px_1fr]"
+    >
+      <div className="relative h-28 overflow-hidden rounded-[1.35rem] bg-neutral-200 dark:bg-neutral-800 sm:h-32">
         {product.image_url ? (
           <img
             src={product.image_url}
@@ -2447,29 +2732,27 @@ function ProductCard({
 
         {hasOptions && (
           <span className="absolute bottom-2 left-2 rounded-full bg-neutral-950/80 px-2.5 py-1 text-[10px] font-semibold text-white backdrop-blur">
-            Personalizar
+            Acréscimos
           </span>
         )}
       </div>
 
       <div className="flex min-w-0 flex-col">
-        <div>
+        <div className="min-w-0">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <h3 className="line-clamp-1 font-semibold">{product.name}</h3>
-
-              <p className="mt-1 text-xs font-medium text-orange-600 dark:text-orange-400">
+              <p className="text-xs font-semibold text-orange-600 dark:text-orange-400">
                 {getCategoryName(product)}
               </p>
+
+              <h3 className="mt-1 line-clamp-1 font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
+                {product.name}
+              </h3>
             </div>
 
-            <button
-              onClick={onAdd}
-              disabled={disabled}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-neutral-950 text-white transition hover:bg-orange-500 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-orange-500 dark:hover:bg-orange-600"
-            >
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-neutral-950 text-white transition group-hover:bg-orange-500 dark:bg-orange-500 dark:group-hover:bg-orange-600">
               <Plus className="h-4 w-4" />
-            </button>
+            </span>
           </div>
 
           {product.description && (
@@ -2479,18 +2762,26 @@ function ProductCard({
           )}
         </div>
 
-        <div className="mt-auto pt-3">
-          {product.old_price && product.old_price > product.price && (
-            <p className="text-xs text-neutral-400 line-through">
-              {formatMoney(product.old_price)}
-            </p>
-          )}
+        <div className="mt-auto flex items-end justify-between gap-3 pt-3">
+          <div>
+            {product.old_price && product.old_price > product.price && (
+              <p className="text-xs text-neutral-400 line-through">
+                {formatMoney(product.old_price)}
+              </p>
+            )}
 
-          <p className="text-lg font-bold text-orange-600 dark:text-orange-400">
-            {formatMoney(product.price)}
-          </p>
+            <p className="text-lg font-bold text-orange-600 dark:text-orange-400">
+              {formatMoney(product.price)}
+            </p>
+          </div>
+
+          {hasOptions && (
+            <span className="hidden rounded-full bg-orange-50 px-3 py-1 text-[11px] font-semibold text-orange-700 ring-1 ring-orange-100 dark:bg-orange-500/10 dark:text-orange-400 dark:ring-orange-500/20 sm:inline-flex">
+              Personalizar
+            </span>
+          )}
         </div>
       </div>
-    </div>
+    </button>
   );
 }
