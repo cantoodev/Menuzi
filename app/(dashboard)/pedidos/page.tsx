@@ -11,6 +11,7 @@ import {
   ChefHat,
   ClipboardList,
   Clock,
+  MessageCircle,
   CreditCard,
   PackageCheck,
   ReceiptText,
@@ -119,10 +120,14 @@ const originLabels: Record<OrderOrigin, string> = {
   qr_code: "Cardápio QR Code",
 };
 
+const ORDER_ALERT_SOUND_STORAGE_KEY = "menuzi-order-alert-sound-enabled";
+
 export default function PedidosPage() {
   const supabase = createClient();
 
   const audioContextRef = useRef<AudioContext | null>(null);
+  const soundEnabledRef = useRef(true);
+  const audioUnlockedRef = useRef(false);
 
   const [orders, setOrders] = useState<Order[]>([]);
   const [companyId, setCompanyId] = useState<string | null>(null);
@@ -131,7 +136,8 @@ export default function PedidosPage() {
     customerName: string | null;
   } | null>(null);
 
-  const [soundEnabled, setSoundEnabled] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [openWhatsAppOrderId, setOpenWhatsAppOrderId] = useState<string | null>(null);
   const [filter, setFilter] = useState<FilterType>("all");
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
@@ -678,93 +684,271 @@ export default function PedidosPage() {
     return <Clock className="h-5 w-5 text-orange-500" />;
   }
 
-  function enableNewOrderSound() {
+  function getNormalizedWhatsAppPhone(order: Order) {
+    if (!order.customer_phone) return null;
+
+    const phone = order.customer_phone.replace(/\D/g, "");
+
+    if (!phone) return null;
+
+    return phone.startsWith("55") ? phone : `55${phone}`;
+  }
+
+  function getCustomerFirstName(order: Order) {
+    const name = order.customer_name?.trim();
+
+    if (!name) return "";
+
+    return name.split(" ")[0];
+  }
+
+  function getWhatsAppGreeting(order: Order) {
+    const firstName = getCustomerFirstName(order);
+
+    return firstName ? `Olá, ${firstName}!` : "Olá!";
+  }
+
+  function getWhatsAppOrderLabel(order: Order) {
+    return order.order_number ? `#${order.order_number}` : "";
+  }
+
+  function getWhatsAppDeliverySummary(order: Order) {
+    if (order.order_type !== "delivery") return "";
+
+    const address = getDeliveryAddressSummary(order);
+    const deliveryInfo = getDeliveryInfoText(order);
+
+    const details = [
+      address ? `Endereço: ${address}` : null,
+      deliveryInfo || null,
+    ].filter(Boolean);
+
+    if (details.length === 0) return "";
+
+    return `\n\n${details.join("\n")}`;
+  }
+
+  function getWhatsAppMessage(order: Order, type: string) {
+    const greeting = getWhatsAppGreeting(order);
+    const orderLabel = getWhatsAppOrderLabel(order);
+    const total = formatMoney(order.total);
+    const deliverySummary = getWhatsAppDeliverySummary(order);
+
+    if (type === "received") {
+      return `${greeting} ✅
+
+Recebemos seu pedido ${orderLabel}. Nossa equipe já vai conferir as informações e te avisaremos sobre o andamento.
+
+Total do pedido: ${total}${deliverySummary}`;
+    }
+
+    if (type === "accepted") {
+      return `${greeting} ✅
+
+Seu pedido ${orderLabel} foi aceito e já entrou no fluxo de atendimento.
+
+Obrigado pela preferência!`;
+    }
+
+    if (type === "preparing") {
+      return `${greeting} 👨‍🍳
+
+Seu pedido ${orderLabel} já está sendo preparado pela nossa cozinha.`;
+    }
+
+    if (type === "ready") {
+      return `${greeting} ✅
+
+Seu pedido ${orderLabel} está pronto!${order.order_type === "delivery" ? " Em breve ele seguirá para entrega." : " Você já pode retirar no balcão."}`;
+    }
+
+    if (type === "out_for_delivery") {
+      return `${greeting} 🛵
+
+Seu pedido ${orderLabel} saiu para entrega e está indo até você.${deliverySummary}`;
+    }
+
+    if (type === "finished") {
+      return `${greeting} ✅
+
+Seu pedido ${orderLabel} foi finalizado. Muito obrigado pela preferência!`;
+    }
+
+    if (type === "payment_pending") {
+      return `${greeting} 💳
+
+Seu pedido ${orderLabel} ainda está com pagamento pendente.
+
+Valor: ${total}
+
+Qualquer dúvida, estamos à disposição.`;
+    }
+
+    return `${greeting}! Estamos falando sobre seu pedido ${orderLabel}.`;
+  }
+
+  function getWhatsAppMessageOptions(order: Order) {
+    return [
+      { label: "Pedido recebido", type: "received" },
+      { label: "Pedido aceito", type: "accepted" },
+      { label: "Em preparo", type: "preparing" },
+      { label: "Pedido pronto", type: "ready" },
+      ...(order.order_type === "delivery"
+        ? [{ label: "Saiu para entrega", type: "out_for_delivery" }]
+        : []),
+      { label: "Pedido finalizado", type: "finished" },
+      { label: "Pagamento pendente", type: "payment_pending" },
+    ];
+  }
+
+  function handleOpenOrderWhatsApp(order: Order, messageType: string) {
+    const normalizedPhone = getNormalizedWhatsAppPhone(order);
+
+    if (!normalizedPhone) {
+      toast.warning("Telefone do cliente não informado neste pedido.");
+      return;
+    }
+
+    const message = getWhatsAppMessage(order, messageType);
+    const url = `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(message)}`;
+
+    window.open(url, "_blank", "noopener,noreferrer");
+    setOpenWhatsAppOrderId(null);
+  }
+
+  function getAudioContext() {
     try {
       const AudioContextClass =
         window.AudioContext ||
-        (
-          window as unknown as {
-            webkitAudioContext: typeof AudioContext;
-          }
-        ).webkitAudioContext;
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
 
-      const audioContext = new AudioContextClass();
+      if (!AudioContextClass) return null;
 
-      audioContextRef.current = audioContext;
+      if (!audioContextRef.current) {
+        audioContextRef.current = new AudioContextClass();
+      }
 
-      setSoundEnabled(true);
+      if (audioContextRef.current.state === "suspended") {
+        void audioContextRef.current
+          .resume()
+          .then(() => {
+            audioUnlockedRef.current = true;
+          })
+          .catch(() => {
+            audioUnlockedRef.current = false;
+          });
+      } else {
+        audioUnlockedRef.current = true;
+      }
 
-      toast.success("Som de novos pedidos ativado!");
-
-      playNewOrderSound();
+      return audioContextRef.current;
     } catch {
-      toast.error("Não foi possível ativar o som neste navegador.");
+      return null;
     }
   }
 
+  function playAlertPattern(audioContext: AudioContext) {
+    const startAt = audioContext.currentTime + 0.03;
+
+    const beeps = [
+      { offset: 0, frequency: 880, duration: 0.22 },
+      { offset: 0.32, frequency: 880, duration: 0.22 },
+      { offset: 0.64, frequency: 1108, duration: 0.28 },
+    ];
+
+    beeps.forEach((beep) => {
+      const oscillator = audioContext.createOscillator();
+      const gain = audioContext.createGain();
+      const beepStart = startAt + beep.offset;
+      const beepEnd = beepStart + beep.duration;
+
+      oscillator.type = "square";
+      oscillator.frequency.setValueAtTime(beep.frequency, beepStart);
+
+      gain.gain.setValueAtTime(0.0001, beepStart);
+      gain.gain.exponentialRampToValueAtTime(0.28, beepStart + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, beepEnd);
+
+      oscillator.connect(gain);
+      gain.connect(audioContext.destination);
+
+      oscillator.start(beepStart);
+      oscillator.stop(beepEnd + 0.03);
+    });
+  }
+
   function playNewOrderSound() {
+    if (!soundEnabledRef.current) return;
+
     try {
-      if (!audioContextRef.current) {
-        return;
-      }
+      const audioContext = getAudioContext();
+      if (!audioContext) return;
 
-      const audioContext = audioContextRef.current;
-
-      if (audioContext.state === "suspended") {
-        audioContext.resume();
-      }
-
-      const firstOscillator = audioContext.createOscillator();
-      const firstGain = audioContext.createGain();
-
-      firstOscillator.type = "sine";
-      firstOscillator.frequency.value = 880;
-
-      firstGain.gain.setValueAtTime(0.001, audioContext.currentTime);
-      firstGain.gain.exponentialRampToValueAtTime(
-        0.12,
-        audioContext.currentTime + 0.02
-      );
-      firstGain.gain.exponentialRampToValueAtTime(
-        0.001,
-        audioContext.currentTime + 0.18
-      );
-
-      firstOscillator.connect(firstGain);
-      firstGain.connect(audioContext.destination);
-
-      firstOscillator.start(audioContext.currentTime);
-      firstOscillator.stop(audioContext.currentTime + 0.2);
-
-      setTimeout(() => {
-        if (!audioContextRef.current) return;
-
-        const secondOscillator = audioContext.createOscillator();
-        const secondGain = audioContext.createGain();
-
-        secondOscillator.type = "sine";
-        secondOscillator.frequency.value = 1040;
-
-        secondGain.gain.setValueAtTime(0.001, audioContext.currentTime);
-        secondGain.gain.exponentialRampToValueAtTime(
-          0.12,
-          audioContext.currentTime + 0.02
-        );
-        secondGain.gain.exponentialRampToValueAtTime(
-          0.001,
-          audioContext.currentTime + 0.18
-        );
-
-        secondOscillator.connect(secondGain);
-        secondGain.connect(audioContext.destination);
-
-        secondOscillator.start(audioContext.currentTime);
-        secondOscillator.stop(audioContext.currentTime + 0.2);
-      }, 220);
+      playAlertPattern(audioContext);
     } catch {
       // Mantém silencioso caso o navegador bloqueie áudio.
     }
   }
+
+  function toggleNewOrderSound() {
+    const nextValue = !soundEnabledRef.current;
+
+    soundEnabledRef.current = nextValue;
+    setSoundEnabled(nextValue);
+    localStorage.setItem(
+      ORDER_ALERT_SOUND_STORAGE_KEY,
+      nextValue ? "true" : "false"
+    );
+
+    if (!nextValue) {
+      toast.info("Alerta sonoro de pedidos desligado.");
+      return;
+    }
+
+    const audioContext = getAudioContext();
+
+    if (!audioContext) {
+      toast.error("Não foi possível ativar o som neste navegador.");
+      return;
+    }
+
+    playAlertPattern(audioContext);
+    toast.success("Alerta sonoro de pedidos ativado!");
+  }
+
+  function unlockOrderAlertSound() {
+    if (!soundEnabledRef.current || audioUnlockedRef.current) return;
+
+    getAudioContext();
+  }
+
+  useEffect(() => {
+    const storedPreference = localStorage.getItem(ORDER_ALERT_SOUND_STORAGE_KEY);
+    const shouldEnable = storedPreference !== "false";
+
+    soundEnabledRef.current = shouldEnable;
+    setSoundEnabled(shouldEnable);
+
+    if (storedPreference === null) {
+      localStorage.setItem(ORDER_ALERT_SOUND_STORAGE_KEY, "true");
+    }
+
+    const events: (keyof WindowEventMap)[] = ["pointerdown", "keydown", "touchstart"];
+
+    events.forEach((eventName) => {
+      window.addEventListener(eventName, unlockOrderAlertSound, {
+        once: true,
+        passive: true,
+      });
+    });
+
+    return () => {
+      events.forEach((eventName) => {
+        window.removeEventListener(eventName, unlockOrderAlertSound);
+      });
+    };
+  }, []);
 
   useEffect(() => {
     let channel: ReturnType<typeof supabase.channel> | null = null;
@@ -1111,12 +1295,11 @@ export default function PedidosPage() {
           </div>
 
           <button
-            onClick={enableNewOrderSound}
-            disabled={soundEnabled}
+            onClick={toggleNewOrderSound}
             title={
               soundEnabled
-                ? "Som de novos pedidos ativado"
-                : "Ativar som de novos pedidos"
+                ? "Alerta sonoro de pedidos ativado"
+                : "Ativar alerta sonoro de pedidos"
             }
             className={`inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl border px-3 text-sm font-medium transition ${
               soundEnabled
@@ -1125,7 +1308,7 @@ export default function PedidosPage() {
             }`}
           >
             <BellRing className="h-4 w-4" />
-            {soundEnabled ? "Som ativo" : "Ativar som"}
+            {soundEnabled ? "Alerta ativo" : "Ativar alerta"}
           </button>
         </div>
 
@@ -1396,6 +1579,42 @@ export default function PedidosPage() {
                             >
                               Marcar pago
                             </button>
+                          )}
+                        </div>
+                      )}
+
+                      {order.customer_phone && (
+                        <div className="relative w-full xl:w-72">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOpenWhatsAppOrderId((currentOrderId) =>
+                                currentOrderId === order.id ? null : order.id
+                              )
+                            }
+                            className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-green-200 bg-green-50 px-4 text-sm font-semibold text-green-700 transition hover:bg-green-100 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-400 dark:hover:bg-green-500/20"
+                          >
+                            <MessageCircle className="h-4 w-4" />
+                            WhatsApp
+                            <span className="text-xs">▾</span>
+                          </button>
+
+                          {openWhatsAppOrderId === order.id && (
+                            <div className="mt-2 overflow-hidden rounded-2xl border border-green-200 bg-white p-2 shadow-lg shadow-green-950/5 dark:border-green-500/20 dark:bg-neutral-950 dark:shadow-black/20">
+                              {getWhatsAppMessageOptions(order).map((option) => (
+                                <button
+                                  key={option.type}
+                                  type="button"
+                                  onClick={() =>
+                                    handleOpenOrderWhatsApp(order, option.type)
+                                  }
+                                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold text-neutral-700 transition hover:bg-green-50 hover:text-green-700 dark:text-neutral-300 dark:hover:bg-green-500/10 dark:hover:text-green-400"
+                                >
+                                  <MessageCircle className="h-3.5 w-3.5 text-green-600 dark:text-green-400" />
+                                  {option.label}
+                                </button>
+                              ))}
+                            </div>
                           )}
                         </div>
                       )}

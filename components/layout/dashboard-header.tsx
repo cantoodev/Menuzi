@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Bell, CheckCheck, Menu } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 
 import { SubscriptionCountdown } from "@/components/layout/subscription-countdown";
 import { createClient } from "@/lib/supabase/client";
@@ -34,6 +34,8 @@ type NotificationItem = {
   created_at: string;
 };
 
+const ORDER_ALERT_SOUND_STORAGE_KEY = "menuzi-order-alert-sound-enabled";
+
 function formatNotificationDate(value: string) {
   const date = new Date(value);
 
@@ -48,6 +50,9 @@ function formatNotificationDate(value: string) {
 export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
   const supabase = createClient();
   const router = useRouter();
+  const pathname = usePathname();
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const audioUnlockedRef = useRef(false);
 
   const [companyId, setCompanyId] = useState<string | null>(null);
   const [companyName, setCompanyName] = useState("Meu Restaurante");
@@ -75,6 +80,91 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
     }
 
     setLoadingNotifications(false);
+  }
+
+  function getAudioContext() {
+    try {
+      const AudioContextClass =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
+
+      if (!AudioContextClass) return null;
+
+      if (!audioContextRef.current) {
+        audioContextRef.current = new AudioContextClass();
+      }
+
+      if (audioContextRef.current.state === "suspended") {
+        void audioContextRef.current
+          .resume()
+          .then(() => {
+            audioUnlockedRef.current = true;
+          })
+          .catch(() => {
+            audioUnlockedRef.current = false;
+          });
+      } else {
+        audioUnlockedRef.current = true;
+      }
+
+      return audioContextRef.current;
+    } catch {
+      return null;
+    }
+  }
+
+  function playAlertPattern(audioContext: AudioContext) {
+    const startAt = audioContext.currentTime + 0.03;
+
+    const beeps = [
+      { offset: 0, frequency: 880, duration: 0.22 },
+      { offset: 0.32, frequency: 880, duration: 0.22 },
+      { offset: 0.64, frequency: 1108, duration: 0.28 },
+    ];
+
+    beeps.forEach((beep) => {
+      const oscillator = audioContext.createOscillator();
+      const gain = audioContext.createGain();
+      const beepStart = startAt + beep.offset;
+      const beepEnd = beepStart + beep.duration;
+
+      oscillator.type = "square";
+      oscillator.frequency.setValueAtTime(beep.frequency, beepStart);
+
+      gain.gain.setValueAtTime(0.0001, beepStart);
+      gain.gain.exponentialRampToValueAtTime(0.28, beepStart + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, beepEnd);
+
+      oscillator.connect(gain);
+      gain.connect(audioContext.destination);
+
+      oscillator.start(beepStart);
+      oscillator.stop(beepEnd + 0.03);
+    });
+  }
+
+  function playNewOrderSound() {
+    const soundPreference = localStorage.getItem(ORDER_ALERT_SOUND_STORAGE_KEY);
+
+    if (soundPreference === "false") return;
+
+    try {
+      const audioContext = getAudioContext();
+      if (!audioContext) return;
+
+      playAlertPattern(audioContext);
+    } catch {
+      // Mantém silencioso caso o navegador bloqueie áudio.
+    }
+  }
+
+  function unlockOrderAlertSound() {
+    const soundPreference = localStorage.getItem(ORDER_ALERT_SOUND_STORAGE_KEY);
+
+    if (soundPreference === "false" || audioUnlockedRef.current) return;
+
+    getAudioContext();
   }
 
   async function getCompanyData() {
@@ -163,6 +253,29 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
   }
 
   useEffect(() => {
+    const storedPreference = localStorage.getItem(ORDER_ALERT_SOUND_STORAGE_KEY);
+
+    if (storedPreference === null) {
+      localStorage.setItem(ORDER_ALERT_SOUND_STORAGE_KEY, "true");
+    }
+
+    const events: (keyof WindowEventMap)[] = ["pointerdown", "keydown", "touchstart"];
+
+    events.forEach((eventName) => {
+      window.addEventListener(eventName, unlockOrderAlertSound, {
+        once: true,
+        passive: true,
+      });
+    });
+
+    return () => {
+      events.forEach((eventName) => {
+        window.removeEventListener(eventName, unlockOrderAlertSound);
+      });
+    };
+  }, []);
+
+  useEffect(() => {
     getCompanyData();
   }, []);
 
@@ -179,7 +292,14 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
           table: "notifications",
           filter: `company_id=eq.${companyId}`,
         },
-        async () => {
+        async (payload) => {
+          const isOrderPage = pathname?.startsWith("/pedidos");
+          const isKitchenPage = pathname?.startsWith("/cozinha");
+
+          if (payload.eventType === "INSERT" && !isOrderPage && !isKitchenPage) {
+            playNewOrderSound();
+          }
+
           await loadNotifications(companyId);
         }
       )
@@ -188,7 +308,7 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [companyId]);
+  }, [companyId, pathname]);
 
   return (
     <header className="sticky top-0 z-50 border-b border-neutral-200/50 bg-neutral-50/70 px-4 py-3 backdrop-blur-md backdrop-saturate-150 supports-backdrop-filter:bg-neutral-50/60 dark:border-neutral-800/50 dark:bg-neutral-950/70 dark:supports-backdrop-filter:bg-neutral-950/60 sm:px-6 lg:px-8">

@@ -202,6 +202,8 @@ const kitchenTypeFilters: {
   { label: "Mesas", value: "table" },
 ];
 
+const ORDER_ALERT_SOUND_STORAGE_KEY = "menuzi-order-alert-sound-enabled";
+
 function getElapsedMinutes(createdAt: string) {
   const now = new Date();
   const createdDate = new Date(createdAt);
@@ -263,6 +265,9 @@ function isOrderVeryLate(order: Order) {
 export default function CozinhaPage() {
   const supabase = createClient();
   const lastOrderIdsRef = useRef<Set<string>>(new Set());
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const soundEnabledRef = useRef(true);
+  const audioUnlockedRef = useRef(false);
 
   const [companyId, setCompanyId] = useState<string | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -270,7 +275,7 @@ export default function CozinhaPage() {
 
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState<KitchenTypeFilter>("all");
-  const [soundEnabled, setSoundEnabled] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(true);
   const [fullscreenMode, setFullscreenMode] = useState(false);
   const [minuteTicker, setMinuteTicker] = useState(0);
   const [createOrderModalOpen, setCreateOrderModalOpen] = useState(false);
@@ -423,46 +428,111 @@ export default function CozinhaPage() {
     setProducts(data || []);
   }
 
-  function playNewOrderSound() {
-    if (!soundEnabled) return;
-
+  function getAudioContext() {
     try {
       const AudioContextClass =
         window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext })
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
           .webkitAudioContext;
 
-      const audioContext = new AudioContextClass();
-      const oscillator = audioContext.createOscillator();
-      const gainNode = audioContext.createGain();
+      if (!AudioContextClass) return null;
 
-      oscillator.type = "sine";
-      oscillator.frequency.setValueAtTime(880, audioContext.currentTime);
-      oscillator.frequency.setValueAtTime(660, audioContext.currentTime + 0.12);
+      if (!audioContextRef.current) {
+        audioContextRef.current = new AudioContextClass();
+      }
 
-      gainNode.gain.setValueAtTime(0.001, audioContext.currentTime);
-      gainNode.gain.exponentialRampToValueAtTime(
-        0.18,
-        audioContext.currentTime + 0.02
-      );
-      gainNode.gain.exponentialRampToValueAtTime(
-        0.001,
-        audioContext.currentTime + 0.35
-      );
+      if (audioContextRef.current.state === "suspended") {
+        void audioContextRef.current
+          .resume()
+          .then(() => {
+            audioUnlockedRef.current = true;
+          })
+          .catch(() => {
+            audioUnlockedRef.current = false;
+          });
+      } else {
+        audioUnlockedRef.current = true;
+      }
 
-      oscillator.connect(gainNode);
-      gainNode.connect(audioContext.destination);
-
-      oscillator.start();
-      oscillator.stop(audioContext.currentTime + 0.38);
+      return audioContextRef.current;
     } catch {
-      // O som é apenas uma melhoria visual/operacional. Se falhar, o KDS segue funcionando.
+      return null;
     }
   }
 
-  function enableSound() {
-    setSoundEnabled(true);
-    toast.success("Som da cozinha ativado.");
+  function playAlertPattern(audioContext: AudioContext) {
+    const startAt = audioContext.currentTime + 0.03;
+
+    const beeps = [
+      { offset: 0, frequency: 880, duration: 0.22 },
+      { offset: 0.32, frequency: 880, duration: 0.22 },
+      { offset: 0.64, frequency: 1108, duration: 0.28 },
+    ];
+
+    beeps.forEach((beep) => {
+      const oscillator = audioContext.createOscillator();
+      const gain = audioContext.createGain();
+      const beepStart = startAt + beep.offset;
+      const beepEnd = beepStart + beep.duration;
+
+      oscillator.type = "square";
+      oscillator.frequency.setValueAtTime(beep.frequency, beepStart);
+
+      gain.gain.setValueAtTime(0.0001, beepStart);
+      gain.gain.exponentialRampToValueAtTime(0.28, beepStart + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, beepEnd);
+
+      oscillator.connect(gain);
+      gain.connect(audioContext.destination);
+
+      oscillator.start(beepStart);
+      oscillator.stop(beepEnd + 0.03);
+    });
+  }
+
+  function playNewOrderSound() {
+    if (!soundEnabledRef.current) return;
+
+    try {
+      const audioContext = getAudioContext();
+      if (!audioContext) return;
+
+      playAlertPattern(audioContext);
+    } catch {
+      // O som é apenas uma melhoria operacional. Se falhar, o KDS segue funcionando.
+    }
+  }
+
+  function toggleSound() {
+    const nextValue = !soundEnabledRef.current;
+
+    soundEnabledRef.current = nextValue;
+    setSoundEnabled(nextValue);
+    localStorage.setItem(
+      ORDER_ALERT_SOUND_STORAGE_KEY,
+      nextValue ? "true" : "false"
+    );
+
+    if (!nextValue) {
+      toast.info("Alerta sonoro da cozinha desligado.");
+      return;
+    }
+
+    const audioContext = getAudioContext();
+
+    if (!audioContext) {
+      toast.error("Não foi possível ativar o som neste navegador.");
+      return;
+    }
+
+    playAlertPattern(audioContext);
+    toast.success("Alerta sonoro da cozinha ativado.");
+  }
+
+  function unlockOrderAlertSound() {
+    if (!soundEnabledRef.current || audioUnlockedRef.current) return;
+
+    getAudioContext();
   }
 
   async function toggleFullscreen() {
@@ -932,6 +1002,33 @@ export default function CozinhaPage() {
   }
 
   useEffect(() => {
+    const storedPreference = localStorage.getItem(ORDER_ALERT_SOUND_STORAGE_KEY);
+    const shouldEnable = storedPreference !== "false";
+
+    soundEnabledRef.current = shouldEnable;
+    setSoundEnabled(shouldEnable);
+
+    if (storedPreference === null) {
+      localStorage.setItem(ORDER_ALERT_SOUND_STORAGE_KEY, "true");
+    }
+
+    const events: (keyof WindowEventMap)[] = ["pointerdown", "keydown", "touchstart"];
+
+    events.forEach((eventName) => {
+      window.addEventListener(eventName, unlockOrderAlertSound, {
+        once: true,
+        passive: true,
+      });
+    });
+
+    return () => {
+      events.forEach((eventName) => {
+        window.removeEventListener(eventName, unlockOrderAlertSound);
+      });
+    };
+  }, []);
+
+  useEffect(() => {
     getCompanyId();
   }, []);
 
@@ -1000,7 +1097,7 @@ export default function CozinhaPage() {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [companyId, soundEnabled]);
+  }, [companyId]);
 
   const filteredOrders = useMemo(() => {
     const normalizedSearch = search.trim().toLowerCase();
@@ -1120,7 +1217,7 @@ export default function CozinhaPage() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={enableSound}
+            onClick={toggleSound}
             className={`inline-flex h-11 items-center justify-center gap-2 rounded-2xl border px-4 text-sm font-semibold transition ${
               soundEnabled
                 ? "border-green-200 bg-green-50 text-green-700 hover:bg-green-100 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-400 dark:hover:bg-green-500/20"
@@ -1132,7 +1229,7 @@ export default function CozinhaPage() {
             ) : (
               <VolumeX className="h-4 w-4" />
             )}
-            {soundEnabled ? "Som ativo" : "Ativar som"}
+            {soundEnabled ? "Alerta ativo" : "Ativar alerta"}
           </button>
 
           <button

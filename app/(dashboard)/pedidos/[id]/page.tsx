@@ -157,6 +157,7 @@ export default function PedidoDetalhesPage() {
   const [paymentAmount, setPaymentAmount] = useState("");
   const [registeringPayment, setRegisteringPayment] = useState(false);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [whatsAppOptionsOpen, setWhatsAppOptionsOpen] = useState(false);
 
   async function getOrder() {
     setLoading(true);
@@ -758,19 +759,141 @@ export default function PedidoDetalhesPage() {
     setRegisteringPayment(false);
   }
 
-  function getCustomerWhatsAppUrl() {
+  function getNormalizedWhatsAppPhone() {
     if (!order?.customer_phone) return null;
 
     const phone = order.customer_phone.replace(/\D/g, "");
 
     if (!phone) return null;
 
-    const normalizedPhone = phone.startsWith("55") ? phone : `55${phone}`;
-    const message = encodeURIComponent(
-      `Olá${order.customer_name ? `, ${order.customer_name}` : ""}! Aqui é do restaurante. Estamos falando sobre seu pedido #${order.order_number || ""}.`
-    );
+    return phone.startsWith("55") ? phone : `55${phone}`;
+  }
 
-    return `https://wa.me/${normalizedPhone}?text=${message}`;
+  function getCustomerFirstName() {
+    const name = order?.customer_name?.trim();
+
+    if (!name) return "";
+
+    return name.split(" ")[0];
+  }
+
+  function getWhatsAppGreeting() {
+    const firstName = getCustomerFirstName();
+
+    return firstName ? `Olá, ${firstName}!` : "Olá!";
+  }
+
+  function getWhatsAppOrderLabel() {
+    return order?.order_number ? `#${order.order_number}` : "";
+  }
+
+  function getWhatsAppDeliveryDetails() {
+    if (!order || order.order_type !== "delivery") return "";
+
+    const address = getFullDeliveryAddress();
+    const estimatedTime = getDeliveryEstimatedTimeLabel();
+    const details = [
+      address ? `Endereço: ${address}` : null,
+      estimatedTime ? `Tempo estimado: ${estimatedTime}` : null,
+    ].filter(Boolean);
+
+    return details.length > 0 ? `\n\n${details.join("\n")}` : "";
+  }
+
+  function getWhatsAppTemplates() {
+    if (!order) return [];
+
+    const greeting = getWhatsAppGreeting();
+    const orderLabel = getWhatsAppOrderLabel();
+    const deliveryDetails = getWhatsAppDeliveryDetails();
+    const total = formatMoney(order.total);
+
+    return [
+      {
+        id: "received",
+        label: "Pedido recebido",
+        description: "Avisar que o pedido chegou no restaurante.",
+        message: `${greeting} ✅
+
+Recebemos seu pedido ${orderLabel}. Nossa equipe já vai conferir as informações e te avisaremos sobre o andamento.
+
+Total do pedido: ${total}`,
+      },
+      {
+        id: "accepted",
+        label: "Pedido aceito",
+        description: "Confirmar que o restaurante aceitou o pedido.",
+        message: `${greeting} ✅
+
+Seu pedido ${orderLabel} foi aceito e já entrou no fluxo de atendimento.
+
+Obrigado pela preferência!`,
+      },
+      {
+        id: "preparing",
+        label: "Em preparo",
+        description: "Avisar que a cozinha iniciou o preparo.",
+        message: `${greeting} 👨‍🍳
+
+Seu pedido ${orderLabel} já está sendo preparado pela nossa cozinha.`,
+      },
+      {
+        id: "ready",
+        label: "Pedido pronto",
+        description: "Avisar que o pedido está pronto.",
+        message: `${greeting} ✅
+
+Seu pedido ${orderLabel} está pronto!${order.order_type === "delivery" ? " Em breve ele seguirá para entrega." : " Você já pode retirar no balcão."}`,
+      },
+      {
+        id: "out_delivery",
+        label: "Saiu para entrega",
+        description: "Avisar saída para entrega.",
+        message: `${greeting} 🛵
+
+Seu pedido ${orderLabel} saiu para entrega e está indo até você.${deliveryDetails}`,
+      },
+      {
+        id: "finished",
+        label: "Pedido finalizado",
+        description: "Agradecer após finalizar o pedido.",
+        message: `${greeting} ✅
+
+Seu pedido ${orderLabel} foi finalizado. Muito obrigado pela preferência!`,
+      },
+      {
+        id: "payment_pending",
+        label: "Pagamento pendente",
+        description: "Lembrar o cliente sobre pagamento.",
+        message: `${greeting} 💳
+
+Seu pedido ${orderLabel} ainda está com pagamento pendente.
+
+Valor: ${total}
+
+Qualquer dúvida, estamos à disposição.`,
+      },
+    ];
+  }
+
+  function getCustomerWhatsAppUrl(message: string) {
+    const normalizedPhone = getNormalizedWhatsAppPhone();
+
+    if (!normalizedPhone) return null;
+
+    return `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(message)}`;
+  }
+
+  function handleSendWhatsAppMessage(message: string) {
+    const url = getCustomerWhatsAppUrl(message);
+
+    if (!url) {
+      toast.warning("Telefone do cliente não informado neste pedido.");
+      return;
+    }
+
+    setWhatsAppOptionsOpen(false);
+    window.open(url, "_blank", "noopener,noreferrer");
   }
 
   async function deductOrderStock(currentOrder: Order) {
@@ -1056,6 +1179,58 @@ export default function PedidoDetalhesPage() {
             <ReceiptText className="h-4 w-4" />
             Ver recibo
           </Link>
+        )}
+
+        {order && (
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setWhatsAppOptionsOpen((currentValue) => !currentValue)}
+              className="inline-flex h-10 items-center gap-2 rounded-xl border border-green-200 bg-green-50 px-4 text-sm font-semibold text-green-700 transition hover:bg-green-100 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-400 dark:hover:bg-green-500/20"
+            >
+              <MessageCircle className="h-4 w-4" />
+              WhatsApp
+            </button>
+
+            {whatsAppOptionsOpen && (
+              <div className="absolute left-0 top-12 z-40 w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-green-200 bg-white shadow-xl shadow-green-950/10 dark:border-green-500/20 dark:bg-neutral-950 dark:shadow-black/30">
+                <div className="border-b border-green-100 bg-green-50 px-4 py-3 dark:border-green-500/20 dark:bg-green-500/10">
+                  <p className="text-sm font-semibold text-green-700 dark:text-green-400">
+                    Mensagens rápidas
+                  </p>
+                  <p className="mt-1 text-xs leading-5 text-green-700/80 dark:text-green-300">
+                    O WhatsApp abre com o texto preenchido e você confirma o envio.
+                  </p>
+                </div>
+
+                {order.customer_phone ? (
+                  <div className="max-h-80 overflow-y-auto p-2">
+                    {getWhatsAppTemplates().map((template) => (
+                      <button
+                        key={template.id}
+                        type="button"
+                        onClick={() => handleSendWhatsAppMessage(template.message)}
+                        className="w-full rounded-xl px-3 py-2 text-left transition hover:bg-green-50 dark:hover:bg-green-500/10"
+                      >
+                        <span className="block text-xs font-semibold text-green-700 dark:text-green-400">
+                          {template.label}
+                        </span>
+                        <span className="mt-0.5 block text-[11px] leading-4 text-neutral-500 dark:text-neutral-400">
+                          {template.description}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="p-4">
+                    <p className="rounded-xl bg-neutral-50 px-3 py-2 text-xs text-neutral-500 ring-1 ring-neutral-200 dark:bg-neutral-900 dark:text-neutral-400 dark:ring-neutral-800">
+                      Este pedido não possui telefone do cliente.
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         )}
 
         {order && order.status !== "canceled" && remainingAmount > 0 && (
@@ -1409,17 +1584,6 @@ export default function PedidoDetalhesPage() {
                   </div>
 
                   <div className="grid gap-2">
-                    {getCustomerWhatsAppUrl() && (
-                      <a
-                        href={getCustomerWhatsAppUrl() || "#"}
-                        target="_blank"
-                        className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-green-200 bg-green-50 px-4 text-sm font-semibold text-green-700 transition hover:bg-green-100 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-400 dark:hover:bg-green-500/20"
-                      >
-                        <MessageCircle className="h-4 w-4" />
-                        Chamar cliente no WhatsApp
-                      </a>
-                    )}
-
                     <button
                       type="button"
                       onClick={getOrder}
