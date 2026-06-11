@@ -6,7 +6,6 @@ import {
   Crown,
   Gift,
   Lock,
-  MessageCircle,
   Package,
   ReceiptText,
   Rocket,
@@ -20,9 +19,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { ContentCard } from "@/components/layout/content-card";
 import { createClient } from "@/lib/supabase/server";
 import { getCompanyPlanAccess, type CompanyPlanData } from "@/lib/plan";
-
-const MENUZI_SUPPORT_WHATSAPP =
-  process.env.NEXT_PUBLIC_MENUZI_SUPPORT_WHATSAPP || "";
+import { MENUZI_BILLING_PLANS } from "@/lib/asaas";
 
 type Company = CompanyPlanData & {
   id: string;
@@ -63,20 +60,11 @@ function formatDate(value: string | null) {
   });
 }
 
-function getWhatsappHref(company: Company | null, plan: "basic" | "pro") {
-  const phone = MENUZI_SUPPORT_WHATSAPP.replace(/\D/g, "");
-
-  const message = encodeURIComponent(
-    `Olá! Quero ativar o plano ${plan === "pro" ? "Pro" : "Básico"} do Menuzi para minha loja${
-      company?.name ? `: ${company.name}` : ""
-    }. Meu slug é ${company?.slug || "não configurado"}.`
-  );
-
-  if (!phone) {
-    return `https://wa.me/?text=${message}`;
-  }
-
-  return `https://wa.me/${phone}?text=${message}`;
+function formatMoney(value: number) {
+  return Number(value || 0).toLocaleString("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+  });
 }
 
 async function getCurrentCompany() {
@@ -142,7 +130,7 @@ function getStatusTitle(company: Company | null) {
 
 function getStatusDescription(company: Company | null) {
   if (!company) {
-    return "Compare os recursos do Menuzi e solicite a ativação manual do plano desejado.";
+    return "Compare os recursos do Menuzi e escolha o plano ideal para continuar.";
   }
 
   const access = getCompanyPlanAccess(company);
@@ -150,7 +138,7 @@ function getStatusDescription(company: Company | null) {
   if (access.isBlocked) {
     return (
       access.blockedReason ||
-      "O acesso desta empresa foi bloqueado. Fale com o suporte para regularizar."
+      "O acesso desta empresa foi bloqueado. Regularize a assinatura para voltar a usar o Menuzi."
     );
   }
 
@@ -159,25 +147,79 @@ function getStatusDescription(company: Company | null) {
   }
 
   if (access.isSubscriptionActive) {
-    return "Sua empresa está liberada para continuar usando o Menuzi. Você também pode falar com o suporte para alterar ou renovar seu plano.";
+    return "Sua empresa está liberada para continuar usando o Menuzi. Você pode manter o plano atual ou escolher outro plano abaixo.";
   }
 
-  return "Para continuar usando os recursos do Menuzi, solicite a ativação manual de um plano.";
+  return "Para continuar usando os recursos do Menuzi, escolha um plano e finalize a assinatura pelo checkout seguro do Asaas.";
 }
 
-export default async function UpgradePage() {
+function getBillingMessage(type: string | string[] | undefined) {
+  const value = Array.isArray(type) ? type[0] : type;
+
+  if (value === "success") {
+    return {
+      title: "Checkout iniciado",
+      description:
+        "Finalize o pagamento no Asaas. Assim que o pagamento for confirmado, o Menuzi libera automaticamente o acesso da sua empresa.",
+      className:
+        "border-green-200 bg-green-50 text-green-800 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-300",
+    };
+  }
+
+  if (value === "cancelled") {
+    return {
+      title: "Checkout cancelado",
+      description: "Você pode escolher um plano novamente quando quiser.",
+      className:
+        "border-orange-200 bg-orange-50 text-orange-800 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-300",
+    };
+  }
+
+  if (value === "expired") {
+    return {
+      title: "Checkout expirado",
+      description: "O link de pagamento expirou. Gere um novo checkout abaixo.",
+      className:
+        "border-orange-200 bg-orange-50 text-orange-800 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-300",
+    };
+  }
+
+  if (value === "error") {
+    return {
+      title: "Não foi possível iniciar a assinatura",
+      description:
+        "Revise a configuração da API do Asaas e tente novamente. Se estiver em desenvolvimento, confirme as variáveis de ambiente.",
+      className:
+        "border-red-200 bg-red-50 text-red-800 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-300",
+    };
+  }
+
+  return null;
+}
+
+export default async function UpgradePage({
+  searchParams,
+}: {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const company = await getCurrentCompany();
   const access = company ? getCompanyPlanAccess(company) : null;
-
-  const proWhatsappHref = getWhatsappHref(company, "pro");
-  const basicWhatsappHref = getWhatsappHref(company, "basic");
+  const resolvedSearchParams = searchParams ? await searchParams : {};
+  const billingMessage = getBillingMessage(resolvedSearchParams.billing);
 
   return (
     <div>
       <PageHeader
-        title="Planos e ativação"
-        description="Controle seu acesso ao Menuzi, acompanhe o teste grátis e solicite a ativação manual do plano ideal para sua loja."
+        title="Planos e assinatura"
+        description="Controle seu acesso ao Menuzi, acompanhe o teste grátis e assine o plano ideal para sua loja."
       />
+
+      {billingMessage && (
+        <div className={`mb-6 rounded-3xl border p-5 ${billingMessage.className}`}>
+          <p className="text-sm font-bold">{billingMessage.title}</p>
+          <p className="mt-1 text-sm leading-6 opacity-90">{billingMessage.description}</p>
+        </div>
+      )}
 
       <div className="mb-6 overflow-hidden rounded-3xl border border-orange-200 bg-orange-50 dark:border-orange-500/20 dark:bg-orange-500/10">
         <div className="relative p-6">
@@ -220,23 +262,12 @@ export default async function UpgradePage() {
               </div>
             </div>
 
-            <div className="flex flex-col gap-2 sm:flex-row lg:flex-col xl:flex-row">
-              <Link
-                href="/configuracoes"
-                className="inline-flex h-10 items-center justify-center rounded-xl border border-orange-200 bg-white px-4 text-sm font-semibold text-orange-700 transition hover:bg-orange-100 dark:border-orange-500/20 dark:bg-neutral-950 dark:text-orange-400 dark:hover:bg-orange-500/10"
-              >
-                Ver dados da loja
-              </Link>
-
-              <a
-                href={proWhatsappHref}
-                target="_blank"
-                className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600"
-              >
-                <MessageCircle className="h-4 w-4" />
-                Falar no WhatsApp
-              </a>
-            </div>
+            <Link
+              href="/configuracoes"
+              className="inline-flex h-10 items-center justify-center rounded-xl border border-orange-200 bg-white px-4 text-sm font-semibold text-orange-700 transition hover:bg-orange-100 dark:border-orange-500/20 dark:bg-neutral-950 dark:text-orange-400 dark:hover:bg-orange-500/10"
+            >
+              Ver dados da loja
+            </Link>
           </div>
         </div>
       </div>
@@ -279,19 +310,30 @@ export default async function UpgradePage() {
         >
           <div className="space-y-6">
             <div className="rounded-3xl border border-neutral-200 bg-neutral-50 p-5 dark:border-neutral-800 dark:bg-neutral-950">
-              <div className="flex items-center gap-3">
-                <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-neutral-950 dark:bg-neutral-800">
-                  <ChefHat className="h-6 w-6 text-white" />
+              <div className="flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-neutral-950 dark:bg-neutral-800">
+                    <ChefHat className="h-6 w-6 text-white" />
+                  </div>
+
+                  <div>
+                    <p className="text-sm text-neutral-500 dark:text-neutral-400">
+                      Plano
+                    </p>
+
+                    <h2 className="text-2xl font-bold text-neutral-950 dark:text-neutral-50">
+                      Básico
+                    </h2>
+                  </div>
                 </div>
 
-                <div>
-                  <p className="text-sm text-neutral-500 dark:text-neutral-400">
-                    Plano
+                <div className="text-right">
+                  <p className="text-3xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
+                    {formatMoney(MENUZI_BILLING_PLANS.basic.value)}
                   </p>
-
-                  <h2 className="text-2xl font-bold text-neutral-950 dark:text-neutral-50">
-                    Básico
-                  </h2>
+                  <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                    por mês
+                  </p>
                 </div>
               </div>
 
@@ -331,14 +373,16 @@ export default async function UpgradePage() {
               </div>
             </div>
 
-            <a
-              href={basicWhatsappHref}
-              target="_blank"
-              className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-4 text-sm font-semibold text-neutral-800 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-200 dark:hover:bg-neutral-900"
-            >
-              <Lock className="h-4 w-4" />
-              Solicitar ativação do Básico
-            </a>
+            <form action="/api/billing/asaas/create-subscription" method="POST">
+              <input type="hidden" name="plan" value="basic" />
+              <button
+                type="submit"
+                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-4 text-sm font-semibold text-neutral-800 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-200 dark:hover:bg-neutral-900"
+              >
+                <Lock className="h-4 w-4" />
+                Assinar Básico
+              </button>
+            </form>
           </div>
         </ContentCard>
 
@@ -351,24 +395,35 @@ export default async function UpgradePage() {
             <div className="relative overflow-hidden rounded-3xl border border-orange-200 bg-orange-50 p-5 dark:border-orange-500/20 dark:bg-orange-500/10">
               <div className="absolute -right-10 -top-10 h-32 w-32 rounded-full bg-orange-500/20 blur-3xl" />
 
-              <div className="relative flex items-center gap-3">
-                <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-orange-500">
-                  <Crown className="h-6 w-6 text-white" />
-                </div>
-
-                <div>
-                  <div className="flex items-center gap-2">
-                    <p className="text-sm text-orange-700 dark:text-orange-400">
-                      Plano
-                    </p>
-                    <span className="rounded-full bg-orange-500 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-white">
-                      Recomendado
-                    </span>
+              <div className="relative flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-orange-500">
+                    <Crown className="h-6 w-6 text-white" />
                   </div>
 
-                  <h2 className="text-2xl font-bold text-orange-700 dark:text-orange-400">
-                    Pro
-                  </h2>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <p className="text-sm text-orange-700 dark:text-orange-400">
+                        Plano
+                      </p>
+                      <span className="rounded-full bg-orange-500 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-white">
+                        Recomendado
+                      </span>
+                    </div>
+
+                    <h2 className="text-2xl font-bold text-orange-700 dark:text-orange-400">
+                      Pro
+                    </h2>
+                  </div>
+                </div>
+
+                <div className="text-right">
+                  <p className="text-3xl font-bold tracking-tight text-orange-700 dark:text-orange-400">
+                    {formatMoney(MENUZI_BILLING_PLANS.pro.value)}
+                  </p>
+                  <p className="text-xs font-medium text-orange-700/70 dark:text-orange-300">
+                    por mês
+                  </p>
                 </div>
               </div>
 
@@ -400,14 +455,16 @@ export default async function UpgradePage() {
               ))}
             </div>
 
-            <a
-              href={proWhatsappHref}
-              target="_blank"
-              className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600"
-            >
-              <Crown className="h-4 w-4" />
-              Solicitar ativação do Pro
-            </a>
+            <form action="/api/billing/asaas/create-subscription" method="POST">
+              <input type="hidden" name="plan" value="pro" />
+              <button
+                type="submit"
+                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600"
+              >
+                <Crown className="h-4 w-4" />
+                Assinar Pro
+              </button>
+            </form>
           </div>
         </ContentCard>
       </div>
@@ -415,7 +472,7 @@ export default async function UpgradePage() {
       <div className="mt-6">
         <ContentCard
           title="Como a ativação funciona?"
-          description="Nesta primeira versão, a contratação ainda não possui pagamento online automático. A liberação é manual pelo administrador."
+          description="A assinatura é iniciada pelo checkout seguro do Asaas. Depois da confirmação do pagamento, o Menuzi libera automaticamente o acesso da empresa."
         >
           <div className="grid gap-4 md:grid-cols-3">
             <StepCard
@@ -423,12 +480,12 @@ export default async function UpgradePage() {
               description="O restaurante escolhe se quer seguir no Básico ou no Pro."
             />
             <StepCard
-              title="2. Fale no WhatsApp"
-              description="A solicitação chega com os dados da loja para facilitar a ativação."
+              title="2. Finalize no Asaas"
+              description="O cliente é redirecionado para o checkout do Asaas e conclui a assinatura."
             />
             <StepCard
-              title="3. Admin libera acesso"
-              description="O administrador altera o plano e libera os módulos correspondentes."
+              title="3. Liberação automática"
+              description="Quando o webhook confirmar o pagamento, o sistema libera mais 30 dias de acesso."
             />
           </div>
         </ContentCard>
