@@ -162,7 +162,7 @@ export async function POST(request: Request) {
       }
     );
 
-    const checkoutUrl = response.url || response.paymentUrl || response.checkoutUrl;
+    const checkoutUrl = response.paymentUrl || response.checkoutUrl || response.url;
 
     if (!response.id || !checkoutUrl) {
       throw new Error("O Asaas não retornou o link de checkout.");
