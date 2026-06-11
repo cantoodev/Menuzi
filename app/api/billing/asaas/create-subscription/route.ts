@@ -162,6 +162,8 @@ export async function POST(request: Request) {
       }
     );
 
+    console.log("ASAAS PAYMENT LINK RESPONSE", response);
+
     const checkoutUrl = response.paymentUrl || response.checkoutUrl || response.url;
 
     if (!response.id || !checkoutUrl) {
