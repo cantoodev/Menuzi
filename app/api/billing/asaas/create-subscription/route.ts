@@ -102,49 +102,11 @@ async function saveBillingIntegration({
 }) {
   const supabase = await createClient();
 
-  const { data: existingData, error: existingError } = await supabase
-    .from("company_billing_integrations")
-    .select("id")
-    .eq("company_id", companyId)
-    .eq("provider", "asaas")
-    .limit(1);
-
-  if (existingError) {
-    throw new Error(existingError.message);
-  }
-
-  const existingIntegration = existingData?.[0];
-
-  if (existingIntegration) {
-    const { error } = await supabase
-      .from("company_billing_integrations")
-      .update({
-        plan_type: planType,
-        status: "checkout_created",
-        asaas_payment_link_id: paymentLinkId,
-        checkout_url: checkoutUrl,
-        last_event_type: "CHECKOUT_CREATED",
-        last_event_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", existingIntegration.id);
-
-    if (error) {
-      throw new Error(error.message);
-    }
-
-    return;
-  }
-
-  const { error } = await supabase.from("company_billing_integrations").insert({
-    company_id: companyId,
-    provider: "asaas",
-    plan_type: planType,
-    status: "checkout_created",
-    asaas_payment_link_id: paymentLinkId,
-    checkout_url: checkoutUrl,
-    last_event_type: "CHECKOUT_CREATED",
-    last_event_at: new Date().toISOString(),
+  const { error } = await supabase.rpc("save_company_billing_checkout", {
+    p_company_id: companyId,
+    p_plan_type: planType,
+    p_payment_link_id: paymentLinkId,
+    p_checkout_url: checkoutUrl,
   });
 
   if (error) {
