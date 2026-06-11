@@ -179,20 +179,23 @@ export async function POST(request: Request) {
       {
         method: "POST",
         body: {
-          name: plan.name,
-          description: `${plan.description} Loja: ${company.name || company.slug || company.id}`,
-          value: plan.value,
-          billingType: "UNDEFINED",
-          chargeType: "RECURRENT",
-          subscriptionCycle: "MONTHLY",
-          externalReference,
-          notificationEnabled: true,
-          isAddressRequired: false,
-          callback: {
+        name: plan.name,
+        description: `${plan.description} Loja: ${
+            company.name || company.slug || company.id
+        }`,
+        value: plan.value,
+        billingType: "UNDEFINED",
+        chargeType: "RECURRENT",
+        subscriptionCycle: "MONTHLY",
+        dueDateLimitDays: 3,
+        externalReference,
+        notificationEnabled: true,
+        isAddressRequired: false,
+        callback: {
             successUrl: `${appUrl}/upgrade?billing=success&plan=${plan.type}`,
             cancelUrl: `${appUrl}/upgrade?billing=cancelled&plan=${plan.type}`,
             expiredUrl: `${appUrl}/upgrade?billing=expired&plan=${plan.type}`,
-          },
+        },
         },
       }
     );
