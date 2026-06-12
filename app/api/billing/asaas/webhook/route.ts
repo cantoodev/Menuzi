@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 
 import { createClient } from "@/lib/supabase/server";
-import { getNextSubscriptionEndDate } from "@/lib/asaas";
 
 type AsaasPayment = {
   id?: string;
@@ -20,8 +19,18 @@ type AsaasWebhookPayload = {
   payment?: AsaasPayment;
 };
 
+type BillingIntegration = {
+  id: string;
+  company_id: string;
+  plan_type: string;
+  status: string | null;
+  current_period_ends_at: string | null;
+};
+
 const PAID_EVENTS = new Set(["PAYMENT_RECEIVED", "PAYMENT_CONFIRMED"]);
+
 const OVERDUE_EVENTS = new Set(["PAYMENT_OVERDUE"]);
+
 const CANCELED_EVENTS = new Set([
   "PAYMENT_DELETED",
   "PAYMENT_REFUNDED",
@@ -55,32 +64,20 @@ async function findBillingIntegration(payment: AsaasPayment | undefined) {
 
   const supabase = await createClient();
 
-  const filters = [
-    payment.subscription
-      ? { column: "asaas_subscription_id", value: payment.subscription }
-      : null,
-    payment.paymentLink
-      ? { column: "asaas_payment_link_id", value: payment.paymentLink }
-      : null,
-    payment.customer ? { column: "asaas_customer_id", value: payment.customer } : null,
-  ].filter(Boolean) as { column: string; value: string }[];
-
-  for (const filter of filters) {
-    const { data, error } = await supabase
-      .from("company_billing_integrations")
-      .select("id, company_id, plan_type, status, current_period_ends_at")
-      .eq("provider", "asaas")
-      .eq(filter.column, filter.value)
-      .limit(1);
-
-    if (error) {
-      throw new Error(error.message);
+  const { data, error } = await supabase.rpc(
+    "find_company_billing_integration_from_webhook",
+    {
+      p_subscription_id: payment.subscription || null,
+      p_payment_link_id: payment.paymentLink || null,
+      p_customer_id: payment.customer || null,
     }
+  );
 
-    if (data?.[0]) return data[0];
+  if (error) {
+    throw new Error(error.message);
   }
 
-  return null;
+  return ((data || [])[0] || null) as BillingIntegration | null;
 }
 
 async function registerBillingEvent({
@@ -88,24 +85,20 @@ async function registerBillingEvent({
   integration,
 }: {
   payload: AsaasWebhookPayload;
-  integration: {
-    id: string;
-    company_id: string;
-  } | null;
+  integration: BillingIntegration | null;
 }) {
   const supabase = await createClient();
   const payment = payload.payment;
 
-  const { error } = await supabase.from("billing_events").insert({
-    company_id: integration?.company_id || null,
-    billing_integration_id: integration?.id || null,
-    provider: "asaas",
-    event_type: payload.event || "UNKNOWN_EVENT",
-    external_payment_id: payment?.id || null,
-    external_subscription_id: payment?.subscription || null,
-    external_customer_id: payment?.customer || null,
-    payload,
-    processed_at: new Date().toISOString(),
+  const { error } = await supabase.rpc("save_billing_event_from_webhook", {
+    p_company_id: integration?.company_id || null,
+    p_billing_integration_id: integration?.id || null,
+    p_provider: "asaas",
+    p_event_type: payload.event || "UNKNOWN_EVENT",
+    p_external_payment_id: payment?.id || null,
+    p_external_subscription_id: payment?.subscription || null,
+    p_external_customer_id: payment?.customer || null,
+    p_payload: payload,
   });
 
   if (error) {
@@ -118,64 +111,25 @@ async function activateCompanySubscription({
   payment,
   eventType,
 }: {
-  integration: {
-    id: string;
-    company_id: string;
-    plan_type: string;
-    current_period_ends_at: string | null;
-  };
+  integration: BillingIntegration;
   payment: AsaasPayment;
   eventType: string;
 }) {
   const supabase = await createClient();
 
-  const { data: companyData, error: companyError } = await supabase
-    .from("companies")
-    .select("subscription_ends_at")
-    .eq("id", integration.company_id)
-    .limit(1);
+  const { error } = await supabase.rpc(
+    "activate_company_subscription_from_webhook",
+    {
+      p_integration_id: integration.id,
+      p_event_type: eventType,
+      p_customer_id: payment.customer || null,
+      p_subscription_id: payment.subscription || null,
+      p_payment_id: payment.id || null,
+    }
+  );
 
-  if (companyError) {
-    throw new Error(companyError.message);
-  }
-
-  const currentSubscriptionEndsAt = companyData?.[0]?.subscription_ends_at || null;
-  const nextEndDate = getNextSubscriptionEndDate(currentSubscriptionEndsAt);
-  const nextEndDateIso = nextEndDate.toISOString();
-
-  const { error: integrationError } = await supabase
-    .from("company_billing_integrations")
-    .update({
-      status: "active",
-      asaas_customer_id: payment.customer || null,
-      asaas_subscription_id: payment.subscription || null,
-      asaas_last_payment_id: payment.id || null,
-      current_period_starts_at: new Date().toISOString(),
-      current_period_ends_at: nextEndDateIso,
-      last_event_type: eventType,
-      last_event_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", integration.id);
-
-  if (integrationError) {
-    throw new Error(integrationError.message);
-  }
-
-  const { error: companyUpdateError } = await supabase
-    .from("companies")
-    .update({
-      plan_type: integration.plan_type === "pro" ? "pro" : "basic",
-      subscription_status: "active",
-      subscription_ends_at: nextEndDateIso,
-      blocked_at: null,
-      blocked_reason: null,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", integration.company_id);
-
-  if (companyUpdateError) {
-    throw new Error(companyUpdateError.message);
+  if (error) {
+    throw new Error(error.message);
   }
 }
 
@@ -185,28 +139,24 @@ async function updateIntegrationStatus({
   status,
   eventType,
 }: {
-  integration: {
-    id: string;
-    company_id: string;
-  };
+  integration: BillingIntegration;
   payment: AsaasPayment;
   status: string;
   eventType: string;
 }) {
   const supabase = await createClient();
 
-  const { error } = await supabase
-    .from("company_billing_integrations")
-    .update({
-      status,
-      asaas_customer_id: payment.customer || null,
-      asaas_subscription_id: payment.subscription || null,
-      asaas_last_payment_id: payment.id || null,
-      last_event_type: eventType,
-      last_event_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", integration.id);
+  const { error } = await supabase.rpc(
+    "update_company_billing_status_from_webhook",
+    {
+      p_integration_id: integration.id,
+      p_status: status,
+      p_event_type: eventType,
+      p_customer_id: payment.customer || null,
+      p_subscription_id: payment.subscription || null,
+      p_payment_id: payment.id || null,
+    }
+  );
 
   if (error) {
     throw new Error(error.message);
@@ -216,7 +166,10 @@ async function updateIntegrationStatus({
 export async function POST(request: Request) {
   try {
     if (!isAuthorizedWebhook(request)) {
-      return NextResponse.json({ error: "Webhook não autorizado." }, { status: 401 });
+      return NextResponse.json(
+        { error: "Webhook não autorizado." },
+        { status: 401 }
+      );
     }
 
     const payload = (await request.json()) as AsaasWebhookPayload;
@@ -227,15 +180,10 @@ export async function POST(request: Request) {
     await registerBillingEvent({ payload, integration });
 
     if (!integration || !payment) {
-      return NextResponse.json({ received: true, ignored: true });
-    }
-
-    if (payment.customer || payment.subscription) {
-      await updateIntegrationStatus({
-        integration,
-        payment,
-        status: integration.status || "pending",
-        eventType,
+      return NextResponse.json({
+        received: true,
+        ignored: true,
+        reason: "Evento sem pagamento ou sem integração vinculada.",
       });
     }
 
@@ -245,25 +193,61 @@ export async function POST(request: Request) {
         payment,
         eventType,
       });
-    } else if (OVERDUE_EVENTS.has(eventType)) {
+
+      return NextResponse.json({
+        received: true,
+        processed: true,
+        action: "subscription_activated",
+      });
+    }
+
+    if (OVERDUE_EVENTS.has(eventType)) {
       await updateIntegrationStatus({
         integration,
         payment,
         status: "overdue",
         eventType,
       });
-    } else if (CANCELED_EVENTS.has(eventType)) {
+
+      return NextResponse.json({
+        received: true,
+        processed: true,
+        action: "subscription_overdue",
+      });
+    }
+
+    if (CANCELED_EVENTS.has(eventType)) {
       await updateIntegrationStatus({
         integration,
         payment,
         status: "attention_required",
         eventType,
       });
+
+      return NextResponse.json({
+        received: true,
+        processed: true,
+        action: "attention_required",
+      });
     }
 
-    return NextResponse.json({ received: true });
+    if (payment.customer || payment.subscription || payment.id) {
+      await updateIntegrationStatus({
+        integration,
+        payment,
+        status: integration.status || "pending",
+        eventType,
+      });
+    }
+
+    return NextResponse.json({
+      received: true,
+      ignored: true,
+      eventType,
+    });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Erro no webhook Asaas.";
+    const message =
+      error instanceof Error ? error.message : "Erro no webhook Asaas.";
 
     return NextResponse.json({ error: message }, { status: 500 });
   }
