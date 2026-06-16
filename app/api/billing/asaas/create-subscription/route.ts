@@ -23,7 +23,38 @@ type AsaasPaymentLinkResponse = {
   paymentUrl?: string;
   checkoutUrl?: string;
   active?: boolean;
+  externalReference?: string;
 };
+
+function requestWantsJson(request: Request) {
+  const contentType = request.headers.get("content-type") || "";
+  const accept = request.headers.get("accept") || "";
+
+  return (
+    contentType.includes("application/json") ||
+    accept.includes("application/json")
+  );
+}
+
+function jsonOrRedirect({
+  wantsJson,
+  url,
+  status,
+  body,
+}: {
+  wantsJson: boolean;
+  url: string;
+  status: number;
+  body: Record<string, unknown>;
+}) {
+  if (wantsJson) {
+    return NextResponse.json(body, { status });
+  }
+
+  return NextResponse.redirect(url, {
+    status: 303,
+  });
+}
 
 async function getRequestedPlan(request: Request) {
   const contentType = request.headers.get("content-type") || "";
@@ -46,7 +77,6 @@ async function getCurrentCompany() {
 
   if (!user) {
     return {
-      supabase,
       user: null,
       company: null,
     };
@@ -66,7 +96,6 @@ async function getCurrentCompany() {
 
   if (!companyId) {
     return {
-      supabase,
       user,
       company: null,
     };
@@ -83,7 +112,6 @@ async function getCurrentCompany() {
   }
 
   return {
-    supabase,
     user,
     company: (companyData?.[0] || null) as Company | null,
   };
@@ -115,55 +143,91 @@ async function saveBillingIntegration({
 }
 
 export async function POST(request: Request) {
+  const wantsJson = requestWantsJson(request);
+  const appUrl = getAppUrl();
+
   try {
     const requestedPlan = await getRequestedPlan(request);
     const plan = getMenuziBillingPlan(requestedPlan);
 
     if (!plan) {
-      return NextResponse.redirect(`${getAppUrl()}/upgrade?billing=invalid_plan`);
+      const redirectUrl = `${appUrl}/upgrade?billing=invalid_plan`;
+
+      return jsonOrRedirect({
+        wantsJson,
+        url: redirectUrl,
+        status: 400,
+        body: {
+          success: false,
+          error: "Plano inválido.",
+          redirectUrl,
+        },
+      });
     }
 
     const { user, company } = await getCurrentCompany();
 
     if (!user) {
-      return NextResponse.redirect(`${getAppUrl()}/login?redirectTo=/upgrade`);
+      const redirectUrl = `${appUrl}/login?redirectTo=/upgrade`;
+
+      return jsonOrRedirect({
+        wantsJson,
+        url: redirectUrl,
+        status: 401,
+        body: {
+          success: false,
+          error: "Usuário não autenticado.",
+          redirectUrl,
+        },
+      });
     }
 
     if (!company) {
-      return NextResponse.redirect(`${getAppUrl()}/upgrade?billing=company_not_found`);
+      const redirectUrl = `${appUrl}/upgrade?billing=company_not_found`;
+
+      return jsonOrRedirect({
+        wantsJson,
+        url: redirectUrl,
+        status: 404,
+        body: {
+          success: false,
+          error: "Empresa não encontrada.",
+          redirectUrl,
+        },
+      });
     }
 
     const externalReference = `menuzi:${company.id}:${plan.type}:${Date.now()}`;
-    const appUrl = getAppUrl();
 
     const response = await asaasRequest<AsaasPaymentLinkResponse>(
       "/paymentLinks",
       {
         method: "POST",
         body: {
-        name: plan.name,
-        description: `${plan.description} Loja: ${
+          name: plan.name,
+          description: `${plan.description} Loja: ${
             company.name || company.slug || company.id
-        }`,
-        value: plan.value,
-        billingType: "UNDEFINED",
-        chargeType: "DETACHED",
-        dueDateLimitDays: 3,
-        externalReference,
-        notificationEnabled: true,
-        isAddressRequired: false,
-        callback: {
+          }`,
+          value: plan.value,
+          billingType: "UNDEFINED",
+          chargeType: "DETACHED",
+          dueDateLimitDays: 3,
+          externalReference,
+          notificationEnabled: true,
+          isAddressRequired: false,
+          callback: {
             successUrl: `${appUrl}/upgrade?billing=success&plan=${plan.type}`,
             cancelUrl: `${appUrl}/upgrade?billing=cancelled&plan=${plan.type}`,
             expiredUrl: `${appUrl}/upgrade?billing=expired&plan=${plan.type}`,
-        },
+          },
         },
       }
     );
 
     console.log("ASAAS PAYMENT LINK RESPONSE", response);
 
-    const checkoutUrl = response.paymentUrl || response.checkoutUrl || response.url;
+    const checkoutUrl =
+      response.paymentUrl || response.checkoutUrl || response.url;
 
     if (!response.id || !checkoutUrl) {
       throw new Error("O Asaas não retornou o link de checkout.");
@@ -176,13 +240,36 @@ export async function POST(request: Request) {
       checkoutUrl,
     });
 
-    return NextResponse.redirect(checkoutUrl);
+    if (wantsJson) {
+      return NextResponse.json({
+        success: true,
+        checkoutUrl,
+        paymentLinkId: response.id,
+        externalReference,
+        plan: plan.type,
+      });
+    }
+
+    return NextResponse.redirect(checkoutUrl, {
+      status: 303,
+    });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Erro ao iniciar assinatura.";
-    const url = new URL(`${getAppUrl()}/upgrade`);
+    const message =
+      error instanceof Error ? error.message : "Erro ao iniciar assinatura.";
+
+    const url = new URL(`${appUrl}/upgrade`);
     url.searchParams.set("billing", "error");
     url.searchParams.set("message", message.slice(0, 180));
 
-    return NextResponse.redirect(url.toString());
+    return jsonOrRedirect({
+      wantsJson,
+      url: url.toString(),
+      status: 500,
+      body: {
+        success: false,
+        error: message,
+        redirectUrl: url.toString(),
+      },
+    });
   }
 }

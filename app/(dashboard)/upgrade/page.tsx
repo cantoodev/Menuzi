@@ -117,12 +117,16 @@ function getStatusTitle(company: Company | null) {
   if (access.isBlocked) return "Sua empresa está bloqueada";
   if (access.isTrialExpired) return "Seu teste grátis terminou";
   if (access.isSubscriptionExpired) return "Sua assinatura expirou";
-  if (access.subscriptionStatus === "canceled") return "Sua assinatura foi cancelada";
+  if (access.subscriptionStatus === "canceled") {
+    return "Sua assinatura foi cancelada";
+  }
+
   if (access.isTrialActive) {
     return access.daysRemaining === 0
       ? "Seu teste grátis expira hoje"
       : `Seu teste grátis tem ${access.daysRemaining} dia(s) restante(s)`;
   }
+
   if (access.isSubscriptionActive) return "Sua assinatura está ativa";
 
   return "Ative um plano para continuar";
@@ -184,6 +188,25 @@ function getBillingMessage(type: string | string[] | undefined) {
     };
   }
 
+  if (value === "invalid_plan") {
+    return {
+      title: "Plano inválido",
+      description: "Escolha um plano válido para continuar.",
+      className:
+        "border-red-200 bg-red-50 text-red-800 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-300",
+    };
+  }
+
+  if (value === "company_not_found") {
+    return {
+      title: "Empresa não encontrada",
+      description:
+        "Não foi possível localizar a empresa vinculada ao seu usuário.",
+      className:
+        "border-red-200 bg-red-50 text-red-800 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-300",
+    };
+  }
+
   if (value === "error") {
     return {
       title: "Não foi possível iniciar a assinatura",
@@ -215,9 +238,13 @@ export default async function UpgradePage({
       />
 
       {billingMessage && (
-        <div className={`mb-6 rounded-3xl border p-5 ${billingMessage.className}`}>
+        <div
+          className={`mb-6 rounded-3xl border p-5 ${billingMessage.className}`}
+        >
           <p className="text-sm font-bold">{billingMessage.title}</p>
-          <p className="mt-1 text-sm leading-6 opacity-90">{billingMessage.description}</p>
+          <p className="mt-1 text-sm leading-6 opacity-90">
+            {billingMessage.description}
+          </p>
         </div>
       )}
 
@@ -251,7 +278,8 @@ export default async function UpgradePage({
                     </span>
 
                     <span className="rounded-full bg-white px-3 py-1 font-semibold text-orange-700 ring-1 ring-orange-200 dark:bg-neutral-950 dark:text-orange-400 dark:ring-orange-500/20">
-                      Plano atual: {access?.planType === "pro" ? "Pro" : "Básico"}
+                      Plano atual:{" "}
+                      {access?.planType === "pro" ? "Pro" : "Básico"}
                     </span>
 
                     <span className="rounded-full bg-white px-3 py-1 font-semibold text-orange-700 ring-1 ring-orange-200 dark:bg-neutral-950 dark:text-orange-400 dark:ring-orange-500/20">
@@ -278,6 +306,7 @@ export default async function UpgradePage({
             <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
               Início do teste
             </p>
+
             <p className="mt-2 font-semibold text-neutral-950 dark:text-neutral-50">
               {formatDate(company.trial_starts_at)}
             </p>
@@ -287,6 +316,7 @@ export default async function UpgradePage({
             <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
               Fim do teste
             </p>
+
             <p className="mt-2 font-semibold text-neutral-950 dark:text-neutral-50">
               {formatDate(company.trial_ends_at)}
             </p>
@@ -296,6 +326,7 @@ export default async function UpgradePage({
             <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
               Fim da assinatura
             </p>
+
             <p className="mt-2 font-semibold text-neutral-950 dark:text-neutral-50">
               {formatDate(company.subscription_ends_at)}
             </p>
@@ -331,6 +362,7 @@ export default async function UpgradePage({
                   <p className="text-3xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
                     {formatMoney(MENUZI_BILLING_PLANS.basic.value)}
                   </p>
+
                   <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
                     por mês
                   </p>
@@ -375,6 +407,7 @@ export default async function UpgradePage({
 
             <form action="/api/billing/asaas/create-subscription" method="POST">
               <input type="hidden" name="plan" value="basic" />
+
               <button
                 type="submit"
                 className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-4 text-sm font-semibold text-neutral-800 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-200 dark:hover:bg-neutral-900"
@@ -406,6 +439,7 @@ export default async function UpgradePage({
                       <p className="text-sm text-orange-700 dark:text-orange-400">
                         Plano
                       </p>
+
                       <span className="rounded-full bg-orange-500 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-white">
                         Recomendado
                       </span>
@@ -421,6 +455,7 @@ export default async function UpgradePage({
                   <p className="text-3xl font-bold tracking-tight text-orange-700 dark:text-orange-400">
                     {formatMoney(MENUZI_BILLING_PLANS.pro.value)}
                   </p>
+
                   <p className="text-xs font-medium text-orange-700/70 dark:text-orange-300">
                     por mês
                   </p>
@@ -429,8 +464,8 @@ export default async function UpgradePage({
 
               <p className="relative mt-4 text-sm leading-6 text-orange-800/80 dark:text-orange-300">
                 Libera todos os módulos do Menuzi e prepara o restaurante para
-                operar cardápio digital, pedidos, cozinha, estoque e delivery
-                em um fluxo mais automatizado.
+                operar cardápio digital, pedidos, cozinha, estoque e delivery em
+                um fluxo mais automatizado.
               </p>
             </div>
 
@@ -457,6 +492,7 @@ export default async function UpgradePage({
 
             <form action="/api/billing/asaas/create-subscription" method="POST">
               <input type="hidden" name="plan" value="pro" />
+
               <button
                 type="submit"
                 className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600"
@@ -479,10 +515,12 @@ export default async function UpgradePage({
               title="1. Escolha o plano"
               description="O restaurante escolhe se quer seguir no Básico ou no Pro."
             />
+
             <StepCard
               title="2. Finalize no Asaas"
               description="O cliente é redirecionado para o checkout do Asaas e conclui a assinatura."
             />
+
             <StepCard
               title="3. Liberação automática"
               description="Quando o webhook confirmar o pagamento, o sistema libera mais 30 dias de acesso."
@@ -504,6 +542,7 @@ function FeatureCard({
   return (
     <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
       <Icon className="h-5 w-5 text-orange-500" />
+
       <p className="mt-2 text-sm font-semibold text-neutral-950 dark:text-neutral-50">
         {label}
       </p>
@@ -511,7 +550,13 @@ function FeatureCard({
   );
 }
 
-function StepCard({ title, description }: { title: string; description: string }) {
+function StepCard({
+  title,
+  description,
+}: {
+  title: string;
+  description: string;
+}) {
   return (
     <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
       <p className="text-sm font-semibold text-neutral-950 dark:text-neutral-50">
