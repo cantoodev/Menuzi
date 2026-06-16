@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
@@ -15,7 +15,6 @@ import {
   Search,
   Table2,
   Trash2,
-  Utensils,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -84,10 +83,101 @@ type OrderItem = {
     | null;
 };
 
+function getCategoryName(product: Product) {
+  if (!product.categories) return "Sem categoria";
+
+  if (Array.isArray(product.categories)) {
+    return product.categories[0]?.name || "Sem categoria";
+  }
+
+  return product.categories.name || "Sem categoria";
+}
+
+function getProductName(item: OrderItem) {
+  if (item.product_name) return item.product_name;
+
+  if (!item.products) return "Produto não encontrado";
+
+  if (Array.isArray(item.products)) {
+    return item.products[0]?.name || "Produto não encontrado";
+  }
+
+  return item.products.name || "Produto não encontrado";
+}
+
+function getItemPrice(item: OrderItem) {
+  return Number(item.unit_price ?? item.price ?? 0);
+}
+
+function getItemTotal(item: OrderItem) {
+  return getItemPrice(item) * Number(item.quantity);
+}
+
+function getKitchenStatusLabel(status: OrderItem["kitchen_status"]) {
+  if (status === "pending") return "Enviado";
+  if (status === "preparing") return "Em preparo";
+  if (status === "ready") return "Pronto";
+  if (status === "delivered") return "Entregue";
+  if (status === "canceled") return "Cancelado";
+
+  return "Cozinha";
+}
+
+function getKitchenStatusClass(status: OrderItem["kitchen_status"]) {
+  if (status === "pending") {
+    return "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-400";
+  }
+
+  if (status === "preparing") {
+    return "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-400";
+  }
+
+  if (status === "ready") {
+    return "bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-400";
+  }
+
+  if (status === "delivered") {
+    return "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300";
+  }
+
+  return "bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400";
+}
+
+function getTableStatusLabel(status: TableStatus | undefined) {
+  if (status === "available") return "Livre";
+  if (status === "occupied") return "Ocupada";
+  if (status === "payment") return "Pagamento";
+
+  return "Mesa";
+}
+
+function getTableStatusClass(status: TableStatus | undefined) {
+  if (status === "available") {
+    return "border-green-200 bg-green-50 text-green-700 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-400";
+  }
+
+  if (status === "occupied") {
+    return "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/20 dark:bg-rose-500/10 dark:text-rose-400";
+  }
+
+  if (status === "payment") {
+    return "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-400";
+  }
+
+  return "border-neutral-200 bg-neutral-50 text-neutral-700 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300";
+}
+
+function formatMoney(value: number | null | undefined) {
+  return Number(value || 0).toLocaleString("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+  });
+}
+
 export default function GarcomMesaPage() {
-  const supabase = createClient();
-  const params = useParams();
-  const tableId = params.id as string;
+  const supabase = useMemo(() => createClient(), []);
+  const params = useParams<{ id: string }>();
+  const tableId = params.id;
 
   const [tableData, setTableData] = useState<TableData | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
@@ -110,7 +200,7 @@ export default function GarcomMesaPage() {
   const [creatingOrder, setCreatingOrder] = useState(false);
   const [addingItem, setAddingItem] = useState(false);
 
-  async function getTableData() {
+  const getTableData = useCallback(async () => {
     const { data, error } = await supabase
       .from("tables")
       .select("id, company_id, number, status")
@@ -132,118 +222,134 @@ export default function GarcomMesaPage() {
     setTableData(currentTable);
 
     return currentTable;
-  }
+  }, [supabase, tableId]);
 
-  async function getNextOrderNumber(companyId: string) {
-    const { data, error } = await supabase
-      .from("orders")
-      .select("order_number")
-      .eq("company_id", companyId)
-      .order("order_number", { ascending: false })
-      .limit(1);
+  const getNextOrderNumber = useCallback(
+    async (companyId: string) => {
+      const { data, error } = await supabase
+        .from("orders")
+        .select("order_number")
+        .eq("company_id", companyId)
+        .order("order_number", { ascending: false })
+        .limit(1);
 
-    if (error) {
-      toast.error(error.message);
-      return 1;
-    }
+      if (error) {
+        toast.error(error.message);
+        return 1;
+      }
 
-    const lastOrderNumber = data?.[0]?.order_number || 0;
+      const lastOrderNumber = data?.[0]?.order_number || 0;
 
-    return lastOrderNumber + 1;
-  }
+      return lastOrderNumber + 1;
+    },
+    [supabase]
+  );
 
-  async function getActiveOrder(currentTable: TableData) {
-    const { data, error } = await supabase
-      .from("orders")
-      .select("id, order_number")
-      .eq("company_id", currentTable.company_id)
-      .eq("table_id", tableId)
-      .eq("origin", "table")
-      .in("status", ["confirmed", "in_progress", "ready"])
-      .neq("payment_status", "paid")
-      .order("created_at", { ascending: false })
-      .limit(1);
-
-    if (error) {
-      toast.error(error.message);
-      return null;
-    }
-
-    const currentOrder = data?.[0] || null;
-
-    if (!currentOrder) {
-      setOrderId(null);
-      setOrderNumber(null);
-      setItems([]);
-      return null;
-    }
-
-    setOrderId(currentOrder.id);
-    setOrderNumber(currentOrder.order_number);
-
-    await getItems(currentOrder.id);
-
-    return currentOrder;
-  }
-
-  async function getProducts(companyId: string) {
-    const { data, error } = await supabase
-      .from("products")
-      .select(`
-        id,
-        name,
-        description,
-        price,
-        active,
-        categories (
-          name
+  const getItems = useCallback(
+    async (currentOrderId: string) => {
+      const { data, error } = await supabase
+        .from("order_items")
+        .select(
+          `
+          id,
+          quantity,
+          price,
+          unit_price,
+          total,
+          notes,
+          canceled,
+          cancel_reason,
+          canceled_at,
+          product_name,
+          kitchen_status,
+          send_to_kitchen,
+          products:product_id (
+            name,
+            description
+          )
+        `
         )
-      `)
-      .eq("company_id", companyId)
-      .eq("active", true)
-      .order("name", { ascending: true });
+        .eq("order_id", currentOrderId)
+        .order("created_at", { ascending: true });
 
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
 
-    setProducts((data || []) as Product[]);
-  }
+      setItems((data || []) as unknown as OrderItem[]);
+    },
+    [supabase]
+  );
 
-  async function getItems(currentOrderId: string) {
-    const { data, error } = await supabase
-      .from("order_items")
-      .select(`
-        id,
-        quantity,
-        price,
-        unit_price,
-        total,
-        notes,
-        canceled,
-        cancel_reason,
-        canceled_at,
-        product_name,
-        kitchen_status,
-        send_to_kitchen,
-        products:product_id (
+  const getActiveOrder = useCallback(
+    async (currentTable: TableData) => {
+      const { data, error } = await supabase
+        .from("orders")
+        .select("id, order_number")
+        .eq("company_id", currentTable.company_id)
+        .eq("table_id", tableId)
+        .eq("origin", "table")
+        .in("status", ["confirmed", "in_progress", "ready"])
+        .neq("payment_status", "paid")
+        .order("created_at", { ascending: false })
+        .limit(1);
+
+      if (error) {
+        toast.error(error.message);
+        return null;
+      }
+
+      const currentOrder = data?.[0] || null;
+
+      if (!currentOrder) {
+        setOrderId(null);
+        setOrderNumber(null);
+        setItems([]);
+        return null;
+      }
+
+      setOrderId(currentOrder.id);
+      setOrderNumber(currentOrder.order_number);
+
+      await getItems(currentOrder.id);
+
+      return currentOrder;
+    },
+    [getItems, supabase, tableId]
+  );
+
+  const getProducts = useCallback(
+    async (companyId: string) => {
+      const { data, error } = await supabase
+        .from("products")
+        .select(
+          `
+          id,
           name,
-          description
+          description,
+          price,
+          active,
+          categories (
+            name
+          )
+        `
         )
-      `)
-      .eq("order_id", currentOrderId)
-      .order("created_at", { ascending: true });
+        .eq("company_id", companyId)
+        .eq("active", true)
+        .order("name", { ascending: true });
 
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
 
-    setItems((data || []) as unknown as OrderItem[]);
-  }
+      setProducts((data || []) as unknown as Product[]);
+    },
+    [supabase]
+  );
 
-  async function loadPage() {
+  const loadPage = useCallback(async () => {
     setLoading(true);
 
     const currentTable = await getTableData();
@@ -259,9 +365,9 @@ export default function GarcomMesaPage() {
     ]);
 
     setLoading(false);
-  }
+  }, [getActiveOrder, getProducts, getTableData]);
 
-  async function handleRefresh() {
+  const handleRefresh = useCallback(async () => {
     setRefreshing(true);
 
     const currentTable = await getTableData();
@@ -275,7 +381,7 @@ export default function GarcomMesaPage() {
 
     setRefreshing(false);
     toast.success("Atendimento atualizado.");
-  }
+  }, [getActiveOrder, getProducts, getTableData]);
 
   async function handleCreateOrder() {
     const currentTable = tableData || (await getTableData());
@@ -530,167 +636,62 @@ export default function GarcomMesaPage() {
     setItemNotes("");
   }
 
-  function getCategoryName(product: Product) {
-    if (!product.categories) return "Sem categoria";
-
-    if (Array.isArray(product.categories)) {
-      return product.categories[0]?.name || "Sem categoria";
-    }
-
-    return product.categories.name || "Sem categoria";
-  }
-
-  function getProductName(item: OrderItem) {
-    if (item.product_name) return item.product_name;
-
-    if (!item.products) return "Produto não encontrado";
-
-    if (Array.isArray(item.products)) {
-      return item.products[0]?.name || "Produto não encontrado";
-    }
-
-    return item.products.name || "Produto não encontrado";
-  }
-
-  function getItemPrice(item: OrderItem) {
-    return Number(item.unit_price ?? item.price ?? 0);
-  }
-
-  function getItemTotal(item: OrderItem) {
-    return getItemPrice(item) * Number(item.quantity);
-  }
-
-  function getKitchenStatusLabel(status: OrderItem["kitchen_status"]) {
-    if (status === "pending") return "Enviado";
-    if (status === "preparing") return "Em preparo";
-    if (status === "ready") return "Pronto";
-    if (status === "delivered") return "Entregue";
-    if (status === "canceled") return "Cancelado";
-
-    return "Cozinha";
-  }
-
-  function getKitchenStatusClass(status: OrderItem["kitchen_status"]) {
-    if (status === "pending") {
-      return "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-400";
-    }
-
-    if (status === "preparing") {
-      return "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-400";
-    }
-
-    if (status === "ready") {
-      return "bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-400";
-    }
-
-    if (status === "delivered") {
-      return "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300";
-    }
-
-    return "bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400";
-  }
-
-  function getTableStatusLabel(status: TableStatus | undefined) {
-    if (status === "available") return "Livre";
-    if (status === "occupied") return "Ocupada";
-    if (status === "payment") return "Pagamento";
-
-    return "Mesa";
-  }
-
-  function getTableStatusClass(status: TableStatus | undefined) {
-    if (status === "available") {
-      return "border-green-200 bg-green-50 text-green-700 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-400";
-    }
-
-    if (status === "occupied") {
-      return "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/20 dark:bg-rose-500/10 dark:text-rose-400";
-    }
-
-    if (status === "payment") {
-      return "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-400";
-    }
-
-    return "border-neutral-200 bg-neutral-50 text-neutral-700 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300";
-  }
-
-  function formatMoney(value: number | null | undefined) {
-    return Number(value || 0).toLocaleString("pt-BR", {
-      style: "currency",
-      currency: "BRL",
-    });
-  }
-
   useEffect(() => {
     if (!tableId) return;
 
-    loadPage();
-  }, [tableId]);
-
-  const categories = useMemo(() => {
-    const categorySet = new Set<string>();
-
-    products.forEach((product) => {
-      categorySet.add(getCategoryName(product));
-    });
-
-    return Array.from(categorySet).sort((a, b) => a.localeCompare(b));
-  }, [products]);
-
-  const filteredProducts = useMemo(() => {
-    const normalizedSearch = search.trim().toLowerCase();
-
-    return products
-      .filter((product) => {
-        const categoryName = getCategoryName(product);
-
-        const matchesCategory =
-          selectedCategory === "all" || categoryName === selectedCategory;
-
-        const matchesSearch =
-          !normalizedSearch ||
-          product.name.toLowerCase().includes(normalizedSearch) ||
-          product.description?.toLowerCase().includes(normalizedSearch) ||
-          categoryName.toLowerCase().includes(normalizedSearch);
-
-        return matchesCategory && matchesSearch;
-      })
-      .slice(0, 18);
-  }, [products, search, selectedCategory]);
-
-  const activeItems = useMemo(() => {
-    return items.filter((item) => !item.canceled);
-  }, [items]);
-
-  const canceledItems = useMemo(() => {
-    return items.filter((item) => item.canceled);
-  }, [items]);
-
-  const total = useMemo(() => {
-    return activeItems.reduce((acc, item) => {
-      return acc + getItemTotal(item);
+    const timeoutId = window.setTimeout(() => {
+      void loadPage();
     }, 0);
-  }, [activeItems]);
 
-  const totalQuantity = useMemo(() => {
-    return activeItems.reduce((acc, item) => {
-      return acc + Number(item.quantity || 0);
-    }, 0);
-  }, [activeItems]);
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
+  }, [loadPage, tableId]);
 
-  const pendingItems = useMemo(() => {
-    return activeItems.filter((item) => item.kitchen_status === "pending")
-      .length;
-  }, [activeItems]);
+  const categories = Array.from(
+    new Set(products.map((product) => getCategoryName(product)))
+  ).sort((a, b) => a.localeCompare(b));
 
-  const preparingItems = useMemo(() => {
-    return activeItems.filter((item) => item.kitchen_status === "preparing")
-      .length;
-  }, [activeItems]);
+  const filteredProducts = products
+    .filter((product) => {
+      const normalizedSearch = search.trim().toLowerCase();
+      const categoryName = getCategoryName(product);
 
-  const readyItems = useMemo(() => {
-    return activeItems.filter((item) => item.kitchen_status === "ready").length;
-  }, [activeItems]);
+      const matchesCategory =
+        selectedCategory === "all" || categoryName === selectedCategory;
+
+      const matchesSearch =
+        !normalizedSearch ||
+        product.name.toLowerCase().includes(normalizedSearch) ||
+        product.description?.toLowerCase().includes(normalizedSearch) ||
+        categoryName.toLowerCase().includes(normalizedSearch);
+
+      return matchesCategory && matchesSearch;
+    })
+    .slice(0, 18);
+
+  const activeItems = items.filter((item) => !item.canceled);
+  const canceledItems = items.filter((item) => item.canceled);
+
+  const total = activeItems.reduce((acc, item) => {
+    return acc + getItemTotal(item);
+  }, 0);
+
+  const totalQuantity = activeItems.reduce((acc, item) => {
+    return acc + Number(item.quantity || 0);
+  }, 0);
+
+  const pendingItems = activeItems.filter((item) => {
+    return item.kitchen_status === "pending";
+  }).length;
+
+  const preparingItems = activeItems.filter((item) => {
+    return item.kitchen_status === "preparing";
+  }).length;
+
+  const readyItems = activeItems.filter((item) => {
+    return item.kitchen_status === "ready";
+  }).length;
 
   return (
     <div className="mx-auto max-w-3xl pb-24">
@@ -710,7 +711,9 @@ export default function GarcomMesaPage() {
             disabled={refreshing}
             className="inline-flex h-10 w-fit items-center gap-2 rounded-xl border border-neutral-300 bg-white px-4 text-sm font-medium text-neutral-700 transition hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
           >
-            <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
+            <RefreshCw
+              className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`}
+            />
             Atualizar
           </button>
 
@@ -755,7 +758,9 @@ export default function GarcomMesaPage() {
                 </h2>
 
                 <p className="mt-1 text-sm text-rose-700/80 dark:text-rose-300">
-                  {orderNumber ? `Pedido #${orderNumber}` : "Sem comanda aberta"}
+                  {orderNumber
+                    ? `Pedido #${orderNumber}`
+                    : "Sem comanda aberta"}
                 </p>
               </div>
 
@@ -919,7 +924,8 @@ export default function GarcomMesaPage() {
                                 </p>
 
                                 <p className="mt-1 line-clamp-2 text-sm text-neutral-500 dark:text-neutral-400">
-                                  {product.description || getCategoryName(product)}
+                                  {product.description ||
+                                    getCategoryName(product)}
                                 </p>
 
                                 <span className="mt-2 inline-flex rounded-full bg-white px-2.5 py-1 text-xs font-medium text-neutral-500 ring-1 ring-neutral-200 dark:bg-neutral-900 dark:text-neutral-400 dark:ring-neutral-800">
@@ -983,7 +989,9 @@ export default function GarcomMesaPage() {
                         <button
                           type="button"
                           onClick={() =>
-                            setSelectedQuantity((currentValue) => currentValue + 1)
+                            setSelectedQuantity(
+                              (currentValue) => currentValue + 1
+                            )
                           }
                           className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-neutral-300 bg-white text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
                         >
@@ -991,7 +999,9 @@ export default function GarcomMesaPage() {
                         </button>
 
                         <p className="ml-auto text-sm font-bold text-rose-700 dark:text-rose-400">
-                          {formatMoney(selectedProduct.price * selectedQuantity)}
+                          {formatMoney(
+                            selectedProduct.price * selectedQuantity
+                          )}
                         </p>
                       </div>
 
@@ -1178,7 +1188,8 @@ export default function GarcomMesaPage() {
                                 </p>
 
                                 <p className="mt-1 text-xs text-red-600 dark:text-red-300">
-                                  {item.quantity}x {formatMoney(getItemPrice(item))}
+                                  {item.quantity}x{" "}
+                                  {formatMoney(getItemPrice(item))}
                                 </p>
                               </div>
 
@@ -1206,13 +1217,13 @@ export default function GarcomMesaPage() {
                     </p>
                   </div>
 
-                    <Link
+                  <Link
                     href={`/mesas/${tableData.id}?from=garcom`}
                     className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 text-sm font-semibold text-white transition hover:bg-rose-700"
-                    >
+                  >
                     <ReceiptText className="h-4 w-4" />
                     Fechar conta
-                    </Link>
+                  </Link>
                 </div>
               </div>
             </>
@@ -1245,7 +1256,8 @@ export default function GarcomMesaPage() {
               </p>
 
               <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
-                {cancelingItem.quantity}x {formatMoney(getItemPrice(cancelingItem))}
+                {cancelingItem.quantity}x{" "}
+                {formatMoney(getItemPrice(cancelingItem))}
               </p>
             </div>
           )}

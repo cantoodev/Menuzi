@@ -1,9 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
-  AlertTriangle,
   ArrowLeft,
   ChefHat,
   CircleDollarSign,
@@ -76,8 +75,40 @@ type ProductStockRecipe = {
     | null;
 };
 
+function getRecipeStockItem(recipe: ProductStockRecipe) {
+  if (!recipe.stock_items) return null;
+
+  if (Array.isArray(recipe.stock_items)) {
+    return recipe.stock_items[0] || null;
+  }
+
+  return recipe.stock_items;
+}
+
+function formatMoney(value: number | null | undefined) {
+  return Number(value || 0).toLocaleString("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+  });
+}
+
+function formatNumber(value: number | null | undefined) {
+  return Number(value || 0).toLocaleString("pt-BR", {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 3,
+  });
+}
+
+function getRecipeItemCost(recipe: ProductStockRecipe) {
+  const stockItem = getRecipeStockItem(recipe);
+
+  if (!stockItem) return 0;
+
+  return Number(recipe.quantity || 0) * Number(stockItem.cost_price || 0);
+}
+
 export default function FichaTecnicaPage() {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
 
   const [companyId, setCompanyId] = useState<string | null>(null);
 
@@ -97,7 +128,84 @@ export default function FichaTecnicaPage() {
 
   const [loading, setLoading] = useState(true);
 
-  async function getCompanyData() {
+  const getProducts = useCallback(
+    async (currentCompanyId: string) => {
+      const { data, error } = await supabase
+        .from("products")
+        .select("id, company_id, name, price, active, created_at")
+        .eq("company_id", currentCompanyId)
+        .eq("active", true)
+        .order("name", { ascending: true });
+
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
+
+      setProducts((data || []) as Product[]);
+    },
+    [supabase]
+  );
+
+  const getStockItems = useCallback(
+    async (currentCompanyId: string) => {
+      const { data, error } = await supabase
+        .from("stock_items")
+        .select(
+          "id, company_id, name, unit, current_quantity, minimum_quantity, cost_price, active, created_at"
+        )
+        .eq("company_id", currentCompanyId)
+        .eq("active", true)
+        .order("name", { ascending: true });
+
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
+
+      setStockItems((data || []) as StockItem[]);
+    },
+    [supabase]
+  );
+
+  const getRecipes = useCallback(
+    async (currentCompanyId: string, productId: string) => {
+      const { data, error } = await supabase
+        .from("product_stock_recipes")
+        .select(
+          `
+          id,
+          company_id,
+          product_id,
+          stock_item_id,
+          quantity,
+          active,
+          created_at,
+          stock_items:stock_item_id (
+            id,
+            name,
+            unit,
+            cost_price,
+            current_quantity
+          )
+        `
+        )
+        .eq("company_id", currentCompanyId)
+        .eq("product_id", productId)
+        .eq("active", true)
+        .order("created_at", { ascending: true });
+
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
+
+      setRecipes((data || []) as unknown as ProductStockRecipe[]);
+    },
+    [supabase]
+  );
+
+  const getCompanyData = useCallback(async () => {
     setLoading(true);
 
     const {
@@ -137,79 +245,13 @@ export default function FichaTecnicaPage() {
     ]);
 
     setLoading(false);
-  }
-
-  async function getProducts(currentCompanyId: string) {
-    const { data, error } = await supabase
-      .from("products")
-      .select("id, company_id, name, price, active, created_at")
-      .eq("company_id", currentCompanyId)
-      .eq("active", true)
-      .order("name", { ascending: true });
-
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
-
-    setProducts((data || []) as Product[]);
-  }
-
-  async function getStockItems(currentCompanyId: string) {
-    const { data, error } = await supabase
-      .from("stock_items")
-      .select(
-        "id, company_id, name, unit, current_quantity, minimum_quantity, cost_price, active, created_at"
-      )
-      .eq("company_id", currentCompanyId)
-      .eq("active", true)
-      .order("name", { ascending: true });
-
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
-
-    setStockItems((data || []) as StockItem[]);
-  }
-
-  async function getRecipes(currentCompanyId: string, productId: string) {
-    const { data, error } = await supabase
-      .from("product_stock_recipes")
-      .select(`
-        id,
-        company_id,
-        product_id,
-        stock_item_id,
-        quantity,
-        active,
-        created_at,
-        stock_items:stock_item_id (
-          id,
-          name,
-          unit,
-          cost_price,
-          current_quantity
-        )
-      `)
-      .eq("company_id", currentCompanyId)
-      .eq("product_id", productId)
-      .eq("active", true)
-      .order("created_at", { ascending: true });
-
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
-
-    setRecipes((data || []) as unknown as ProductStockRecipe[]);
-  }
+  }, [getProducts, getStockItems, supabase]);
 
   function handleSelectProduct(productId: string) {
     setSelectedProductId(productId);
 
     if (companyId && productId) {
-      getRecipes(companyId, productId);
+      void getRecipes(companyId, productId);
     } else {
       setRecipes([]);
     }
@@ -300,53 +342,35 @@ export default function FichaTecnicaPage() {
     await getRecipes(companyId, selectedProductId);
   }
 
-  function getRecipeStockItem(recipe: ProductStockRecipe) {
-    if (!recipe.stock_items) return null;
+  useEffect(() => {
+    const timeoutId = window.setTimeout(() => {
+      void getCompanyData();
+    }, 0);
 
-    if (Array.isArray(recipe.stock_items)) {
-      return recipe.stock_items[0] || null;
-    }
-
-    return recipe.stock_items;
-  }
-
-  function formatMoney(value: number | null | undefined) {
-    return Number(value || 0).toLocaleString("pt-BR", {
-      style: "currency",
-      currency: "BRL",
-    });
-  }
-
-  function formatNumber(value: number | null | undefined) {
-    return Number(value || 0).toLocaleString("pt-BR", {
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 3,
-    });
-  }
-
-  function getRecipeItemCost(recipe: ProductStockRecipe) {
-    const stockItem = getRecipeStockItem(recipe);
-
-    if (!stockItem) return 0;
-
-    return Number(recipe.quantity || 0) * Number(stockItem.cost_price || 0);
-  }
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
+  }, [getCompanyData]);
 
   useEffect(() => {
-    getCompanyData();
-  }, []);
+    if (selectedProductId || products.length === 0) return;
 
-  useEffect(() => {
-    if (!selectedProductId && products.length > 0) {
-      const firstProductId = products[0].id;
+    const timeoutId = window.setTimeout(() => {
+      const firstProductId = products[0]?.id;
+
+      if (!firstProductId) return;
 
       setSelectedProductId(firstProductId);
 
       if (companyId) {
-        getRecipes(companyId, firstProductId);
+        void getRecipes(companyId, firstProductId);
       }
-    }
-  }, [products, selectedProductId, companyId]);
+    }, 0);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
+  }, [products, selectedProductId, companyId, getRecipes]);
 
   const selectedProduct = useMemo(() => {
     return products.find((product) => product.id === selectedProductId) || null;

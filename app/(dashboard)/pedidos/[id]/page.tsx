@@ -2,7 +2,7 @@
 
 import { toast } from "sonner";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import {
@@ -144,10 +144,546 @@ const originLabels: Record<OrderOrigin, string> = {
   qr_code: "Cardápio QR Code",
 };
 
+function formatMoney(value: number | null | undefined) {
+  return Number(value || 0).toLocaleString("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+  });
+}
+
+function parseCurrency(value: string) {
+  const normalizedValue = value.replace(",", ".").trim();
+  const parsedValue = Number(normalizedValue);
+
+  if (Number.isNaN(parsedValue)) {
+    return null;
+  }
+
+  return parsedValue;
+}
+
+function formatDistance(value: number | null | undefined) {
+  if (value === null || value === undefined) return null;
+
+  return `${Number(value).toLocaleString("pt-BR", {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  })} km`;
+}
+
+function getPayments(order: Order | null): Payment[] {
+  if (!order?.payments) return [];
+
+  if (Array.isArray(order.payments)) {
+    return order.payments;
+  }
+
+  return [order.payments];
+}
+
+function getItems(order: Order | null): OrderItem[] {
+  return order?.order_items || [];
+}
+
+function getActiveItems(order: Order | null) {
+  return getItems(order).filter((item) => !item.canceled);
+}
+
+function getCanceledItems(order: Order | null) {
+  return getItems(order).filter((item) => item.canceled);
+}
+
+function getKitchenItems(order: Order | null) {
+  return getActiveItems(order).filter(
+    (item) => item.send_to_kitchen && item.kitchen_status !== "canceled"
+  );
+}
+
+function getProductName(item: OrderItem) {
+  if (item.product_name) return item.product_name;
+
+  if (!item.products) return "Produto não encontrado";
+
+  if (Array.isArray(item.products)) {
+    return item.products[0]?.name || "Produto não encontrado";
+  }
+
+  return item.products.name || "Produto não encontrado";
+}
+
+function getProductDescription(item: OrderItem) {
+  if (!item.products) return "Sem descrição";
+
+  if (Array.isArray(item.products)) {
+    return item.products[0]?.description || "Sem descrição";
+  }
+
+  return item.products.description || "Sem descrição";
+}
+
+function getItemPrice(item: OrderItem) {
+  return Number(item.unit_price ?? item.price ?? 0);
+}
+
+function getItemTotal(item: OrderItem) {
+  return Number(item.total ?? getItemPrice(item) * Number(item.quantity));
+}
+
+function getItemOptions(item: OrderItem) {
+  return item.order_item_options || [];
+}
+
+function getItemOptionsTotal(item: OrderItem) {
+  return getItemOptions(item).reduce((acc, option) => {
+    return (
+      acc +
+      Number(option.price_delta || 0) *
+        Number(option.quantity || 1) *
+        Number(item.quantity || 1)
+    );
+  }, 0);
+}
+
+function getOptionsNotesSummary(item: OrderItem) {
+  const options = getItemOptions(item);
+
+  if (options.length === 0) return null;
+
+  const groupedOptions = options.reduce<Record<string, string[]>>(
+    (acc, option) => {
+      const groupName = option.group_name || "Acréscimos";
+
+      if (!acc[groupName]) {
+        acc[groupName] = [];
+      }
+
+      acc[groupName].push(
+        `${option.option_name}${
+          Number(option.price_delta || 0) > 0
+            ? ` + ${formatMoney(option.price_delta)}`
+            : ""
+        }`
+      );
+
+      return acc;
+    },
+    {}
+  );
+
+  return Object.entries(groupedOptions)
+    .map(([groupName, optionNames]) => {
+      return `${groupName}: ${optionNames.join(", ")}`;
+    })
+    .join(" | ");
+}
+
+function getCleanItemNotes(item: OrderItem) {
+  if (!item.notes) return null;
+
+  const optionsSummary = getOptionsNotesSummary(item);
+
+  if (!optionsSummary) return item.notes;
+
+  return item.notes
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && line !== optionsSummary)
+    .join("\n");
+}
+
+function getPaymentMethodLabel(method: string | null | undefined) {
+  if (!method) return "Pendente";
+
+  const methods: Record<string, string> = {
+    pix: "Pix",
+    money: "Dinheiro",
+    debit_card: "Cartão de débito",
+    credit_card: "Cartão de crédito",
+  };
+
+  return methods[method] || method;
+}
+
+function getPaymentSummary(order: Order | null) {
+  const payments = getPayments(order);
+
+  if (order?.payment_status === "paid") {
+    if (payments.length === 0) return "Pago";
+
+    if (payments.length === 1) {
+      return getPaymentMethodLabel(payments[0].payment_method);
+    }
+
+    return "Múltiplos pagamentos";
+  }
+
+  if (order?.payment_status === "partial") return "Parcial";
+  if (order?.payment_status === "canceled") return "Cancelado";
+  if (order?.payment_status === "refunded") return "Estornado";
+
+  return "Pendente";
+}
+
+function getPaymentTotal(order: Order | null) {
+  return getPayments(order).reduce((acc, payment) => {
+    return acc + Number(payment.amount);
+  }, 0);
+}
+
+function getOrderOriginLabel(order: Order | null) {
+  if (!order?.origin) return "Origem não definida";
+
+  return originLabels[order.origin] || order.origin;
+}
+
+function getOrderTitle(order: Order | null) {
+  if (!order) return "Detalhes do pedido";
+
+  const number = order.order_number ? `#${order.order_number}` : "";
+
+  if (order.table_name) {
+    return `Pedido ${number} · ${order.table_name}`;
+  }
+
+  if (order.customer_name) {
+    return `Pedido ${number} · ${order.customer_name}`;
+  }
+
+  if (order.origin && originLabels[order.origin]) {
+    return `Pedido ${number} · ${originLabels[order.origin]}`;
+  }
+
+  return `Pedido ${number}`;
+}
+
+function getOrderDescription() {
+  return "Veja dados gerais, itens, status da cozinha, pagamentos, entrega e valores deste pedido.";
+}
+
+function getOrderTypeLabel(orderType: OrderType | null | undefined) {
+  if (orderType === "delivery") return "Delivery";
+
+  return "Retirada";
+}
+
+function getOrderTypeClass(orderType: OrderType | null | undefined) {
+  if (orderType === "delivery") {
+    return "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-400";
+  }
+
+  return "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300";
+}
+
+function getOrderMainLabel(order: Order | null) {
+  if (!order) return "-";
+
+  if (order.table_name) return order.table_name;
+  if (order.customer_name) return order.customer_name;
+
+  return getOrderOriginLabel(order);
+}
+
+function getFullDeliveryAddress(order: Order | null) {
+  if (!order || order.order_type !== "delivery") return null;
+
+  const address = [
+    order.delivery_address,
+    order.delivery_number ? `nº ${order.delivery_number}` : null,
+    order.delivery_neighborhood,
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+  if (!address) return null;
+
+  return address;
+}
+
+function getDeliveryDistanceLabel(order: Order | null) {
+  if (!order || order.order_type !== "delivery") return null;
+
+  return formatDistance(order.delivery_distance_km);
+}
+
+function getDeliveryEstimatedTimeLabel(order: Order | null) {
+  if (!order || order.order_type !== "delivery") return null;
+
+  return order.delivery_estimated_time || null;
+}
+
+function getStatusLabel(status: OrderStatus | null | undefined) {
+  if (status === "pending") return "Aguardando confirmação";
+  if (status === "open") return "Aberto";
+  if (status === "confirmed") return "Confirmado";
+  if (status === "in_progress") return "Em andamento";
+  if (status === "ready") return "Pronto";
+  if (status === "delivered") return "Entregue";
+  if (status === "finished") return "Finalizado";
+  if (status === "closed") return "Fechado";
+  if (status === "canceled") return "Cancelado";
+
+  return "-";
+}
+
+function getStatusClass(status: OrderStatus | null | undefined) {
+  if (status === "pending") {
+    return "bg-yellow-50 text-yellow-700 ring-1 ring-yellow-200 dark:bg-yellow-500/10 dark:text-yellow-400 dark:ring-yellow-500/20";
+  }
+
+  if (status === "confirmed" || status === "open") {
+    return "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-400";
+  }
+
+  if (status === "in_progress") {
+    return "bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-400";
+  }
+
+  if (status === "ready") {
+    return "bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-400";
+  }
+
+  if (status === "finished" || status === "closed" || status === "delivered") {
+    return "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300";
+  }
+
+  if (status === "canceled") {
+    return "bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400";
+  }
+
+  return "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-400";
+}
+
+function getKitchenStatusLabel(status: KitchenStatus | null | undefined) {
+  if (status === "pending") return "Recebido";
+  if (status === "preparing") return "Em preparo";
+  if (status === "ready") return "Pronto";
+  if (status === "delivered") return "Entregue";
+  if (status === "canceled") return "Cancelado";
+
+  return "Sem cozinha";
+}
+
+function getKitchenStatusClass(status: KitchenStatus | null | undefined) {
+  if (status === "pending") {
+    return "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-400";
+  }
+
+  if (status === "preparing") {
+    return "bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-400";
+  }
+
+  if (status === "ready") {
+    return "bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-400";
+  }
+
+  if (status === "delivered") {
+    return "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300";
+  }
+
+  if (status === "canceled") {
+    return "bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400";
+  }
+
+  return "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-400";
+}
+
+function getPaymentStatusLabel(status: PaymentStatus | null | undefined) {
+  if (status === "paid") return "Pago";
+  if (status === "partial") return "Parcial";
+  if (status === "canceled") return "Cancelado";
+  if (status === "refunded") return "Estornado";
+
+  return "Pendente";
+}
+
+function getPaymentStatusClass(status: PaymentStatus | null | undefined) {
+  if (status === "paid") {
+    return "bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-400";
+  }
+
+  if (status === "partial") {
+    return "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-400";
+  }
+
+  if (status === "canceled" || status === "refunded") {
+    return "bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400";
+  }
+
+  return "bg-yellow-50 text-yellow-700 dark:bg-yellow-500/10 dark:text-yellow-400";
+}
+
+function getItemKitchenStatusLabel(status: KitchenStatus) {
+  if (status === "pending") return "Enviado para cozinha";
+  if (status === "preparing") return "Em preparo";
+  if (status === "ready") return "Pronto";
+  if (status === "delivered") return "Entregue";
+  if (status === "canceled") return "Cancelado";
+
+  return "Cozinha";
+}
+
+function getMainIcon(order: Order | null) {
+  if (order?.status === "canceled") {
+    return <XCircle className="h-5 w-5 text-red-500" />;
+  }
+
+  if (order?.payment_status === "paid") {
+    return <CheckCircle2 className="h-5 w-5 text-green-500" />;
+  }
+
+  if (order?.kitchen_status === "ready") {
+    return <PackageCheck className="h-5 w-5 text-green-500" />;
+  }
+
+  if (order?.kitchen_status === "preparing") {
+    return <ChefHat className="h-5 w-5 text-orange-500" />;
+  }
+
+  if (order?.origin === "table") {
+    return <Table2 className="h-5 w-5 text-orange-500" />;
+  }
+
+  if (order?.order_type === "delivery" || order?.origin === "delivery") {
+    return <Truck className="h-5 w-5 text-blue-500" />;
+  }
+
+  return <Clock className="h-5 w-5 text-orange-500" />;
+}
+
+function getNormalizedWhatsAppPhone(order: Order | null) {
+  if (!order?.customer_phone) return null;
+
+  const phone = order.customer_phone.replace(/\D/g, "");
+
+  if (!phone) return null;
+
+  return phone.startsWith("55") ? phone : `55${phone}`;
+}
+
+function getCustomerFirstName(order: Order | null) {
+  const name = order?.customer_name?.trim();
+
+  if (!name) return "";
+
+  return name.split(" ")[0];
+}
+
+function getWhatsAppGreeting(order: Order | null) {
+  const firstName = getCustomerFirstName(order);
+
+  return firstName ? `Olá, ${firstName}!` : "Olá!";
+}
+
+function getWhatsAppOrderLabel(order: Order | null) {
+  return order?.order_number ? `#${order.order_number}` : "";
+}
+
+function getWhatsAppDeliveryDetails(order: Order | null) {
+  if (!order || order.order_type !== "delivery") return "";
+
+  const address = getFullDeliveryAddress(order);
+  const estimatedTime = getDeliveryEstimatedTimeLabel(order);
+
+  const details = [
+    address ? `Endereço: ${address}` : null,
+    estimatedTime ? `Tempo estimado: ${estimatedTime}` : null,
+  ].filter(Boolean);
+
+  return details.length > 0 ? `\n\n${details.join("\n")}` : "";
+}
+
+function getWhatsAppTemplates(order: Order | null) {
+  if (!order) return [];
+
+  const greeting = getWhatsAppGreeting(order);
+  const orderLabel = getWhatsAppOrderLabel(order);
+  const deliveryDetails = getWhatsAppDeliveryDetails(order);
+  const total = formatMoney(order.total);
+
+  return [
+    {
+      id: "received",
+      label: "Pedido recebido",
+      description: "Avisar que o pedido chegou no restaurante.",
+      message: `${greeting} ✅
+
+Recebemos seu pedido ${orderLabel}. Nossa equipe já vai conferir as informações e te avisaremos sobre o andamento.
+
+Total do pedido: ${total}`,
+    },
+    {
+      id: "accepted",
+      label: "Pedido aceito",
+      description: "Confirmar que o restaurante aceitou o pedido.",
+      message: `${greeting} ✅
+
+Seu pedido ${orderLabel} foi aceito e já entrou no fluxo de atendimento.
+
+Obrigado pela preferência!`,
+    },
+    {
+      id: "preparing",
+      label: "Em preparo",
+      description: "Avisar que a cozinha iniciou o preparo.",
+      message: `${greeting} 👨‍🍳
+
+Seu pedido ${orderLabel} já está sendo preparado pela nossa cozinha.`,
+    },
+    {
+      id: "ready",
+      label: "Pedido pronto",
+      description: "Avisar que o pedido está pronto.",
+      message: `${greeting} ✅
+
+Seu pedido ${orderLabel} está pronto!${
+        order.order_type === "delivery"
+          ? " Em breve ele seguirá para entrega."
+          : " Você já pode retirar no balcão."
+      }`,
+    },
+    {
+      id: "out_delivery",
+      label: "Saiu para entrega",
+      description: "Avisar saída para entrega.",
+      message: `${greeting} 🛵
+
+Seu pedido ${orderLabel} saiu para entrega e está indo até você.${deliveryDetails}`,
+    },
+    {
+      id: "finished",
+      label: "Pedido finalizado",
+      description: "Agradecer após finalizar o pedido.",
+      message: `${greeting} ✅
+
+Seu pedido ${orderLabel} foi finalizado. Muito obrigado pela preferência!`,
+    },
+    {
+      id: "payment_pending",
+      label: "Pagamento pendente",
+      description: "Lembrar o cliente sobre pagamento.",
+      message: `${greeting} 💳
+
+Seu pedido ${orderLabel} ainda está com pagamento pendente.
+
+Valor: ${total}
+
+Qualquer dúvida, estamos à disposição.`,
+    },
+  ];
+}
+
+function getCustomerWhatsAppUrl(order: Order | null, message: string) {
+  const normalizedPhone = getNormalizedWhatsAppPhone(order);
+
+  if (!normalizedPhone) return null;
+
+  return `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(message)}`;
+}
+
 export default function PedidoDetalhesPage() {
-  const supabase = createClient();
-  const params = useParams();
-  const orderId = params.id as string;
+  const supabase = useMemo(() => createClient(), []);
+  const params = useParams<{ id: string }>();
+  const orderId = params.id;
 
   const [order, setOrder] = useState<Order | null>(null);
   const [loading, setLoading] = useState(true);
@@ -159,12 +695,13 @@ export default function PedidoDetalhesPage() {
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [whatsAppOptionsOpen, setWhatsAppOptionsOpen] = useState(false);
 
-  async function getOrder() {
+  const getOrder = useCallback(async () => {
     setLoading(true);
 
     const { data, error } = await supabase
       .from("orders")
-      .select(`
+      .select(
+        `
         id,
         company_id,
         order_number,
@@ -222,7 +759,8 @@ export default function PedidoDetalhesPage() {
             description
           )
         )
-      `)
+      `
+      )
       .eq("id", orderId)
       .limit(1);
 
@@ -234,415 +772,21 @@ export default function PedidoDetalhesPage() {
 
     setOrder((data?.[0] || null) as unknown as Order | null);
     setLoading(false);
-  }
-
-  function formatMoney(value: number | null | undefined) {
-    return Number(value || 0).toLocaleString("pt-BR", {
-      style: "currency",
-      currency: "BRL",
-    });
-  }
-
-  function parseCurrency(value: string) {
-    const normalizedValue = value.replace(",", ".").trim();
-    const parsedValue = Number(normalizedValue);
-
-    if (Number.isNaN(parsedValue)) {
-      return null;
-    }
-
-    return parsedValue;
-  }
-
-  function formatDistance(value: number | null | undefined) {
-    if (value === null || value === undefined) return null;
-
-    return `${Number(value).toLocaleString("pt-BR", {
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 2,
-    })} km`;
-  }
-
-  function getPayments(): Payment[] {
-    if (!order?.payments) return [];
-
-    if (Array.isArray(order.payments)) {
-      return order.payments;
-    }
-
-    return [order.payments];
-  }
-
-  function getItems(): OrderItem[] {
-    return order?.order_items || [];
-  }
-
-  function getActiveItems() {
-    return getItems().filter((item) => !item.canceled);
-  }
-
-  function getCanceledItems() {
-    return getItems().filter((item) => item.canceled);
-  }
-
-  function getKitchenItems() {
-    return getActiveItems().filter(
-      (item) => item.send_to_kitchen && item.kitchen_status !== "canceled"
-    );
-  }
-
-  function getProductName(item: OrderItem) {
-    if (item.product_name) return item.product_name;
-
-    if (!item.products) return "Produto não encontrado";
-
-    if (Array.isArray(item.products)) {
-      return item.products[0]?.name || "Produto não encontrado";
-    }
-
-    return item.products.name || "Produto não encontrado";
-  }
-
-  function getProductDescription(item: OrderItem) {
-    if (!item.products) return "Sem descrição";
-
-    if (Array.isArray(item.products)) {
-      return item.products[0]?.description || "Sem descrição";
-    }
-
-    return item.products.description || "Sem descrição";
-  }
-
-  function getItemPrice(item: OrderItem) {
-    return Number(item.unit_price ?? item.price ?? 0);
-  }
-
-  function getItemTotal(item: OrderItem) {
-    return Number(item.total ?? getItemPrice(item) * Number(item.quantity));
-  }
-
-  function getItemOptions(item: OrderItem) {
-    return item.order_item_options || [];
-  }
-
-  function getItemOptionsTotal(item: OrderItem) {
-    return getItemOptions(item).reduce((acc, option) => {
-      return (
-        acc +
-        Number(option.price_delta || 0) *
-          Number(option.quantity || 1) *
-          Number(item.quantity || 1)
-      );
-    }, 0);
-  }
-
-  function getOptionsNotesSummary(item: OrderItem) {
-    const options = getItemOptions(item);
-
-    if (options.length === 0) return null;
-
-    const groupedOptions = options.reduce<Record<string, string[]>>(
-      (acc, option) => {
-        const groupName = option.group_name || "Acréscimos";
-
-        if (!acc[groupName]) {
-          acc[groupName] = [];
-        }
-
-        acc[groupName].push(
-          `${option.option_name}${
-            Number(option.price_delta || 0) > 0
-              ? ` + ${formatMoney(option.price_delta)}`
-              : ""
-          }`
-        );
-
-        return acc;
-      },
-      {}
-    );
-
-    return Object.entries(groupedOptions)
-      .map(([groupName, optionNames]) => {
-        return `${groupName}: ${optionNames.join(", ")}`;
-      })
-      .join(" | ");
-  }
-
-  function getCleanItemNotes(item: OrderItem) {
-    if (!item.notes) return null;
-
-    const optionsSummary = getOptionsNotesSummary(item);
-
-    if (!optionsSummary) return item.notes;
-
-    return item.notes
-      .split("\n")
-      .map((line) => line.trim())
-      .filter((line) => line && line !== optionsSummary)
-      .join("\n");
-  }
-
-  function getPaymentMethodLabel(method: string | null | undefined) {
-    if (!method) return "Pendente";
-
-    const methods: Record<string, string> = {
-      pix: "Pix",
-      money: "Dinheiro",
-      debit_card: "Cartão de débito",
-      credit_card: "Cartão de crédito",
-    };
-
-    return methods[method] || method;
-  }
-
-  function getPaymentSummary() {
-    const payments = getPayments();
-
-    if (order?.payment_status === "paid") {
-      if (payments.length === 0) return "Pago";
-
-      if (payments.length === 1) {
-        return getPaymentMethodLabel(payments[0].payment_method);
-      }
-
-      return "Múltiplos pagamentos";
-    }
-
-    if (order?.payment_status === "partial") return "Parcial";
-    if (order?.payment_status === "canceled") return "Cancelado";
-    if (order?.payment_status === "refunded") return "Estornado";
-
-    return "Pendente";
-  }
-
-  function getPaymentTotal() {
-    return getPayments().reduce((acc, payment) => {
-      return acc + Number(payment.amount);
-    }, 0);
-  }
-
-  function getOrderTitle() {
-    if (!order) return "Detalhes do pedido";
-
-    const number = order.order_number ? `#${order.order_number}` : "";
-
-    if (order.table_name) {
-      return `Pedido ${number} · ${order.table_name}`;
-    }
-
-    if (order.customer_name) {
-      return `Pedido ${number} · ${order.customer_name}`;
-    }
-
-    if (order.origin && originLabels[order.origin]) {
-      return `Pedido ${number} · ${originLabels[order.origin]}`;
-    }
-
-    return `Pedido ${number}`;
-  }
-
-  function getOrderDescription() {
-    return "Veja dados gerais, itens, status da cozinha, pagamentos, entrega e valores deste pedido.";
-  }
-
-  function getOrderOriginLabel() {
-    if (!order?.origin) return "Origem não definida";
-
-    return originLabels[order.origin] || order.origin;
-  }
-
-  function getOrderTypeLabel(orderType: OrderType | null | undefined) {
-    if (orderType === "delivery") return "Delivery";
-
-    return "Retirada";
-  }
-
-  function getOrderTypeClass(orderType: OrderType | null | undefined) {
-    if (orderType === "delivery") {
-      return "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-400";
-    }
-
-    return "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300";
-  }
-
-  function getOrderMainLabel() {
-    if (!order) return "-";
-
-    if (order.table_name) return order.table_name;
-    if (order.customer_name) return order.customer_name;
-
-    return getOrderOriginLabel();
-  }
-
-  function getFullDeliveryAddress() {
-    if (!order || order.order_type !== "delivery") return null;
-
-    const address = [
-      order.delivery_address,
-      order.delivery_number ? `nº ${order.delivery_number}` : null,
-      order.delivery_neighborhood,
-    ]
-      .filter(Boolean)
-      .join(", ");
-
-    if (!address) return null;
-
-    return address;
-  }
-
-  function getDeliveryDistanceLabel() {
-    if (!order || order.order_type !== "delivery") return null;
-
-    return formatDistance(order.delivery_distance_km);
-  }
-
-  function getDeliveryEstimatedTimeLabel() {
-    if (!order || order.order_type !== "delivery") return null;
-
-    return order.delivery_estimated_time || null;
-  }
-
-  function getStatusLabel(status: OrderStatus | null | undefined) {
-    if (status === "pending") return "Aguardando confirmação";
-    if (status === "open") return "Aberto";
-    if (status === "confirmed") return "Confirmado";
-    if (status === "in_progress") return "Em andamento";
-    if (status === "ready") return "Pronto";
-    if (status === "delivered") return "Entregue";
-    if (status === "finished") return "Finalizado";
-    if (status === "closed") return "Fechado";
-    if (status === "canceled") return "Cancelado";
-
-    return "-";
-  }
-
-  function getStatusClass(status: OrderStatus | null | undefined) {
-    if (status === "pending") {
-      return "bg-yellow-50 text-yellow-700 ring-1 ring-yellow-200 dark:bg-yellow-500/10 dark:text-yellow-400 dark:ring-yellow-500/20";
-    }
-
-    if (status === "confirmed" || status === "open") {
-      return "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-400";
-    }
-
-    if (status === "in_progress") {
-      return "bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-400";
-    }
-
-    if (status === "ready") {
-      return "bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-400";
-    }
-
-    if (status === "finished" || status === "closed" || status === "delivered") {
-      return "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300";
-    }
-
-    if (status === "canceled") {
-      return "bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400";
-    }
-
-    return "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-400";
-  }
-
-  function getKitchenStatusLabel(status: KitchenStatus | null | undefined) {
-    if (status === "pending") return "Recebido";
-    if (status === "preparing") return "Em preparo";
-    if (status === "ready") return "Pronto";
-    if (status === "delivered") return "Entregue";
-    if (status === "canceled") return "Cancelado";
-
-    return "Sem cozinha";
-  }
-
-  function getKitchenStatusClass(status: KitchenStatus | null | undefined) {
-    if (status === "pending") {
-      return "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-400";
-    }
-
-    if (status === "preparing") {
-      return "bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-400";
-    }
-
-    if (status === "ready") {
-      return "bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-400";
-    }
-
-    if (status === "delivered") {
-      return "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300";
-    }
-
-    if (status === "canceled") {
-      return "bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400";
-    }
-
-    return "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-400";
-  }
-
-  function getPaymentStatusLabel(status: PaymentStatus | null | undefined) {
-    if (status === "paid") return "Pago";
-    if (status === "partial") return "Parcial";
-    if (status === "canceled") return "Cancelado";
-    if (status === "refunded") return "Estornado";
-    return "Pendente";
-  }
-
-  function getPaymentStatusClass(status: PaymentStatus | null | undefined) {
-    if (status === "paid") {
-      return "bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-400";
-    }
-
-    if (status === "partial") {
-      return "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-400";
-    }
-
-    if (status === "canceled" || status === "refunded") {
-      return "bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400";
-    }
-
-    return "bg-yellow-50 text-yellow-700 dark:bg-yellow-500/10 dark:text-yellow-400";
-  }
-
-  function getItemKitchenStatusLabel(status: KitchenStatus) {
-    if (status === "pending") return "Enviado para cozinha";
-    if (status === "preparing") return "Em preparo";
-    if (status === "ready") return "Pronto";
-    if (status === "delivered") return "Entregue";
-    if (status === "canceled") return "Cancelado";
-    return "Cozinha";
-  }
-
-  function getMainIcon() {
-    if (order?.status === "canceled") {
-      return <XCircle className="h-5 w-5 text-red-500" />;
-    }
-
-    if (order?.payment_status === "paid") {
-      return <CheckCircle2 className="h-5 w-5 text-green-500" />;
-    }
-
-    if (order?.kitchen_status === "ready") {
-      return <PackageCheck className="h-5 w-5 text-green-500" />;
-    }
-
-    if (order?.kitchen_status === "preparing") {
-      return <ChefHat className="h-5 w-5 text-orange-500" />;
-    }
-
-    if (order?.origin === "table") {
-      return <Table2 className="h-5 w-5 text-orange-500" />;
-    }
-
-    if (order?.order_type === "delivery") {
-      return <Truck className="h-5 w-5 text-blue-500" />;
-    }
-
-    if (order?.origin === "delivery") {
-      return <Truck className="h-5 w-5 text-blue-500" />;
-    }
-
-    return <Clock className="h-5 w-5 text-orange-500" />;
-  }
+  }, [orderId, supabase]);
+
+  const activeItems = getActiveItems(order);
+  const canceledItems = getCanceledItems(order);
+  const kitchenItems = getKitchenItems(order);
+  const activeItemsTotal = activeItems.reduce((acc, item) => {
+    return acc + getItemTotal(item);
+  }, 0);
+
+  const paymentTotal = getPaymentTotal(order);
+  const remainingAmount = Math.max(Number(order?.total || 0) - paymentTotal, 0);
+  const payments = getPayments(order);
+  const fullDeliveryAddress = getFullDeliveryAddress(order);
+  const deliveryDistanceLabel = getDeliveryDistanceLabel(order);
+  const deliveryEstimatedTimeLabel = getDeliveryEstimatedTimeLabel(order);
 
   function handleOpenPaymentModal() {
     if (!order) return;
@@ -759,133 +903,8 @@ export default function PedidoDetalhesPage() {
     setRegisteringPayment(false);
   }
 
-  function getNormalizedWhatsAppPhone() {
-    if (!order?.customer_phone) return null;
-
-    const phone = order.customer_phone.replace(/\D/g, "");
-
-    if (!phone) return null;
-
-    return phone.startsWith("55") ? phone : `55${phone}`;
-  }
-
-  function getCustomerFirstName() {
-    const name = order?.customer_name?.trim();
-
-    if (!name) return "";
-
-    return name.split(" ")[0];
-  }
-
-  function getWhatsAppGreeting() {
-    const firstName = getCustomerFirstName();
-
-    return firstName ? `Olá, ${firstName}!` : "Olá!";
-  }
-
-  function getWhatsAppOrderLabel() {
-    return order?.order_number ? `#${order.order_number}` : "";
-  }
-
-  function getWhatsAppDeliveryDetails() {
-    if (!order || order.order_type !== "delivery") return "";
-
-    const address = getFullDeliveryAddress();
-    const estimatedTime = getDeliveryEstimatedTimeLabel();
-    const details = [
-      address ? `Endereço: ${address}` : null,
-      estimatedTime ? `Tempo estimado: ${estimatedTime}` : null,
-    ].filter(Boolean);
-
-    return details.length > 0 ? `\n\n${details.join("\n")}` : "";
-  }
-
-  function getWhatsAppTemplates() {
-    if (!order) return [];
-
-    const greeting = getWhatsAppGreeting();
-    const orderLabel = getWhatsAppOrderLabel();
-    const deliveryDetails = getWhatsAppDeliveryDetails();
-    const total = formatMoney(order.total);
-
-    return [
-      {
-        id: "received",
-        label: "Pedido recebido",
-        description: "Avisar que o pedido chegou no restaurante.",
-        message: `${greeting} ✅
-
-Recebemos seu pedido ${orderLabel}. Nossa equipe já vai conferir as informações e te avisaremos sobre o andamento.
-
-Total do pedido: ${total}`,
-      },
-      {
-        id: "accepted",
-        label: "Pedido aceito",
-        description: "Confirmar que o restaurante aceitou o pedido.",
-        message: `${greeting} ✅
-
-Seu pedido ${orderLabel} foi aceito e já entrou no fluxo de atendimento.
-
-Obrigado pela preferência!`,
-      },
-      {
-        id: "preparing",
-        label: "Em preparo",
-        description: "Avisar que a cozinha iniciou o preparo.",
-        message: `${greeting} 👨‍🍳
-
-Seu pedido ${orderLabel} já está sendo preparado pela nossa cozinha.`,
-      },
-      {
-        id: "ready",
-        label: "Pedido pronto",
-        description: "Avisar que o pedido está pronto.",
-        message: `${greeting} ✅
-
-Seu pedido ${orderLabel} está pronto!${order.order_type === "delivery" ? " Em breve ele seguirá para entrega." : " Você já pode retirar no balcão."}`,
-      },
-      {
-        id: "out_delivery",
-        label: "Saiu para entrega",
-        description: "Avisar saída para entrega.",
-        message: `${greeting} 🛵
-
-Seu pedido ${orderLabel} saiu para entrega e está indo até você.${deliveryDetails}`,
-      },
-      {
-        id: "finished",
-        label: "Pedido finalizado",
-        description: "Agradecer após finalizar o pedido.",
-        message: `${greeting} ✅
-
-Seu pedido ${orderLabel} foi finalizado. Muito obrigado pela preferência!`,
-      },
-      {
-        id: "payment_pending",
-        label: "Pagamento pendente",
-        description: "Lembrar o cliente sobre pagamento.",
-        message: `${greeting} 💳
-
-Seu pedido ${orderLabel} ainda está com pagamento pendente.
-
-Valor: ${total}
-
-Qualquer dúvida, estamos à disposição.`,
-      },
-    ];
-  }
-
-  function getCustomerWhatsAppUrl(message: string) {
-    const normalizedPhone = getNormalizedWhatsAppPhone();
-
-    if (!normalizedPhone) return null;
-
-    return `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(message)}`;
-  }
-
   function handleSendWhatsAppMessage(message: string) {
-    const url = getCustomerWhatsAppUrl(message);
+    const url = getCustomerWhatsAppUrl(order, message);
 
     if (!url) {
       toast.warning("Telefone do cliente não informado neste pedido.");
@@ -994,11 +1013,14 @@ Qualquer dúvida, estamos à disposição.`,
 
     if (!confirmed) return;
 
+    const defaultReason =
+      mode === "reject"
+        ? "Pedido recusado pelo restaurante."
+        : "Pedido cancelado pelo restaurante.";
+
     const reason =
-      window.prompt(
-        `Informe o motivo para ${label} o pedido:`,
-        mode === "reject" ? "Pedido recusado pelo restaurante." : "Pedido cancelado pelo restaurante."
-      ) || (mode === "reject" ? "Pedido recusado pelo restaurante." : "Pedido cancelado pelo restaurante.");
+      window.prompt(`Informe o motivo para ${label} o pedido:`, defaultReason) ||
+      defaultReason;
 
     setActionLoading(mode);
 
@@ -1132,33 +1154,14 @@ Qualquer dúvida, estamos à disposição.`,
   useEffect(() => {
     if (!orderId) return;
 
-    getOrder();
-  }, [orderId]);
-
-  const activeItems = useMemo(() => {
-    return getActiveItems();
-  }, [order]);
-
-  const canceledItems = useMemo(() => {
-    return getCanceledItems();
-  }, [order]);
-
-  const kitchenItems = useMemo(() => {
-    return getKitchenItems();
-  }, [order]);
-
-  const activeItemsTotal = useMemo(() => {
-    return activeItems.reduce((acc, item) => {
-      return acc + getItemTotal(item);
+    const timeoutId = window.setTimeout(() => {
+      void getOrder();
     }, 0);
-  }, [activeItems]);
 
-  const paymentTotal = getPaymentTotal();
-  const remainingAmount = Math.max(Number(order?.total || 0) - paymentTotal, 0);
-  const payments = getPayments();
-  const fullDeliveryAddress = getFullDeliveryAddress();
-  const deliveryDistanceLabel = getDeliveryDistanceLabel();
-  const deliveryEstimatedTimeLabel = getDeliveryEstimatedTimeLabel();
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
+  }, [getOrder, orderId]);
 
   return (
     <div>
@@ -1185,7 +1188,9 @@ Qualquer dúvida, estamos à disposição.`,
           <div className="relative">
             <button
               type="button"
-              onClick={() => setWhatsAppOptionsOpen((currentValue) => !currentValue)}
+              onClick={() =>
+                setWhatsAppOptionsOpen((currentValue) => !currentValue)
+              }
               className="inline-flex h-10 items-center gap-2 rounded-xl border border-green-200 bg-green-50 px-4 text-sm font-semibold text-green-700 transition hover:bg-green-100 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-400 dark:hover:bg-green-500/20"
             >
               <MessageCircle className="h-4 w-4" />
@@ -1198,23 +1203,28 @@ Qualquer dúvida, estamos à disposição.`,
                   <p className="text-sm font-semibold text-green-700 dark:text-green-400">
                     Mensagens rápidas
                   </p>
+
                   <p className="mt-1 text-xs leading-5 text-green-700/80 dark:text-green-300">
-                    O WhatsApp abre com o texto preenchido e você confirma o envio.
+                    O WhatsApp abre com o texto preenchido e você confirma o
+                    envio.
                   </p>
                 </div>
 
                 {order.customer_phone ? (
                   <div className="max-h-80 overflow-y-auto p-2">
-                    {getWhatsAppTemplates().map((template) => (
+                    {getWhatsAppTemplates(order).map((template) => (
                       <button
                         key={template.id}
                         type="button"
-                        onClick={() => handleSendWhatsAppMessage(template.message)}
+                        onClick={() =>
+                          handleSendWhatsAppMessage(template.message)
+                        }
                         className="w-full rounded-xl px-3 py-2 text-left transition hover:bg-green-50 dark:hover:bg-green-500/10"
                       >
                         <span className="block text-xs font-semibold text-green-700 dark:text-green-400">
                           {template.label}
                         </span>
+
                         <span className="mt-0.5 block text-[11px] leading-4 text-neutral-500 dark:text-neutral-400">
                           {template.description}
                         </span>
@@ -1246,7 +1256,7 @@ Qualquer dúvida, estamos à disposição.`,
       </div>
 
       <PageHeader
-        title={loading ? "Carregando pedido..." : getOrderTitle()}
+        title={loading ? "Carregando pedido..." : getOrderTitle(order)}
         description={getOrderDescription()}
       />
 
@@ -1338,7 +1348,7 @@ Qualquer dúvida, estamos à disposição.`,
               title="Itens do pedido"
               description="Histórico dos produtos adicionados neste atendimento."
             >
-              {getItems().length === 0 ? (
+              {getItems(order).length === 0 ? (
                 <EmptyState
                   icon={ReceiptText}
                   title="Nenhum item encontrado"
@@ -1346,7 +1356,7 @@ Qualquer dúvida, estamos à disposição.`,
                 />
               ) : (
                 <div className="divide-y divide-neutral-200 dark:divide-neutral-800">
-                  {getItems().map((item) => {
+                  {getItems(order).map((item) => {
                     const itemPrice = getItemPrice(item);
                     const itemTotal = getItemTotal(item);
 
@@ -1421,7 +1431,10 @@ Qualquer dúvida, estamos à disposição.`,
                               {getItemOptionsTotal(item) > 0 && (
                                 <div className="mt-2 flex items-center justify-between border-t border-orange-200 pt-2 text-xs font-semibold text-orange-700 dark:border-orange-500/20 dark:text-orange-300">
                                   <span>Total dos acréscimos</span>
-                                  <span>{formatMoney(getItemOptionsTotal(item))}</span>
+
+                                  <span>
+                                    {formatMoney(getItemOptionsTotal(item))}
+                                  </span>
                                 </div>
                               )}
                             </div>
@@ -1492,7 +1505,9 @@ Qualquer dúvida, estamos à disposição.`,
                           className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-green-600 px-4 text-sm font-semibold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
                         >
                           <CheckCircle2 className="h-4 w-4" />
-                          {actionLoading === "accept" ? "Aceitando..." : "Aceitar"}
+                          {actionLoading === "accept"
+                            ? "Aceitando..."
+                            : "Aceitar"}
                         </button>
 
                         <button
@@ -1502,7 +1517,9 @@ Qualquer dúvida, estamos à disposição.`,
                           className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 text-sm font-semibold text-red-700 transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400 dark:hover:bg-red-500/20"
                         >
                           <XCircle className="h-4 w-4" />
-                          {actionLoading === "reject" ? "Recusando..." : "Recusar"}
+                          {actionLoading === "reject"
+                            ? "Recusando..."
+                            : "Recusar"}
                         </button>
                       </div>
                     </div>
@@ -1516,7 +1533,9 @@ Qualquer dúvida, estamos à disposição.`,
                     <div className="grid gap-2 sm:grid-cols-2">
                       <button
                         type="button"
-                        onClick={() => handleChangeOrderStatus("confirmed", "pending")}
+                        onClick={() =>
+                          handleChangeOrderStatus("confirmed", "pending")
+                        }
                         disabled={!!actionLoading || order.status === "canceled"}
                         className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-700 transition hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-400 dark:hover:bg-blue-500/20"
                       >
@@ -1525,7 +1544,9 @@ Qualquer dúvida, estamos à disposição.`,
 
                       <button
                         type="button"
-                        onClick={() => handleChangeOrderStatus("in_progress", "preparing")}
+                        onClick={() =>
+                          handleChangeOrderStatus("in_progress", "preparing")
+                        }
                         disabled={!!actionLoading || order.status === "canceled"}
                         className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-orange-200 bg-orange-50 px-3 text-xs font-semibold text-orange-700 transition hover:bg-orange-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400 dark:hover:bg-orange-500/20"
                       >
@@ -1545,14 +1566,18 @@ Qualquer dúvida, estamos à disposição.`,
                         type="button"
                         onClick={() =>
                           handleChangeOrderStatus(
-                            order.order_type === "delivery" ? "delivered" : "finished",
+                            order.order_type === "delivery"
+                              ? "delivered"
+                              : "finished",
                             "delivered"
                           )
                         }
                         disabled={!!actionLoading || order.status === "canceled"}
                         className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-700 transition hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
                       >
-                        {order.order_type === "delivery" ? "Entregue" : "Finalizar"}
+                        {order.order_type === "delivery"
+                          ? "Entregue"
+                          : "Finalizar"}
                       </button>
                     </div>
                   </div>
@@ -1566,7 +1591,9 @@ Qualquer dúvida, estamos à disposição.`,
                       <button
                         type="button"
                         onClick={() => handleChangePaymentStatus("paid")}
-                        disabled={!!actionLoading || order.payment_status === "paid"}
+                        disabled={
+                          !!actionLoading || order.payment_status === "paid"
+                        }
                         className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-green-600 px-3 text-xs font-semibold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         Pago
@@ -1615,7 +1642,7 @@ Qualquer dúvida, estamos à disposição.`,
                 <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
                   <div className="flex items-center gap-3">
                     <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white ring-1 ring-neutral-200 dark:bg-neutral-900 dark:ring-neutral-800">
-                      {getMainIcon()}
+                      {getMainIcon(order)}
                     </div>
 
                     <div>
@@ -1630,7 +1657,7 @@ Qualquer dúvida, estamos à disposição.`,
                   </div>
 
                   <p className="mt-3 text-sm text-neutral-500 dark:text-neutral-400">
-                    {getOrderMainLabel()}
+                    {getOrderMainLabel(order)}
                   </p>
                 </div>
 
@@ -1645,7 +1672,7 @@ Qualquer dúvida, estamos à disposição.`,
                     </div>
 
                     <p className="mt-2 font-semibold text-neutral-950 dark:text-neutral-50">
-                      {getOrderOriginLabel()}
+                      {getOrderOriginLabel(order)}
                     </p>
                   </div>
 
@@ -1724,7 +1751,7 @@ Qualquer dúvida, estamos à disposição.`,
                   </span>
 
                   <p className="mt-2 text-sm text-neutral-500 dark:text-neutral-400">
-                    {getPaymentSummary()}
+                    {getPaymentSummary(order)}
                   </p>
                 </div>
 
@@ -1989,14 +2016,14 @@ Qualquer dúvida, estamos à disposição.`,
         </div>
       )}
 
-
       <Dialog open={paymentModalOpen} onOpenChange={setPaymentModalOpen}>
         <DialogContent className="border-neutral-200 bg-white text-neutral-950 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-50">
           <DialogHeader>
             <DialogTitle>Registrar pagamento</DialogTitle>
 
             <DialogDescription className="text-neutral-500 dark:text-neutral-400">
-              Informe a forma de pagamento e o valor recebido para lançar este pedido no caixa.
+              Informe a forma de pagamento e o valor recebido para lançar este
+              pedido no caixa.
             </DialogDescription>
           </DialogHeader>
 
@@ -2042,7 +2069,8 @@ Qualquer dúvida, estamos à disposição.`,
               />
 
               <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">
-                Para pagamento total, mantenha o valor restante preenchido. Para pagamento parcial, informe um valor menor.
+                Para pagamento total, mantenha o valor restante preenchido. Para
+                pagamento parcial, informe um valor menor.
               </p>
             </div>
           </div>
@@ -2068,7 +2096,6 @@ Qualquer dúvida, estamos à disposição.`,
           </DialogFooter>
         </DialogContent>
       </Dialog>
-
     </div>
   );
 }

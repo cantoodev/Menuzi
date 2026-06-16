@@ -3,7 +3,7 @@
 import { toast } from "sonner";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
@@ -90,10 +90,104 @@ type FinishedOrder = {
   returnTo: string;
 };
 
+function getPaymentMethodLabel(method: string) {
+  const methods: Record<string, string> = {
+    pix: "Pix",
+    money: "Dinheiro",
+    debit_card: "Cartão de débito",
+    credit_card: "Cartão de crédito",
+  };
+
+  return methods[method] || method;
+}
+
+function getProductName(item: OrderItem) {
+  if (item.product_name) return item.product_name;
+
+  if (!item.products) return "Produto não encontrado";
+
+  if (Array.isArray(item.products)) {
+    return item.products[0]?.name || "Produto não encontrado";
+  }
+
+  return item.products.name || "Produto não encontrado";
+}
+
+function getProductDescription(item: OrderItem) {
+  if (!item.products) return "Sem descrição";
+
+  if (Array.isArray(item.products)) {
+    return item.products[0]?.description || "Sem descrição";
+  }
+
+  return item.products.description || "Sem descrição";
+}
+
+function getKitchenStatusLabel(status: OrderItem["kitchen_status"]) {
+  if (status === "pending") return "Enviado para cozinha";
+  if (status === "preparing") return "Em preparo";
+  if (status === "ready") return "Pronto";
+  if (status === "delivered") return "Entregue";
+  if (status === "canceled") return "Cancelado";
+
+  return "Cozinha";
+}
+
+function getKitchenStatusClass(status: OrderItem["kitchen_status"]) {
+  if (status === "pending") {
+    return "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-400";
+  }
+
+  if (status === "preparing") {
+    return "bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-400";
+  }
+
+  if (status === "ready") {
+    return "bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-400";
+  }
+
+  if (status === "delivered") {
+    return "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300";
+  }
+
+  return "bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400";
+}
+
+function getTableStatusLabel(status: TableStatus | undefined) {
+  if (status === "available") return "Livre";
+  if (status === "occupied") return "Ocupada";
+  if (status === "payment") return "Aguardando pagamento";
+
+  return "Mesa";
+}
+
+function getTableStatusClass(status: TableStatus | undefined) {
+  if (status === "available") {
+    return "border-green-200 bg-green-50 text-green-700 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-400";
+  }
+
+  if (status === "occupied") {
+    return "border-orange-200 bg-orange-50 text-orange-700 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400";
+  }
+
+  if (status === "payment") {
+    return "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-400";
+  }
+
+  return "border-neutral-200 bg-neutral-50 text-neutral-700 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300";
+}
+
+function formatMoney(value: number | null | undefined) {
+  return Number(value || 0).toLocaleString("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+  });
+}
+
 export default function MesaDetalhesPage() {
-  const supabase = createClient();
-  const params = useParams();
-  const tableId = params.id as string;
+  const supabase = useMemo(() => createClient(), []);
+  const params = useParams<{ id: string }>();
+  const tableId = params.id;
 
   const searchParams = useSearchParams();
   const returnTo = searchParams.get("from") === "garcom" ? "/garcom" : "/mesas";
@@ -130,7 +224,25 @@ export default function MesaDetalhesPage() {
   const [closingOrder, setClosingOrder] = useState(false);
   const [markingPayment, setMarkingPayment] = useState(false);
 
-  async function getTableData() {
+  const total = items.reduce((acc, item) => {
+    if (item.canceled) return acc;
+
+    const itemPrice = Number(item.unit_price ?? item.price ?? 0);
+
+    return acc + itemPrice * Number(item.quantity);
+  }, 0);
+
+  const activeItems = items.filter((item) => !item.canceled);
+  const canceledItems = items.filter((item) => item.canceled);
+
+  const totalPaid = payments.reduce((acc, payment) => {
+    return acc + Number(payment.amount);
+  }, 0);
+
+  const remainingAmount = Math.max(total - totalPaid, 0);
+  const splitValue = total / Math.max(splitCount, 1);
+
+  const getTableData = useCallback(async () => {
     const { data, error } = await supabase
       .from("tables")
       .select("id, company_id, number, status")
@@ -153,147 +265,155 @@ export default function MesaDetalhesPage() {
     setCompanyId(currentTable.company_id);
 
     return currentTable;
-  }
+  }, [supabase, tableId]);
 
-  async function getNextOrderNumber(currentCompanyId: string) {
-    const { data, error } = await supabase
-      .from("orders")
-      .select("order_number")
-      .eq("company_id", currentCompanyId)
-      .order("order_number", { ascending: false })
-      .limit(1);
+  const getNextOrderNumber = useCallback(
+    async (currentCompanyId: string) => {
+      const { data, error } = await supabase
+        .from("orders")
+        .select("order_number")
+        .eq("company_id", currentCompanyId)
+        .order("order_number", { ascending: false })
+        .limit(1);
 
-    if (error) {
-      toast.error(error.message);
-      return 1;
-    }
+      if (error) {
+        toast.error(error.message);
+        return 1;
+      }
 
-    const lastOrderNumber = data?.[0]?.order_number || 0;
+      const lastOrderNumber = data?.[0]?.order_number || 0;
 
-    return lastOrderNumber + 1;
-  }
+      return lastOrderNumber + 1;
+    },
+    [supabase]
+  );
 
-  async function initializeOrder() {
-    const currentTable = await getTableData();
-
-    if (!currentTable) return;
-
-    const { data: orders, error } = await supabase
-      .from("orders")
-      .select("id, order_number")
-      .eq("company_id", currentTable.company_id)
-      .eq("table_id", tableId)
-      .eq("origin", "table")
-      .in("status", ["confirmed", "in_progress", "ready"])
-      .neq("payment_status", "paid")
-      .order("created_at", { ascending: false })
-      .limit(1);
-
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
-
-    const order = orders?.[0];
-
-    if (!order) {
-      setOrderId(null);
-      setOrderNumber(null);
-      setItems([]);
-      setPayments([]);
-      return;
-    }
-
-    setOrderId(order.id);
-    setOrderNumber(order.order_number);
-    await getItems(order.id);
-  }
-
-  async function getProducts(currentCompanyId?: string) {
-    const currentCompanyIdToUse = currentCompanyId || companyId;
-
-    let query = supabase
-      .from("products")
-      .select("id, name, price")
-      .eq("active", true)
-      .order("name");
-
-    if (currentCompanyIdToUse) {
-      query = query.eq("company_id", currentCompanyIdToUse);
-    }
-
-    const { data, error } = await query;
-
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
-
-    setProducts(data || []);
-  }
-
-  async function getItems(currentOrderId: string) {
-    const { data, error } = await supabase
-      .from("order_items")
-      .select(`
-        id,
-        quantity,
-        price,
-        unit_price,
-        total,
-        notes,
-        canceled,
-        cancel_reason,
-        canceled_at,
-        product_name,
-        kitchen_status,
-        send_to_kitchen,
-        products:product_id (
-          name,
-          description
+  const getItems = useCallback(
+    async (currentOrderId: string) => {
+      const { data, error } = await supabase
+        .from("order_items")
+        .select(
+          `
+          id,
+          quantity,
+          price,
+          unit_price,
+          total,
+          notes,
+          canceled,
+          cancel_reason,
+          canceled_at,
+          product_name,
+          kitchen_status,
+          send_to_kitchen,
+          products:product_id (
+            name,
+            description
+          )
+        `
         )
-      `)
-      .eq("order_id", currentOrderId)
-      .order("created_at", { ascending: true });
+        .eq("order_id", currentOrderId)
+        .order("created_at", { ascending: true });
 
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
 
-    setItems((data || []) as unknown as OrderItem[]);
-  }
+      setItems((data || []) as unknown as OrderItem[]);
+    },
+    [supabase]
+  );
 
-  async function loadInitialData() {
+  const initializeOrder = useCallback(
+    async (currentTable?: TableData | null) => {
+      const selectedTable = currentTable || (await getTableData());
+
+      if (!selectedTable) return;
+
+      const { data: orders, error } = await supabase
+        .from("orders")
+        .select("id, order_number")
+        .eq("company_id", selectedTable.company_id)
+        .eq("table_id", tableId)
+        .eq("origin", "table")
+        .in("status", ["confirmed", "in_progress", "ready"])
+        .neq("payment_status", "paid")
+        .order("created_at", { ascending: false })
+        .limit(1);
+
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
+
+      const order = orders?.[0];
+
+      if (!order) {
+        setOrderId(null);
+        setOrderNumber(null);
+        setItems([]);
+        setPayments([]);
+        return;
+      }
+
+      setOrderId(order.id);
+      setOrderNumber(order.order_number);
+
+      await getItems(order.id);
+    },
+    [getItems, getTableData, supabase, tableId]
+  );
+
+  const getProducts = useCallback(
+    async (currentCompanyId: string) => {
+      const { data, error } = await supabase
+        .from("products")
+        .select("id, name, price")
+        .eq("active", true)
+        .eq("company_id", currentCompanyId)
+        .order("name");
+
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
+
+      setProducts(data || []);
+    },
+    [supabase]
+  );
+
+  const loadInitialData = useCallback(async () => {
     setLoading(true);
 
     const currentTable = await getTableData();
 
     if (currentTable?.company_id) {
       await Promise.all([
-        initializeOrder(),
+        initializeOrder(currentTable),
         getProducts(currentTable.company_id),
       ]);
     }
 
     setLoading(false);
-  }
+  }, [getProducts, getTableData, initializeOrder]);
 
-  async function handleRefresh() {
+  const handleRefresh = useCallback(async () => {
     setRefreshing(true);
 
     const currentTable = await getTableData();
 
     if (currentTable?.company_id) {
       await Promise.all([
-        initializeOrder(),
+        initializeOrder(currentTable),
         getProducts(currentTable.company_id),
       ]);
     }
 
     setRefreshing(false);
     toast.success("Comanda atualizada.");
-  }
+  }, [getProducts, getTableData, initializeOrder]);
 
   async function updateOrderTotal(currentOrderId: string) {
     const { data, error } = await supabase
@@ -486,7 +606,9 @@ export default function MesaDetalhesPage() {
       return;
     }
 
-    const product = products.find((p) => p.id === selectedProduct);
+    const product = products.find((currentProduct) => {
+      return currentProduct.id === selectedProduct;
+    });
 
     if (!product) {
       toast.warning("Produto não encontrado.");
@@ -714,17 +836,6 @@ export default function MesaDetalhesPage() {
     toast.success("Item cancelado e removido da cozinha.");
   }
 
-  function getPaymentMethodLabel(method: string) {
-    const methods: Record<string, string> = {
-      pix: "Pix",
-      money: "Dinheiro",
-      debit_card: "Cartão de débito",
-      credit_card: "Cartão de crédito",
-    };
-
-    return methods[method] || method;
-  }
-
   function handleFillRemainingAmount() {
     if (remainingAmount <= 0) return;
 
@@ -936,120 +1047,17 @@ export default function MesaDetalhesPage() {
     window.location.href = finishedOrder?.returnTo || returnTo;
   }
 
-  function getProductName(item: OrderItem) {
-    if (item.product_name) return item.product_name;
-
-    if (!item.products) return "Produto não encontrado";
-
-    if (Array.isArray(item.products)) {
-      return item.products[0]?.name || "Produto não encontrado";
-    }
-
-    return item.products.name || "Produto não encontrado";
-  }
-
-  function getProductDescription(item: OrderItem) {
-    if (!item.products) return "Sem descrição";
-
-    if (Array.isArray(item.products)) {
-      return item.products[0]?.description || "Sem descrição";
-    }
-
-    return item.products.description || "Sem descrição";
-  }
-
-  function getKitchenStatusLabel(status: OrderItem["kitchen_status"]) {
-    if (status === "pending") return "Enviado para cozinha";
-    if (status === "preparing") return "Em preparo";
-    if (status === "ready") return "Pronto";
-    if (status === "delivered") return "Entregue";
-    if (status === "canceled") return "Cancelado";
-    return "Cozinha";
-  }
-
-  function getKitchenStatusClass(status: OrderItem["kitchen_status"]) {
-    if (status === "pending") {
-      return "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-400";
-    }
-
-    if (status === "preparing") {
-      return "bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-400";
-    }
-
-    if (status === "ready") {
-      return "bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-400";
-    }
-
-    if (status === "delivered") {
-      return "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300";
-    }
-
-    return "bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400";
-  }
-
-  function getTableStatusLabel(status: TableStatus | undefined) {
-    if (status === "available") return "Livre";
-    if (status === "occupied") return "Ocupada";
-    if (status === "payment") return "Aguardando pagamento";
-
-    return "Mesa";
-  }
-
-  function getTableStatusClass(status: TableStatus | undefined) {
-    if (status === "available") {
-      return "border-green-200 bg-green-50 text-green-700 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-400";
-    }
-
-    if (status === "occupied") {
-      return "border-orange-200 bg-orange-50 text-orange-700 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400";
-    }
-
-    if (status === "payment") {
-      return "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-400";
-    }
-
-    return "border-neutral-200 bg-neutral-50 text-neutral-700 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300";
-  }
-
-  function formatMoney(value: number | null | undefined) {
-    return Number(value || 0).toLocaleString("pt-BR", {
-      style: "currency",
-      currency: "BRL",
-    });
-  }
-
   useEffect(() => {
     if (!tableId) return;
 
-    loadInitialData();
-  }, [tableId]);
-
-  const total = useMemo(() => {
-    return items.reduce((acc, item) => {
-      if (item.canceled) return acc;
-
-      const itemPrice = Number(item.unit_price ?? item.price ?? 0);
-
-      return acc + itemPrice * Number(item.quantity);
+    const timeoutId = window.setTimeout(() => {
+      void loadInitialData();
     }, 0);
-  }, [items]);
 
-  const activeItems = useMemo(() => {
-    return items.filter((item) => !item.canceled);
-  }, [items]);
-
-  const canceledItems = useMemo(() => {
-    return items.filter((item) => item.canceled);
-  }, [items]);
-
-  const totalPaid = useMemo(() => {
-    return payments.reduce((acc, payment) => {
-      return acc + Number(payment.amount);
-    }, 0);
-  }, [payments]);
-
-  const remainingAmount = Math.max(total - totalPaid, 0);
-  const splitValue = total / Math.max(splitCount, 1);
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
+  }, [loadInitialData, tableId]);
 
   return (
     <div>
@@ -1069,7 +1077,9 @@ export default function MesaDetalhesPage() {
             disabled={refreshing}
             className="inline-flex h-10 w-fit items-center gap-2 rounded-xl border border-neutral-300 bg-white px-4 text-sm font-medium text-neutral-700 transition hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
           >
-            <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
+            <RefreshCw
+              className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`}
+            />
             Atualizar
           </button>
 
@@ -1086,7 +1096,9 @@ export default function MesaDetalhesPage() {
       </div>
 
       <PageHeader
-        title={`Comanda da Mesa${tableData?.number ? ` ${tableData.number}` : ""}`}
+        title={`Comanda da Mesa${
+          tableData?.number ? ` ${tableData.number}` : ""
+        }`}
         description="Gerencie itens, acompanhe cozinha, lance pagamentos, divida a conta e finalize com baixa automática de estoque."
       />
 
@@ -1147,6 +1159,7 @@ export default function MesaDetalhesPage() {
           {!orderId && (
             <div className="mt-6 flex justify-center">
               <button
+                type="button"
                 onClick={handleCreateOrder}
                 disabled={creatingOrder}
                 className="inline-flex h-11 items-center gap-2 rounded-xl bg-orange-500 px-5 text-sm font-semibold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-60"
@@ -1188,6 +1201,7 @@ export default function MesaDetalhesPage() {
                     />
 
                     <button
+                      type="button"
                       onClick={handleAddItem}
                       disabled={addingItem}
                       className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-60"
@@ -1211,7 +1225,9 @@ export default function MesaDetalhesPage() {
                   ) : (
                     <div className="divide-y divide-neutral-200 dark:divide-neutral-800">
                       {items.map((item) => {
-                        const itemPrice = Number(item.unit_price ?? item.price ?? 0);
+                        const itemPrice = Number(
+                          item.unit_price ?? item.price ?? 0
+                        );
 
                         return (
                           <div
@@ -1264,6 +1280,7 @@ export default function MesaDetalhesPage() {
                               {!item.canceled && (
                                 <div className="mt-3 flex flex-wrap items-center gap-3">
                                   <button
+                                    type="button"
                                     onClick={() =>
                                       handleUpdateQuantity(
                                         item.id,
@@ -1281,6 +1298,7 @@ export default function MesaDetalhesPage() {
                                   </span>
 
                                   <button
+                                    type="button"
                                     onClick={() =>
                                       handleUpdateQuantity(
                                         item.id,
@@ -1302,6 +1320,7 @@ export default function MesaDetalhesPage() {
                               {!item.canceled && (
                                 <div className="mt-3 flex flex-wrap gap-3">
                                   <button
+                                    type="button"
                                     onClick={() => openEditNotesModal(item)}
                                     className="text-xs font-medium text-neutral-500 transition hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-neutral-50"
                                   >
@@ -1309,6 +1328,7 @@ export default function MesaDetalhesPage() {
                                   </button>
 
                                   <button
+                                    type="button"
                                     onClick={() => openCancelItemModal(item)}
                                     className="text-xs font-medium text-red-600 transition hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
                                   >
@@ -1436,6 +1456,7 @@ export default function MesaDetalhesPage() {
                           />
 
                           <button
+                            type="button"
                             onClick={handleFillRemainingAmount}
                             className="inline-flex h-10 items-center justify-center rounded-xl border border-neutral-300 bg-white px-3 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
                           >
@@ -1444,6 +1465,7 @@ export default function MesaDetalhesPage() {
                         </div>
 
                         <button
+                          type="button"
                           onClick={handleAddPayment}
                           className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600"
                         >
@@ -1467,7 +1489,9 @@ export default function MesaDetalhesPage() {
                             >
                               <div>
                                 <p className="text-sm font-medium text-neutral-950 dark:text-neutral-50">
-                                  {getPaymentMethodLabel(payment.payment_method)}
+                                  {getPaymentMethodLabel(
+                                    payment.payment_method
+                                  )}
                                 </p>
 
                                 <p className="text-xs text-neutral-500 dark:text-neutral-400">
@@ -1476,6 +1500,7 @@ export default function MesaDetalhesPage() {
                               </div>
 
                               <button
+                                type="button"
                                 onClick={() => handleRemovePayment(payment.id)}
                                 className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-red-600 transition hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-500/10"
                               >
@@ -1503,7 +1528,7 @@ export default function MesaDetalhesPage() {
                       />
 
                       <p className="mt-2 text-sm text-neutral-500 dark:text-neutral-400">
-                        Cada pessoa paga: {" "}
+                        Cada pessoa paga:{" "}
                         <span className="font-semibold text-orange-600 dark:text-orange-400">
                           {formatMoney(splitValue)}
                         </span>
@@ -1511,6 +1536,7 @@ export default function MesaDetalhesPage() {
                     </div>
 
                     <button
+                      type="button"
                       onClick={handleOpenCloseOrderModal}
                       disabled={
                         activeItems.length === 0 ||
@@ -1615,6 +1641,7 @@ export default function MesaDetalhesPage() {
 
           <DialogFooter>
             <button
+              type="button"
               onClick={() => setCloseOrderModalOpen(false)}
               disabled={closingOrder}
               className="inline-flex h-10 items-center justify-center rounded-xl border border-neutral-300 bg-white px-4 text-sm font-medium text-neutral-700 transition hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
@@ -1623,6 +1650,7 @@ export default function MesaDetalhesPage() {
             </button>
 
             <button
+              type="button"
               onClick={handleCloseOrder}
               disabled={closingOrder}
               className="inline-flex h-10 items-center justify-center rounded-xl bg-green-600 px-4 text-sm font-semibold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
@@ -1738,6 +1766,7 @@ export default function MesaDetalhesPage() {
 
           <DialogFooter>
             <button
+              type="button"
               onClick={() => {
                 setEditingItem(null);
                 setEditNotesValue("");
@@ -1748,6 +1777,7 @@ export default function MesaDetalhesPage() {
             </button>
 
             <button
+              type="button"
               onClick={handleSaveNotes}
               className="inline-flex h-10 items-center justify-center rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600"
             >
@@ -1777,6 +1807,7 @@ export default function MesaDetalhesPage() {
 
           <DialogFooter>
             <button
+              type="button"
               onClick={() => setCancelingItem(null)}
               className="inline-flex h-10 items-center justify-center rounded-xl border border-neutral-300 bg-white px-4 text-sm font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
             >
@@ -1784,6 +1815,7 @@ export default function MesaDetalhesPage() {
             </button>
 
             <button
+              type="button"
               onClick={handleConfirmCancelItem}
               className="inline-flex h-10 items-center justify-center rounded-xl bg-red-600 px-4 text-sm font-semibold text-white transition hover:bg-red-700"
             >

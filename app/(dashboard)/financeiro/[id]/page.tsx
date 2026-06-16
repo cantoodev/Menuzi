@@ -1,14 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import {
   ArrowLeft,
   Banknote,
-  CalendarClock,
   CircleDollarSign,
-  CreditCard,
   Wallet,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -36,30 +34,125 @@ type CashTransaction = {
   created_at: string;
 };
 
+function isCashOutTransaction(type: string) {
+  return type === "expense" || type === "withdraw";
+}
+
+function isCashInTransaction(type: string) {
+  return (
+    type === "opening" ||
+    type === "income" ||
+    type === "supply" ||
+    type === "sale"
+  );
+}
+
+function getTransactionLabel(type: string) {
+  const labels: Record<string, string> = {
+    opening: "Abertura",
+    sale: "Venda",
+    income: "Reforço",
+    supply: "Reforço",
+    expense: "Sangria",
+    withdraw: "Sangria",
+    closing: "Fechamento",
+  };
+
+  return labels[type] || type;
+}
+
+function getTransactionClass(type: string) {
+  if (isCashOutTransaction(type)) {
+    return "bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400";
+  }
+
+  if (type === "sale") {
+    return "bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-400";
+  }
+
+  if (type === "income" || type === "supply") {
+    return "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-400";
+  }
+
+  return "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-400";
+}
+
+function getPaymentMethodLabel(method: string | null) {
+  if (!method) return "-";
+
+  const methods: Record<string, string> = {
+    pix: "Pix",
+    money: "Dinheiro",
+    debit_card: "Débito",
+    credit_card: "Crédito",
+  };
+
+  return methods[method] || method;
+}
+
+function calculateByPaymentMethod(
+  transactions: CashTransaction[],
+  method: string
+) {
+  return transactions
+    .filter((transaction) => transaction.payment_method === method)
+    .reduce((acc, transaction) => {
+      if (isCashOutTransaction(transaction.type)) {
+        return acc - Number(transaction.amount);
+      }
+
+      if (isCashInTransaction(transaction.type)) {
+        return acc + Number(transaction.amount);
+      }
+
+      return acc;
+    }, 0);
+}
+
+function calculateSalesTotal(transactions: CashTransaction[]) {
+  return transactions
+    .filter((transaction) => transaction.type === "sale")
+    .reduce((acc, transaction) => acc + Number(transaction.amount), 0);
+}
+
+function calculateWithdrawTotal(transactions: CashTransaction[]) {
+  return transactions
+    .filter((transaction) => isCashOutTransaction(transaction.type))
+    .reduce((acc, transaction) => acc + Number(transaction.amount), 0);
+}
+
+function calculateSupplyTotal(transactions: CashTransaction[]) {
+  return transactions
+    .filter((transaction) => transaction.type === "income" || transaction.type === "supply")
+    .reduce((acc, transaction) => acc + Number(transaction.amount), 0);
+}
+
 export default function CaixaDetalhesPage() {
-  const supabase = createClient();
-  const params = useParams();
-  const cashRegisterId = params.id as string;
+  const supabase = useMemo(() => createClient(), []);
+  const params = useParams<{ id: string }>();
+  const cashRegisterId = params.id;
 
   const [cashRegister, setCashRegister] = useState<CashRegister | null>(null);
   const [transactions, setTransactions] = useState<CashTransaction[]>([]);
 
-  async function getCashRegister() {
+  const getCashRegister = useCallback(async () => {
     const { data, error } = await supabase
       .from("cash_registers")
-      .select("id, status, opening_balance, closing_balance, opened_at, closed_at")
+      .select(
+        "id, status, opening_balance, closing_balance, opened_at, closed_at"
+      )
       .eq("id", cashRegisterId)
       .limit(1);
 
     if (error) {
       toast.error(error.message);
-      return;
+      return null;
     }
 
-    setCashRegister(data?.[0] || null);
-  }
+    return (data?.[0] || null) as CashRegister | null;
+  }, [cashRegisterId, supabase]);
 
-  async function getTransactions() {
+  const getTransactions = useCallback(async () => {
     const { data, error } = await supabase
       .from("cash_transactions")
       .select("id, type, amount, payment_method, description, created_at")
@@ -68,89 +161,42 @@ export default function CaixaDetalhesPage() {
 
     if (error) {
       toast.error(error.message);
-      return;
+      return [];
     }
 
-    setTransactions(data || []);
-  }
+    return (data || []) as CashTransaction[];
+  }, [cashRegisterId, supabase]);
 
-  function getTransactionLabel(type: string) {
-    const labels: Record<string, string> = {
-      opening: "Abertura",
-      sale: "Venda",
-      supply: "Reforço",
-      withdraw: "Sangria",
-      closing: "Fechamento",
-    };
+  const loadCashRegisterDetails = useCallback(async () => {
+    const [cashRegisterData, transactionsData] = await Promise.all([
+      getCashRegister(),
+      getTransactions(),
+    ]);
 
-    return labels[type] || type;
-  }
-
-  function getTransactionClass(type: string) {
-    if (type === "withdraw") {
-      return "bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400";
-    }
-
-    if (type === "sale") {
-      return "bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-400";
-    }
-
-    if (type === "supply") {
-      return "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-400";
-    }
-
-    return "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-400";
-  }
-
-  function getPaymentMethodLabel(method: string | null) {
-    if (!method) return "-";
-
-    const methods: Record<string, string> = {
-      pix: "Pix",
-      money: "Dinheiro",
-      debit_card: "Débito",
-      credit_card: "Crédito",
-    };
-
-    return methods[method] || method;
-  }
-
-  function calculateByPaymentMethod(method: string) {
-    return transactions
-      .filter((transaction) => transaction.payment_method === method)
-      .reduce((acc, transaction) => {
-        if (transaction.type === "withdraw") {
-          return acc - Number(transaction.amount);
-        }
-
-        return acc + Number(transaction.amount);
-      }, 0);
-  }
-
-  function calculateSalesTotal() {
-    return transactions
-      .filter((transaction) => transaction.type === "sale")
-      .reduce((acc, transaction) => acc + Number(transaction.amount), 0);
-  }
-
-  function calculateWithdrawTotal() {
-    return transactions
-      .filter((transaction) => transaction.type === "withdraw")
-      .reduce((acc, transaction) => acc + Number(transaction.amount), 0);
-  }
-
-  function calculateSupplyTotal() {
-    return transactions
-      .filter((transaction) => transaction.type === "supply")
-      .reduce((acc, transaction) => acc + Number(transaction.amount), 0);
-  }
+    setCashRegister(cashRegisterData);
+    setTransactions(transactionsData);
+  }, [getCashRegister, getTransactions]);
 
   useEffect(() => {
     if (!cashRegisterId) return;
 
-    getCashRegister();
-    getTransactions();
-  }, [cashRegisterId]);
+    const timeoutId = window.setTimeout(() => {
+      void loadCashRegisterDetails();
+    }, 0);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
+  }, [cashRegisterId, loadCashRegisterDetails]);
+
+  const salesTotal = calculateSalesTotal(transactions);
+  const withdrawTotal = calculateWithdrawTotal(transactions);
+  const supplyTotal = calculateSupplyTotal(transactions);
+
+  const moneyTotal = calculateByPaymentMethod(transactions, "money");
+  const pixTotal = calculateByPaymentMethod(transactions, "pix");
+  const debitCardTotal = calculateByPaymentMethod(transactions, "debit_card");
+  const creditCardTotal = calculateByPaymentMethod(transactions, "credit_card");
 
   return (
     <div>
@@ -222,7 +268,7 @@ export default function CaixaDetalhesPage() {
           </p>
 
           <h2 className="mt-3 text-2xl font-bold text-neutral-950 dark:text-neutral-50">
-            {calculateSalesTotal().toLocaleString("pt-BR", {
+            {salesTotal.toLocaleString("pt-BR", {
               style: "currency",
               currency: "BRL",
             })}
@@ -293,12 +339,12 @@ export default function CaixaDetalhesPage() {
 
                   <p
                     className={`font-semibold ${
-                      transaction.type === "withdraw"
+                      isCashOutTransaction(transaction.type)
                         ? "text-red-600 dark:text-red-400"
                         : "text-green-600 dark:text-green-400"
                     }`}
                   >
-                    {transaction.type === "withdraw" ? "-" : "+"}{" "}
+                    {isCashOutTransaction(transaction.type) ? "-" : "+"}{" "}
                     {Number(transaction.amount).toLocaleString("pt-BR", {
                       style: "currency",
                       currency: "BRL",
@@ -319,7 +365,7 @@ export default function CaixaDetalhesPage() {
                 </span>
 
                 <span className="font-semibold text-neutral-950 dark:text-neutral-50">
-                  {calculateByPaymentMethod("money").toLocaleString("pt-BR", {
+                  {moneyTotal.toLocaleString("pt-BR", {
                     style: "currency",
                     currency: "BRL",
                   })}
@@ -332,7 +378,7 @@ export default function CaixaDetalhesPage() {
                 </span>
 
                 <span className="font-semibold text-neutral-950 dark:text-neutral-50">
-                  {calculateByPaymentMethod("pix").toLocaleString("pt-BR", {
+                  {pixTotal.toLocaleString("pt-BR", {
                     style: "currency",
                     currency: "BRL",
                   })}
@@ -345,13 +391,10 @@ export default function CaixaDetalhesPage() {
                 </span>
 
                 <span className="font-semibold text-neutral-950 dark:text-neutral-50">
-                  {calculateByPaymentMethod("debit_card").toLocaleString(
-                    "pt-BR",
-                    {
-                      style: "currency",
-                      currency: "BRL",
-                    }
-                  )}
+                  {debitCardTotal.toLocaleString("pt-BR", {
+                    style: "currency",
+                    currency: "BRL",
+                  })}
                 </span>
               </div>
 
@@ -361,13 +404,10 @@ export default function CaixaDetalhesPage() {
                 </span>
 
                 <span className="font-semibold text-neutral-950 dark:text-neutral-50">
-                  {calculateByPaymentMethod("credit_card").toLocaleString(
-                    "pt-BR",
-                    {
-                      style: "currency",
-                      currency: "BRL",
-                    }
-                  )}
+                  {creditCardTotal.toLocaleString("pt-BR", {
+                    style: "currency",
+                    currency: "BRL",
+                  })}
                 </span>
               </div>
             </div>
@@ -381,7 +421,7 @@ export default function CaixaDetalhesPage() {
                 </span>
 
                 <span className="font-semibold text-blue-600 dark:text-blue-400">
-                  {calculateSupplyTotal().toLocaleString("pt-BR", {
+                  {supplyTotal.toLocaleString("pt-BR", {
                     style: "currency",
                     currency: "BRL",
                   })}
@@ -394,7 +434,7 @@ export default function CaixaDetalhesPage() {
                 </span>
 
                 <span className="font-semibold text-red-600 dark:text-red-400">
-                  {calculateWithdrawTotal().toLocaleString("pt-BR", {
+                  {withdrawTotal.toLocaleString("pt-BR", {
                     style: "currency",
                     currency: "BRL",
                   })}

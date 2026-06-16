@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+} from "react";
 import {
   AlertTriangle,
   CircleDollarSign,
@@ -54,8 +60,38 @@ type DeliveryRadiusRule = {
   created_at: string;
 };
 
+function parseCurrency(value: string) {
+  const normalizedValue = value.replace(",", ".");
+  const numberValue = Number(normalizedValue);
+
+  if (Number.isNaN(numberValue)) {
+    return null;
+  }
+
+  return numberValue;
+}
+
+function formatMoney(value: number) {
+  return Number(value).toLocaleString("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+  });
+}
+
+function getDeliveryRuleByDistance(
+  rules: DeliveryRadiusRule[],
+  distance: number
+) {
+  return rules.find((rule) => {
+    const minDistance = Number(rule.min_distance_km);
+    const maxDistance = Number(rule.max_distance_km);
+
+    return distance >= minDistance && distance <= maxDistance;
+  });
+}
+
 export default function DeliveryPage() {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
 
   const [simulationDistance, setSimulationDistance] = useState("");
 
@@ -75,7 +111,26 @@ export default function DeliveryPage() {
   const [loading, setLoading] = useState(true);
   const [updatingCoordinates, setUpdatingCoordinates] = useState(false);
 
-  async function getCompanyData() {
+  const getDeliveryRules = useCallback(
+    async (companyId: string) => {
+      const { data, error } = await supabase
+        .from("delivery_radius_rules")
+        .select("*")
+        .eq("company_id", companyId)
+        .eq("active", true)
+        .order("min_distance_km", { ascending: true });
+
+      if (error) {
+        toast.error(error.message);
+        return [];
+      }
+
+      return (data || []) as DeliveryRadiusRule[];
+    },
+    [supabase]
+  );
+
+  const getCompanyData = useCallback(async () => {
     setLoading(true);
 
     const {
@@ -121,44 +176,23 @@ export default function DeliveryPage() {
       return;
     }
 
-    const currentCompany = companyData?.[0] || null;
+    const currentCompany = (companyData?.[0] || null) as Company | null;
+    const deliveryRulesData = currentCompany
+      ? await getDeliveryRules(currentCompany.id)
+      : [];
 
     setCompany(currentCompany);
-
-    if (currentCompany) {
-      await getDeliveryRules(currentCompany.id);
-    }
-
+    setRules(deliveryRulesData);
     setLoading(false);
-  }
+  }, [getDeliveryRules, supabase]);
 
-  async function getDeliveryRules(companyId: string) {
-    const { data, error } = await supabase
-      .from("delivery_radius_rules")
-      .select("*")
-      .eq("company_id", companyId)
-      .eq("active", true)
-      .order("min_distance_km", { ascending: true });
-
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
-
-    setRules(data || []);
-  }
-
-  function parseCurrency(value: string) {
-    const normalizedValue = value.replace(",", ".");
-
-    const numberValue = Number(normalizedValue);
-
-    if (Number.isNaN(numberValue)) {
-      return null;
-    }
-
-    return numberValue;
-  }
+  const refreshDeliveryRules = useCallback(
+    async (companyId: string) => {
+      const deliveryRulesData = await getDeliveryRules(companyId);
+      setRules(deliveryRulesData);
+    },
+    [getDeliveryRules]
+  );
 
   function getFullAddress() {
     if (!company?.address) {
@@ -178,7 +212,7 @@ export default function DeliveryPage() {
     return [firstLine, secondLine, zipCodeLine].filter(Boolean).join(" • ");
   }
 
-  async function handleCreateRule(e: React.FormEvent) {
+  async function handleCreateRule(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
     if (!company) {
@@ -258,9 +292,9 @@ export default function DeliveryPage() {
     setMinimumOrder("");
     setEstimatedTime("");
 
-    toast.success("Regra de entrega cadastrada com sucesso!");
+    await refreshDeliveryRules(company.id);
 
-    await getDeliveryRules(company.id);
+    toast.success("Regra de entrega cadastrada com sucesso!");
   }
 
   async function handleDeleteRule() {
@@ -278,9 +312,9 @@ export default function DeliveryPage() {
 
     setRuleToDelete(null);
 
-    toast.success("Regra de entrega removida!");
+    await refreshDeliveryRules(company.id);
 
-    await getDeliveryRules(company.id);
+    toast.success("Regra de entrega removida!");
   }
 
   async function handleUpdateCompanyCoordinates() {
@@ -291,50 +325,45 @@ export default function DeliveryPage() {
 
     setUpdatingCoordinates(true);
 
-    const response = await fetch("/api/delivery/geocode-company", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        companyId: company.id,
-      }),
-    });
+    try {
+      const response = await fetch("/api/delivery/geocode-company", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          companyId: company.id,
+        }),
+      });
 
-    const result = await response.json();
+      const result = await response.json();
 
-    if (!response.ok) {
-      toast.error(result.error || "Não foi possível atualizar as coordenadas.");
+      if (!response.ok) {
+        toast.error(
+          result.error || "Não foi possível atualizar as coordenadas."
+        );
+        return;
+      }
+
+      toast.success("Coordenadas da loja atualizadas com sucesso!");
+
+      await getCompanyData();
+    } catch {
+      toast.error("Não foi possível atualizar as coordenadas.");
+    } finally {
       setUpdatingCoordinates(false);
-      return;
     }
-
-    toast.success("Coordenadas da loja atualizadas com sucesso!");
-
-    await getCompanyData();
-
-    setUpdatingCoordinates(false);
-  }
-
-  function formatMoney(value: number) {
-    return Number(value).toLocaleString("pt-BR", {
-      style: "currency",
-      currency: "BRL",
-    });
-  }
-
-  function getDeliveryRuleByDistance(distance: number) {
-    return rules.find((rule) => {
-      const minDistance = Number(rule.min_distance_km);
-      const maxDistance = Number(rule.max_distance_km);
-
-      return distance >= minDistance && distance <= maxDistance;
-    });
   }
 
   useEffect(() => {
-    getCompanyData();
-  }, []);
+    const timeoutId = window.setTimeout(() => {
+      void getCompanyData();
+    }, 0);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
+  }, [getCompanyData]);
 
   const maxDeliveryRadius = useMemo(() => {
     if (rules.length === 0) return 0;
@@ -367,7 +396,7 @@ export default function DeliveryPage() {
   const simulatedRule = useMemo(() => {
     if (simulatedDistance === null) return null;
 
-    return getDeliveryRuleByDistance(simulatedDistance);
+    return getDeliveryRuleByDistance(rules, simulatedDistance);
   }, [simulatedDistance, rules]);
 
   const isSimulationOutsideArea =
@@ -689,6 +718,7 @@ export default function DeliveryPage() {
 
                       <div className="md:text-right">
                         <button
+                          type="button"
                           onClick={() => setRuleToDelete(rule)}
                           className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-red-600 transition hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-500/10"
                           title="Remover faixa"
@@ -1023,6 +1053,7 @@ export default function DeliveryPage() {
 
           <DialogFooter>
             <button
+              type="button"
               onClick={() => setRuleToDelete(null)}
               className="inline-flex h-10 items-center justify-center rounded-xl border border-neutral-300 bg-white px-4 text-sm font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
             >
@@ -1030,6 +1061,7 @@ export default function DeliveryPage() {
             </button>
 
             <button
+              type="button"
               onClick={handleDeleteRule}
               className="inline-flex h-10 items-center justify-center rounded-xl bg-red-600 px-4 text-sm font-semibold text-white transition hover:bg-red-700"
             >

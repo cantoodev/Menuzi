@@ -27,6 +27,10 @@
   --primary-foreground: #ffffff;
 }
 
+.font-space-grotesk {
+  font-family: var(--font-space-grotesk), ui-sans-serif, system-ui, sans-serif;
+}
+
 @layer base {
   * {
     box-sizing: border-box;

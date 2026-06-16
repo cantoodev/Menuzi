@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+} from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -15,6 +21,7 @@ import {
   Pencil,
   Search,
   Trash2,
+  type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -66,8 +73,65 @@ type MovementType = "entry" | "exit" | "adjustment";
 
 type StockFilter = "all" | "ok" | "low";
 
+const MOVEMENT_ICONS: Record<MovementType, LucideIcon> = {
+  entry: ArrowUpCircle,
+  exit: ArrowDownCircle,
+  adjustment: History,
+};
+
+function formatMoney(value: number | null | undefined) {
+  return Number(value || 0).toLocaleString("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+  });
+}
+
+function formatNumber(value: number | null | undefined) {
+  return Number(value || 0).toLocaleString("pt-BR");
+}
+
+function getStockItemTotalValue(item: StockItem) {
+  return Number(item.current_quantity || 0) * Number(item.cost_price || 0);
+}
+
+function isLowStock(item: StockItem) {
+  return (
+    Number(item.current_quantity) <= Number(item.minimum_quantity) &&
+    Number(item.minimum_quantity) > 0
+  );
+}
+
+function getMovementTypeLabel(type: MovementType) {
+  if (type === "entry") return "Entrada";
+  if (type === "exit") return "Saída";
+
+  return "Ajuste";
+}
+
+function getMovementClass(type: MovementType) {
+  if (type === "entry") {
+    return "text-green-600 dark:text-green-400";
+  }
+
+  if (type === "exit") {
+    return "text-red-600 dark:text-red-400";
+  }
+
+  return "text-blue-600 dark:text-blue-400";
+}
+
+function getMovementItem(movement: StockMovement) {
+  if (!movement.stock_items) return null;
+
+  if (Array.isArray(movement.stock_items)) {
+    return movement.stock_items[0] || null;
+  }
+
+  return movement.stock_items;
+}
+
 export default function EstoquePage() {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
 
   const [companyId, setCompanyId] = useState<string | null>(null);
   const [items, setItems] = useState<StockItem[]>([]);
@@ -96,7 +160,57 @@ export default function EstoquePage() {
   const [search, setSearch] = useState("");
   const [stockFilter, setStockFilter] = useState<StockFilter>("all");
 
-  async function getCompanyId() {
+  const getStockItems = useCallback(
+    async (currentCompanyId: string) => {
+      const { data, error } = await supabase
+        .from("stock_items")
+        .select("*")
+        .eq("company_id", currentCompanyId)
+        .eq("active", true)
+        .order("created_at", { ascending: false });
+
+      if (error) {
+        toast.error(error.message);
+        return [];
+      }
+
+      return (data || []) as StockItem[];
+    },
+    [supabase]
+  );
+
+  const getStockMovements = useCallback(
+    async (currentCompanyId: string) => {
+      const { data, error } = await supabase
+        .from("stock_movements")
+        .select(
+          `
+          id,
+          type,
+          quantity,
+          description,
+          created_at,
+          stock_items:stock_item_id (
+            name,
+            unit
+          )
+        `
+        )
+        .eq("company_id", currentCompanyId)
+        .order("created_at", { ascending: false })
+        .limit(10);
+
+      if (error) {
+        toast.error(error.message);
+        return [];
+      }
+
+      return (data || []) as unknown as StockMovement[];
+    },
+    [supabase]
+  );
+
+  const loadPageData = useCallback(async () => {
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -121,55 +235,27 @@ export default function EstoquePage() {
       return;
     }
 
+    const [stockItemsData, stockMovementsData] = await Promise.all([
+      getStockItems(currentCompanyId),
+      getStockMovements(currentCompanyId),
+    ]);
+
     setCompanyId(currentCompanyId);
+    setItems(stockItemsData);
+    setMovements(stockMovementsData);
+  }, [getStockItems, getStockMovements, supabase]);
 
-    await getStockItems(currentCompanyId);
-    await getStockMovements(currentCompanyId);
+  async function refreshStockData(currentCompanyId: string) {
+    const [stockItemsData, stockMovementsData] = await Promise.all([
+      getStockItems(currentCompanyId),
+      getStockMovements(currentCompanyId),
+    ]);
+
+    setItems(stockItemsData);
+    setMovements(stockMovementsData);
   }
 
-  async function getStockItems(currentCompanyId: string) {
-    const { data, error } = await supabase
-      .from("stock_items")
-      .select("*")
-      .eq("company_id", currentCompanyId)
-      .eq("active", true)
-      .order("created_at", { ascending: false });
-
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
-
-    setItems((data || []) as StockItem[]);
-  }
-
-  async function getStockMovements(currentCompanyId: string) {
-    const { data, error } = await supabase
-      .from("stock_movements")
-      .select(`
-        id,
-        type,
-        quantity,
-        description,
-        created_at,
-        stock_items:stock_item_id (
-          name,
-          unit
-        )
-      `)
-      .eq("company_id", currentCompanyId)
-      .order("created_at", { ascending: false })
-      .limit(10);
-
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
-
-    setMovements((data || []) as unknown as StockMovement[]);
-  }
-
-  async function handleCreateItem(e: React.FormEvent) {
+  async function handleCreateItem(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
     if (!companyId) {
@@ -243,10 +329,9 @@ export default function EstoquePage() {
     setItemMinimumQuantity("");
     setItemCostPrice("");
 
-    toast.success("Insumo cadastrado com sucesso!");
+    await refreshStockData(companyId);
 
-    await getStockItems(companyId);
-    await getStockMovements(companyId);
+    toast.success("Insumo cadastrado com sucesso!");
   }
 
   function openMovementModal(item: StockItem, type: MovementType) {
@@ -321,10 +406,9 @@ export default function EstoquePage() {
     setMovementQuantity("");
     setMovementDescription("");
 
-    toast.success("Movimentação registrada com sucesso!");
+    await refreshStockData(companyId);
 
-    await getStockItems(companyId);
-    await getStockMovements(companyId);
+    toast.success("Movimentação registrada com sucesso!");
   }
 
   function openEditItemModal(item: StockItem) {
@@ -381,10 +465,9 @@ export default function EstoquePage() {
     setEditItemMinimumQuantity("");
     setEditItemCostPrice("");
 
-    toast.success("Insumo atualizado com sucesso!");
+    await refreshStockData(companyId);
 
-    await getStockItems(companyId);
-    await getStockMovements(companyId);
+    toast.success("Insumo atualizado com sucesso!");
   }
 
   async function handleDeleteItem() {
@@ -400,72 +483,23 @@ export default function EstoquePage() {
       return;
     }
 
+    const stockItemsData = await getStockItems(companyId);
+
     setItemToDelete(null);
+    setItems(stockItemsData);
 
     toast.success("Insumo removido do estoque!");
-
-    await getStockItems(companyId);
-  }
-
-  function formatMoney(value: number | null | undefined) {
-    return Number(value || 0).toLocaleString("pt-BR", {
-      style: "currency",
-      currency: "BRL",
-    });
-  }
-
-  function formatNumber(value: number | null | undefined) {
-    return Number(value || 0).toLocaleString("pt-BR");
-  }
-
-  function getStockItemTotalValue(item: StockItem) {
-    return Number(item.current_quantity || 0) * Number(item.cost_price || 0);
-  }
-
-  function isLowStock(item: StockItem) {
-    return (
-      Number(item.current_quantity) <= Number(item.minimum_quantity) &&
-      Number(item.minimum_quantity) > 0
-    );
-  }
-
-  function getMovementTypeLabel(type: MovementType) {
-    if (type === "entry") return "Entrada";
-    if (type === "exit") return "Saída";
-    return "Ajuste";
-  }
-
-  function getMovementIcon(type: MovementType) {
-    if (type === "entry") return ArrowUpCircle;
-    if (type === "exit") return ArrowDownCircle;
-    return History;
-  }
-
-  function getMovementClass(type: MovementType) {
-    if (type === "entry") {
-      return "text-green-600 dark:text-green-400";
-    }
-
-    if (type === "exit") {
-      return "text-red-600 dark:text-red-400";
-    }
-
-    return "text-blue-600 dark:text-blue-400";
-  }
-
-  function getMovementItem(movement: StockMovement) {
-    if (!movement.stock_items) return null;
-
-    if (Array.isArray(movement.stock_items)) {
-      return movement.stock_items[0] || null;
-    }
-
-    return movement.stock_items;
   }
 
   useEffect(() => {
-    getCompanyId();
-  }, []);
+    const timeoutId = window.setTimeout(() => {
+      void loadPageData();
+    }, 0);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
+  }, [loadPageData]);
 
   const lowStockItems = useMemo(() => {
     return items.filter((item) => isLowStock(item));
@@ -827,6 +861,7 @@ export default function EstoquePage() {
 
                         <div className="flex gap-2 md:justify-end">
                           <button
+                            type="button"
                             onClick={() => openMovementModal(item, "entry")}
                             className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-green-600 transition hover:bg-green-50 dark:text-green-400 dark:hover:bg-green-500/10"
                             title="Entrada"
@@ -835,6 +870,7 @@ export default function EstoquePage() {
                           </button>
 
                           <button
+                            type="button"
                             onClick={() => openMovementModal(item, "exit")}
                             className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-red-600 transition hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-500/10"
                             title="Saída"
@@ -843,6 +879,7 @@ export default function EstoquePage() {
                           </button>
 
                           <button
+                            type="button"
                             onClick={() => openMovementModal(item, "adjustment")}
                             className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-blue-600 transition hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-500/10"
                             title="Ajuste"
@@ -851,6 +888,7 @@ export default function EstoquePage() {
                           </button>
 
                           <button
+                            type="button"
                             onClick={() => openEditItemModal(item)}
                             className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-orange-600 transition hover:bg-orange-50 dark:text-orange-400 dark:hover:bg-orange-500/10"
                             title="Editar"
@@ -859,6 +897,7 @@ export default function EstoquePage() {
                           </button>
 
                           <button
+                            type="button"
                             onClick={() => setItemToDelete(item)}
                             className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-red-600 transition hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-500/10"
                             title="Remover"
@@ -939,7 +978,7 @@ export default function EstoquePage() {
             ) : (
               <div className="space-y-3">
                 {movements.map((movement) => {
-                  const MovementIcon = getMovementIcon(movement.type);
+                  const MovementIcon = MOVEMENT_ICONS[movement.type];
                   const movementItem = getMovementItem(movement);
 
                   return (
@@ -1059,6 +1098,7 @@ export default function EstoquePage() {
 
           <DialogFooter>
             <button
+              type="button"
               onClick={() => setMovementModalOpen(false)}
               className="inline-flex h-10 items-center justify-center rounded-xl border border-neutral-300 bg-white px-4 text-sm font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
             >
@@ -1066,6 +1106,7 @@ export default function EstoquePage() {
             </button>
 
             <button
+              type="button"
               onClick={handleSaveMovement}
               className="inline-flex h-10 items-center justify-center rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600"
             >
@@ -1169,6 +1210,7 @@ export default function EstoquePage() {
 
           <DialogFooter>
             <button
+              type="button"
               onClick={() => setItemToEdit(null)}
               className="inline-flex h-10 items-center justify-center rounded-xl border border-neutral-300 bg-white px-4 text-sm font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
             >
@@ -1176,6 +1218,7 @@ export default function EstoquePage() {
             </button>
 
             <button
+              type="button"
               onClick={handleUpdateItem}
               className="inline-flex h-10 items-center justify-center rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600"
             >
@@ -1224,6 +1267,7 @@ export default function EstoquePage() {
 
           <DialogFooter>
             <button
+              type="button"
               onClick={() => setItemToDelete(null)}
               className="inline-flex h-10 items-center justify-center rounded-xl border border-neutral-300 bg-white px-4 text-sm font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
             >
@@ -1231,6 +1275,7 @@ export default function EstoquePage() {
             </button>
 
             <button
+              type="button"
               onClick={handleDeleteItem}
               className="inline-flex h-10 items-center justify-center rounded-xl bg-red-600 px-4 text-sm font-semibold text-white transition hover:bg-red-700"
             >

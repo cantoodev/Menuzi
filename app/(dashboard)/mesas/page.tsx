@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { Plus, Table2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -27,14 +27,33 @@ type Table = {
 };
 
 export default function MesasPage() {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
 
   const [companyId, setCompanyId] = useState<string | null>(null);
   const [tables, setTables] = useState<Table[]>([]);
   const [tableNumber, setTableNumber] = useState("");
   const [tableToDelete, setTableToDelete] = useState<Table | null>(null);
 
-  async function getCompanyId() {
+  const getTables = useCallback(
+    async (currentCompanyId: string) => {
+      const { data, error } = await supabase
+        .from("tables")
+        .select("id, number, status, active")
+        .eq("company_id", currentCompanyId)
+        .eq("active", true)
+        .order("number", { ascending: true });
+
+      if (error) {
+        toast.error(error.message);
+        return [];
+      }
+
+      return (data || []) as Table[];
+    },
+    [supabase]
+  );
+
+  const loadPageData = useCallback(async () => {
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -54,29 +73,15 @@ export default function MesasPage() {
 
     const currentCompanyId = data?.[0]?.company_id;
 
-    if (currentCompanyId) {
-      setCompanyId(currentCompanyId);
-      await getTables(currentCompanyId);
-    }
-  }
+    if (!currentCompanyId) return;
 
-  async function getTables(currentCompanyId: string) {
-    const { data, error } = await supabase
-      .from("tables")
-      .select("id, number, status, active")
-      .eq("company_id", currentCompanyId)
-      .eq("active", true)
-      .order("number", { ascending: true });
+    const tablesData = await getTables(currentCompanyId);
 
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
+    setCompanyId(currentCompanyId);
+    setTables(tablesData);
+  }, [getTables, supabase]);
 
-    setTables(data || []);
-  }
-
-  async function handleCreateTable(e: React.FormEvent) {
+  async function handleCreateTable(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
     if (!companyId) {
@@ -84,9 +89,16 @@ export default function MesasPage() {
       return;
     }
 
+    const normalizedTableNumber = tableNumber.trim();
+
+    if (!normalizedTableNumber) {
+      toast.error("Informe o número ou nome da mesa.");
+      return;
+    }
+
     const { error } = await supabase.from("tables").insert({
       company_id: companyId,
-      number: tableNumber,
+      number: normalizedTableNumber,
       status: "available",
       active: true,
     });
@@ -96,11 +108,12 @@ export default function MesasPage() {
       return;
     }
 
+    const tablesData = await getTables(companyId);
+
     setTableNumber("");
+    setTables(tablesData);
 
     toast.success("Mesa cadastrada com sucesso!");
-
-    await getTables(companyId);
   }
 
   function openDeleteTableModal(table: Table) {
@@ -136,16 +149,18 @@ export default function MesasPage() {
       return;
     }
 
+    const tablesData = await getTables(companyId);
+
     setTableToDelete(null);
+    setTables(tablesData);
 
     toast.success("Mesa removida com sucesso!");
-
-    await getTables(companyId);
   }
 
   function getStatusLabel(status: Table["status"]) {
     if (status === "available") return "Livre";
     if (status === "occupied") return "Ocupada";
+
     return "Aguardando pagamento";
   }
 
@@ -164,12 +179,28 @@ export default function MesasPage() {
   function getActionLabel(status: Table["status"]) {
     if (status === "available") return "Gerenciar mesa";
     if (status === "occupied") return "Ver comanda";
+
     return "Ver pagamento";
   }
 
   useEffect(() => {
-    getCompanyId();
-  }, []);
+    let active = true;
+
+    const timeoutId = window.setTimeout(() => {
+      async function run() {
+        if (!active) return;
+
+        await loadPageData();
+      }
+
+      void run();
+    }, 0);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timeoutId);
+    };
+  }, [loadPageData]);
 
   return (
     <div>
@@ -248,9 +279,11 @@ export default function MesasPage() {
                   </Link>
 
                   <button
+                    type="button"
                     onClick={() => openDeleteTableModal(table)}
                     className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-red-600 transition hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-500/10"
                     title="Remover mesa"
+                    aria-label={`Remover mesa ${table.number}`}
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>
@@ -296,6 +329,7 @@ export default function MesasPage() {
 
           <DialogFooter>
             <button
+              type="button"
               onClick={() => setTableToDelete(null)}
               className="inline-flex h-10 items-center justify-center rounded-xl border border-neutral-300 bg-white px-4 text-sm font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
             >
@@ -303,6 +337,7 @@ export default function MesasPage() {
             </button>
 
             <button
+              type="button"
               onClick={handleDeleteTable}
               className="inline-flex h-10 items-center justify-center rounded-xl bg-red-600 px-4 text-sm font-semibold text-white transition hover:bg-red-700"
             >

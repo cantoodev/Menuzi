@@ -3,7 +3,14 @@
 import { SubscriptionAlert } from "@/components/layout/subscription-alert";
 import { SubscriptionCountdown } from "@/components/layout/subscription-countdown";
 
-import { useEffect, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -29,6 +36,8 @@ import {
 
 import { createClient } from "@/lib/supabase/client";
 import { isProOnlyRoute, type PlanType } from "@/lib/plans";
+
+const SIDEBAR_COLLAPSED_STORAGE_KEY = "menuzi-sidebar-collapsed";
 
 const menuGroups = [
   {
@@ -77,7 +86,7 @@ type SubscriptionMessage = {
 };
 
 type DashboardSidebarShellProps = {
-  children: React.ReactNode;
+  children: ReactNode;
   companyId: string;
   subscriptionMessage: SubscriptionMessage | null;
   planType: PlanType;
@@ -95,20 +104,28 @@ export function DashboardSidebarShell({
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
-    const savedState = localStorage.getItem("menuzi-sidebar-collapsed");
+    const timeoutId = window.setTimeout(() => {
+      const savedState = window.localStorage.getItem(
+        SIDEBAR_COLLAPSED_STORAGE_KEY
+      );
 
-    if (savedState === "true") {
-      setCollapsed(true);
-    }
+      setCollapsed(savedState === "true");
+      setMounted(true);
+    }, 0);
 
-    setMounted(true);
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
   }, []);
 
   function handleToggleSidebar() {
     setCollapsed((currentValue) => {
       const newValue = !currentValue;
 
-      localStorage.setItem("menuzi-sidebar-collapsed", String(newValue));
+      window.localStorage.setItem(
+        SIDEBAR_COLLAPSED_STORAGE_KEY,
+        String(newValue)
+      );
 
       return newValue;
     });
@@ -164,70 +181,89 @@ export function SidebarContent({
   planLabel: string;
 }) {
   const pathname = usePathname();
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
+  const sidebarRealtimeId = useId().replaceAll(":", "");
 
   const [companyName, setCompanyName] = useState("Meu Restaurante");
   const [companyId, setCompanyId] = useState<string | null>(null);
   const [pendingOrdersCount, setPendingOrdersCount] = useState(0);
 
-  async function loadPendingOrdersCount(currentCompanyId: string) {
-    const { count, error } = await supabase
-      .from("orders")
-      .select("id", { count: "exact", head: true })
-      .eq("company_id", currentCompanyId)
-      .eq("status", "pending");
+  const loadPendingOrdersCount = useCallback(
+    async (currentCompanyId: string) => {
+      const { count, error } = await supabase
+        .from("orders")
+        .select("id", { count: "exact", head: true })
+        .eq("company_id", currentCompanyId)
+        .eq("status", "pending");
 
-    if (!error) {
-      setPendingOrdersCount(count || 0);
-    }
-  }
-
-  async function getCompanyName() {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) return;
-
-    const { data: profileData, error: profileError } = await supabase
-      .from("profiles")
-      .select("company_id")
-      .eq("id", user.id)
-      .limit(1);
-
-    if (profileError) return;
-
-    const currentCompanyId = profileData?.[0]?.company_id;
-
-    if (!currentCompanyId) return;
-
-    setCompanyId(currentCompanyId);
-    await loadPendingOrdersCount(currentCompanyId);
-
-    const { data: companyData, error: companyError } = await supabase
-      .from("companies")
-      .select("name")
-      .eq("id", currentCompanyId)
-      .limit(1);
-
-    if (companyError) return;
-
-    const currentCompanyName = companyData?.[0]?.name;
-
-    if (currentCompanyName) {
-      setCompanyName(currentCompanyName);
-    }
-  }
+      if (!error) {
+        setPendingOrdersCount(count || 0);
+      }
+    },
+    [supabase]
+  );
 
   useEffect(() => {
-    getCompanyName();
-  }, []);
+    let active = true;
+
+    const timeoutId = window.setTimeout(() => {
+      async function loadCompanyData() {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+
+        if (!active || !user) return;
+
+        const { data: profileData, error: profileError } = await supabase
+          .from("profiles")
+          .select("company_id")
+          .eq("id", user.id)
+          .limit(1);
+
+        if (!active || profileError) return;
+
+        const currentCompanyId = profileData?.[0]?.company_id;
+
+        if (!currentCompanyId) return;
+
+        setCompanyId(currentCompanyId);
+        await loadPendingOrdersCount(currentCompanyId);
+
+        if (!active) return;
+
+        const { data: companyData, error: companyError } = await supabase
+          .from("companies")
+          .select("name")
+          .eq("id", currentCompanyId)
+          .limit(1);
+
+        if (!active || companyError) return;
+
+        const currentCompanyName = companyData?.[0]?.name;
+
+        if (currentCompanyName) {
+          setCompanyName(currentCompanyName);
+        }
+      }
+
+      void loadCompanyData();
+    }, 0);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timeoutId);
+    };
+  }, [loadPendingOrdersCount, supabase]);
 
   useEffect(() => {
     if (!companyId) return;
 
+    let active = true;
+
     const channel = supabase
-      .channel(`menuzi-pending-orders-sidebar-${companyId}`)
+      .channel(
+        `menuzi-pending-orders-sidebar-${companyId}-${sidebarRealtimeId}`
+      )
       .on(
         "postgres_changes",
         {
@@ -237,15 +273,18 @@ export function SidebarContent({
           filter: `company_id=eq.${companyId}`,
         },
         async () => {
+          if (!active) return;
+
           await loadPendingOrdersCount(companyId);
         }
       )
       .subscribe();
 
     return () => {
+      active = false;
       supabase.removeChannel(channel);
     };
-  }, [companyId]);
+  }, [companyId, loadPendingOrdersCount, sidebarRealtimeId, supabase]);
 
   const hasProAccess = planType === "pro";
 
@@ -399,7 +438,9 @@ export function SidebarContent({
 
                         {showPendingOrdersBadge && (
                           <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1.5 text-[11px] font-bold text-white">
-                            {pendingOrdersCount > 99 ? "99+" : pendingOrdersCount}
+                            {pendingOrdersCount > 99
+                              ? "99+"
+                              : pendingOrdersCount}
                           </span>
                         )}
 

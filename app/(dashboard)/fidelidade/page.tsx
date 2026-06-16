@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+} from "react";
 import {
   ArrowDownCircle,
   ArrowUpCircle,
@@ -12,7 +18,6 @@ import {
   Save,
   Search,
   Settings,
-  Sparkles,
   Trophy,
   UserRound,
 } from "lucide-react";
@@ -80,14 +85,32 @@ type CustomerWithBalance = Customer & {
 
 type MovementType = "add" | "redeem";
 
+function normalizePhone(value: string) {
+  return value.replace(/\D/g, "");
+}
+
+function getMovementCustomerName(movement: LoyaltyMovement) {
+  if (Array.isArray(movement.customers)) {
+    return movement.customers[0]?.name || "Cliente";
+  }
+
+  return movement.customers?.name || "Cliente";
+}
+
+function formatMoney(value: number | string) {
+  return Number(value || 0).toLocaleString("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+  });
+}
+
 export default function FidelidadePage() {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
 
   const [companyId, setCompanyId] = useState<string | null>(null);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [movements, setMovements] = useState<LoyaltyMovement[]>([]);
-  const [loyaltySettings, setLoyaltySettings] =
-    useState<LoyaltySettings | null>(null);
+  const [, setLoyaltySettings] = useState<LoyaltySettings | null>(null);
 
   const [programActive, setProgramActive] = useState(true);
   const [moneyPerPoint, setMoneyPerPoint] = useState("1");
@@ -108,7 +131,108 @@ export default function FidelidadePage() {
   const [savingMovement, setSavingMovement] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
 
-  async function getCompanyId() {
+  const applySettingsToForm = useCallback((settings: LoyaltySettings) => {
+    setLoyaltySettings(settings);
+    setProgramActive(settings.active);
+    setMoneyPerPoint(String(settings.money_per_point));
+    setPointsToRedeem(String(settings.points_to_redeem));
+    setDiscountValue(String(settings.discount_value));
+    setSettingsDescription(settings.description || "");
+  }, []);
+
+  const getCustomers = useCallback(
+    async (currentCompanyId: string) => {
+      const { data, error } = await supabase
+        .from("customers")
+        .select("id, company_id, name, whatsapp, email, active, created_at")
+        .eq("company_id", currentCompanyId)
+        .eq("active", true)
+        .order("name", { ascending: true });
+
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
+
+      setCustomers((data || []) as Customer[]);
+    },
+    [supabase]
+  );
+
+  const getMovements = useCallback(
+    async (currentCompanyId: string) => {
+      const { data, error } = await supabase
+        .from("loyalty_movements")
+        .select(
+          `
+          id,
+          company_id,
+          customer_id,
+          type,
+          points,
+          description,
+          created_at,
+          customers (
+            name
+          )
+        `
+        )
+        .eq("company_id", currentCompanyId)
+        .order("created_at", { ascending: false });
+
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
+
+      setMovements((data || []) as unknown as LoyaltyMovement[]);
+    },
+    [supabase]
+  );
+
+  const getLoyaltySettings = useCallback(
+    async (currentCompanyId: string) => {
+      const { data, error } = await supabase
+        .from("loyalty_settings")
+        .select("*")
+        .eq("company_id", currentCompanyId)
+        .maybeSingle();
+
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
+
+      if (!data) {
+        const { data: createdSettings, error: createError } = await supabase
+          .from("loyalty_settings")
+          .insert({
+            company_id: currentCompanyId,
+            active: true,
+            money_per_point: 1,
+            points_to_redeem: 100,
+            discount_value: 10,
+            description:
+              "A cada R$ 1,00 em compras, o cliente ganha 1 ponto. Ao juntar 100 pontos, pode resgatar R$ 10,00 de desconto.",
+          })
+          .select("*")
+          .single();
+
+        if (createError) {
+          toast.error(createError.message);
+          return;
+        }
+
+        applySettingsToForm(createdSettings as LoyaltySettings);
+        return;
+      }
+
+      applySettingsToForm(data as LoyaltySettings);
+    },
+    [applySettingsToForm, supabase]
+  );
+
+  const getCompanyId = useCallback(async () => {
     setLoading(true);
 
     const {
@@ -149,125 +273,14 @@ export default function FidelidadePage() {
     ]);
 
     setLoading(false);
-  }
-
-  async function getCustomers(currentCompanyId: string) {
-    const { data, error } = await supabase
-      .from("customers")
-      .select("id, company_id, name, whatsapp, email, active, created_at")
-      .eq("company_id", currentCompanyId)
-      .eq("active", true)
-      .order("name", { ascending: true });
-
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
-
-    setCustomers(data || []);
-  }
-
-  async function getMovements(currentCompanyId: string) {
-    const { data, error } = await supabase
-      .from("loyalty_movements")
-      .select(
-        `
-        id,
-        company_id,
-        customer_id,
-        type,
-        points,
-        description,
-        created_at,
-        customers (
-          name
-        )
-      `
-      )
-      .eq("company_id", currentCompanyId)
-      .order("created_at", { ascending: false });
-
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
-
-    setMovements((data || []) as unknown as LoyaltyMovement[]);
-  }
-
-  async function getLoyaltySettings(currentCompanyId: string) {
-    const { data, error } = await supabase
-      .from("loyalty_settings")
-      .select("*")
-      .eq("company_id", currentCompanyId)
-      .maybeSingle();
-
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
-
-    if (!data) {
-      const { data: createdSettings, error: createError } = await supabase
-        .from("loyalty_settings")
-        .insert({
-          company_id: currentCompanyId,
-          active: true,
-          money_per_point: 1,
-          points_to_redeem: 100,
-          discount_value: 10,
-          description:
-            "A cada R$ 1,00 em compras, o cliente ganha 1 ponto. Ao juntar 100 pontos, pode resgatar R$ 10,00 de desconto.",
-        })
-        .select("*")
-        .single();
-
-      if (createError) {
-        toast.error(createError.message);
-        return;
-      }
-
-      applySettingsToForm(createdSettings as LoyaltySettings);
-      return;
-    }
-
-    applySettingsToForm(data as LoyaltySettings);
-  }
-
-  function applySettingsToForm(settings: LoyaltySettings) {
-    setLoyaltySettings(settings);
-    setProgramActive(settings.active);
-    setMoneyPerPoint(String(settings.money_per_point));
-    setPointsToRedeem(String(settings.points_to_redeem));
-    setDiscountValue(String(settings.discount_value));
-    setSettingsDescription(settings.description || "");
-  }
-
-  function normalizePhone(value: string) {
-    return value.replace(/\D/g, "");
-  }
-
-  function getMovementCustomerName(movement: LoyaltyMovement) {
-    if (Array.isArray(movement.customers)) {
-      return movement.customers[0]?.name || "Cliente";
-    }
-
-    return movement.customers?.name || "Cliente";
-  }
-
-  function formatMoney(value: number | string) {
-    return Number(value || 0).toLocaleString("pt-BR", {
-      style: "currency",
-      currency: "BRL",
-    });
-  }
+  }, [getCustomers, getLoyaltySettings, getMovements, supabase]);
 
   function getDefaultRuleDescription() {
     return `A cada ${formatMoney(
       moneyPerPoint
-    )} em compras, o cliente ganha 1 ponto. Ao juntar ${pointsToRedeem || 0} pontos, pode resgatar ${formatMoney(
-      discountValue
-    )} de desconto.`;
+    )} em compras, o cliente ganha 1 ponto. Ao juntar ${
+      pointsToRedeem || 0
+    } pontos, pode resgatar ${formatMoney(discountValue)} de desconto.`;
   }
 
   function openMovementModal(
@@ -291,7 +304,7 @@ export default function FidelidadePage() {
     setDescription("");
   }
 
-  async function handleSaveSettings(e: React.FormEvent) {
+  async function handleSaveSettings(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
     if (!companyId) {
@@ -299,30 +312,25 @@ export default function FidelidadePage() {
       return;
     }
 
-    const formattedMoneyPerPoint = Number(String(moneyPerPoint).replace(",", "."));
+    const formattedMoneyPerPoint = Number(
+      String(moneyPerPoint).replace(",", ".")
+    );
     const formattedPointsToRedeem = Number(pointsToRedeem);
-    const formattedDiscountValue = Number(String(discountValue).replace(",", "."));
+    const formattedDiscountValue = Number(
+      String(discountValue).replace(",", ".")
+    );
 
-    if (
-      Number.isNaN(formattedMoneyPerPoint) ||
-      formattedMoneyPerPoint <= 0
-    ) {
+    if (Number.isNaN(formattedMoneyPerPoint) || formattedMoneyPerPoint <= 0) {
       toast.warning("Informe um valor válido para conversão de pontos.");
       return;
     }
 
-    if (
-      Number.isNaN(formattedPointsToRedeem) ||
-      formattedPointsToRedeem <= 0
-    ) {
+    if (Number.isNaN(formattedPointsToRedeem) || formattedPointsToRedeem <= 0) {
       toast.warning("Informe uma quantidade válida de pontos para resgate.");
       return;
     }
 
-    if (
-      Number.isNaN(formattedDiscountValue) ||
-      formattedDiscountValue <= 0
-    ) {
+    if (Number.isNaN(formattedDiscountValue) || formattedDiscountValue <= 0) {
       toast.warning("Informe um valor válido de desconto.");
       return;
     }
@@ -335,8 +343,7 @@ export default function FidelidadePage() {
       money_per_point: formattedMoneyPerPoint,
       points_to_redeem: formattedPointsToRedeem,
       discount_value: formattedDiscountValue,
-      description:
-        settingsDescription.trim() || getDefaultRuleDescription(),
+      description: settingsDescription.trim() || getDefaultRuleDescription(),
       updated_at: new Date().toISOString(),
     };
 
@@ -359,7 +366,7 @@ export default function FidelidadePage() {
     setSavingSettings(false);
   }
 
-  async function handleCreateMovement(e: React.FormEvent) {
+  async function handleCreateMovement(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
     if (!companyId || !selectedCustomer) {
@@ -417,8 +424,14 @@ export default function FidelidadePage() {
   }
 
   useEffect(() => {
-    getCompanyId();
-  }, []);
+    const timeoutId = window.setTimeout(() => {
+      void getCompanyId();
+    }, 0);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
+  }, [getCompanyId]);
 
   const customersWithBalance = useMemo<CustomerWithBalance[]>(() => {
     return customers.map((customer) => {

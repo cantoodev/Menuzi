@@ -5,7 +5,9 @@ import { useParams } from "next/navigation";
 import {
   Check,
   CheckCircle2,
+  ChevronLeft,
   Clock,
+  Heart,
   Info,
   MapPin,
   Minus,
@@ -13,6 +15,7 @@ import {
   Search,
   ShoppingBag,
   Sparkles,
+  Star,
   Store,
   Truck,
   X,
@@ -147,7 +150,7 @@ const dayLabels = [
 ];
 
 export default function PublicMenuPage() {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
   const params = useParams();
   const slug = params.slug as string;
 
@@ -186,7 +189,7 @@ export default function PublicMenuPage() {
   const [calculatingDelivery, setCalculatingDelivery] = useState(false);
   const [deliveryCalculated, setDeliveryCalculated] = useState(false);
   const [deliveryDistanceKm, setDeliveryDistanceKm] = useState<number | null>(
-    null
+    null,
   );
   const [deliveryFee, setDeliveryFee] = useState(0);
   const [deliveryEstimatedTime, setDeliveryEstimatedTime] = useState<
@@ -196,7 +199,7 @@ export default function PublicMenuPage() {
 
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [createdOrderNumber, setCreatedOrderNumber] = useState<number | null>(
-    null
+    null,
   );
 
   const [loading, setLoading] = useState(true);
@@ -222,7 +225,9 @@ export default function PublicMenuPage() {
   const pickupMinimumOrder = Number(company?.pickup_minimum_order || 0);
 
   const pickupMinimumMissing =
-    orderType === "pickup" && pickupMinimumOrder > 0 && cartTotal < pickupMinimumOrder;
+    orderType === "pickup" &&
+    pickupMinimumOrder > 0 &&
+    cartTotal < pickupMinimumOrder;
 
   async function getCompany() {
     setLoading(true);
@@ -247,7 +252,7 @@ export default function PublicMenuPage() {
         average_preparation_time,
         pickup_minimum_order,
         public_message
-      `
+      `,
       )
       .eq("slug", slug)
       .limit(1);
@@ -312,7 +317,7 @@ export default function PublicMenuPage() {
           id,
           name
         )
-      `
+      `,
       )
       .eq("company_id", companyId)
       .eq("active", true)
@@ -349,7 +354,7 @@ export default function PublicMenuPage() {
           active,
           sort_order
         )
-      `
+      `,
       )
       .eq("company_id", companyId)
       .eq("active", true)
@@ -367,7 +372,7 @@ export default function PublicMenuPage() {
     const { data, error } = await supabase
       .from("product_daily_specials")
       .select(
-        "id, company_id, product_id, day_of_week, title, description, active, sort_order"
+        "id, company_id, product_id, day_of_week, title, description, active, sort_order",
       )
       .eq("company_id", companyId)
       .eq("active", true)
@@ -385,7 +390,7 @@ export default function PublicMenuPage() {
     const { data, error } = await supabase
       .from("public_menu_banners")
       .select(
-        "id, company_id, title, description, image_url, badge_text, button_text, button_href, active, sort_order, starts_at, ends_at"
+        "id, company_id, title, description, image_url, badge_text, button_text, button_href, active, sort_order, starts_at, ends_at",
       )
       .eq("company_id", companyId)
       .eq("active", true)
@@ -421,7 +426,9 @@ export default function PublicMenuPage() {
         ...group,
         product_option_items: (group.product_option_items || [])
           .filter((item) => item.active)
-          .sort((a, b) => Number(a.sort_order || 0) - Number(b.sort_order || 0)),
+          .sort(
+            (a, b) => Number(a.sort_order || 0) - Number(b.sort_order || 0),
+          ),
       }))
       .filter((group) => (group.product_option_items || []).length > 0)
       .sort((a, b) => Number(a.sort_order || 0) - Number(b.sort_order || 0));
@@ -446,12 +453,16 @@ export default function PublicMenuPage() {
 
   function getOptionsTotal(options: SelectedOption[]) {
     return options.reduce((acc, option) => {
-      return acc + Number(option.priceDelta || 0) * Number(option.quantity || 1);
+      return (
+        acc + Number(option.priceDelta || 0) * Number(option.quantity || 1)
+      );
     }, 0);
   }
 
   function getCartItemUnitTotal(item: CartItem) {
-    return Number(item.product.price || 0) + getOptionsTotal(item.selectedOptions);
+    return (
+      Number(item.product.price || 0) + getOptionsTotal(item.selectedOptions)
+    );
   }
 
   function getCartItemTotal(item: CartItem) {
@@ -489,7 +500,9 @@ export default function PublicMenuPage() {
     }
 
     if (openingMinutes < closingMinutes) {
-      return currentMinutes >= openingMinutes && currentMinutes <= closingMinutes;
+      return (
+        currentMinutes >= openingMinutes && currentMinutes <= closingMinutes
+      );
     }
 
     return currentMinutes >= openingMinutes || currentMinutes <= closingMinutes;
@@ -590,18 +603,18 @@ export default function PublicMenuPage() {
 
   function toggleOption(group: OptionGroup, option: OptionItem) {
     const groupOptions = selectedOptions.filter(
-      (selectedOption) => selectedOption.groupId === group.id
+      (selectedOption) => selectedOption.groupId === group.id,
     );
 
     const alreadySelected = groupOptions.some(
-      (selectedOption) => selectedOption.optionItemId === option.id
+      (selectedOption) => selectedOption.optionItemId === option.id,
     );
 
     if (alreadySelected) {
       setSelectedOptions((currentOptions) =>
         currentOptions.filter(
-          (selectedOption) => selectedOption.optionItemId !== option.id
-        )
+          (selectedOption) => selectedOption.optionItemId !== option.id,
+        ),
       );
       return;
     }
@@ -609,7 +622,7 @@ export default function PublicMenuPage() {
     if (Number(group.max_select || 1) <= 1) {
       setSelectedOptions((currentOptions) => [
         ...currentOptions.filter(
-          (selectedOption) => selectedOption.groupId !== group.id
+          (selectedOption) => selectedOption.groupId !== group.id,
         ),
         {
           groupId: group.id,
@@ -646,7 +659,7 @@ export default function PublicMenuPage() {
 
     for (const group of groups) {
       const selectedCount = selectedOptions.filter(
-        (option) => option.groupId === group.id
+        (option) => option.groupId === group.id,
       ).length;
 
       const minSelect = Number(group.min_select || 0);
@@ -654,13 +667,15 @@ export default function PublicMenuPage() {
 
       if ((group.required || minSelect > 0) && selectedCount < minSelect) {
         toast.warning(
-          `Selecione pelo menos ${minSelect} opção(ões) em ${group.name}.`
+          `Selecione pelo menos ${minSelect} opção(ões) em ${group.name}.`,
         );
         return false;
       }
 
       if (selectedCount > maxSelect) {
-        toast.warning(`Selecione no máximo ${maxSelect} opção(ões) em ${group.name}.`);
+        toast.warning(
+          `Selecione no máximo ${maxSelect} opção(ões) em ${group.name}.`,
+        );
         return false;
       }
     }
@@ -677,7 +692,7 @@ export default function PublicMenuPage() {
       selectedProduct,
       selectedOptions,
       selectedProductQuantity,
-      selectedProductNotes
+      selectedProductNotes,
     );
 
     toast.success(`${selectedProduct.name} adicionado ao carrinho.`);
@@ -688,7 +703,7 @@ export default function PublicMenuPage() {
     product: Product,
     options: SelectedOption[],
     quantity: number,
-    notes: string
+    notes: string,
   ) {
     if (!isCompanyOpen()) {
       toast.warning("O estabelecimento está fechado no momento.");
@@ -756,13 +771,13 @@ export default function PublicMenuPage() {
           ...item,
           quantity: item.quantity + 1,
         };
-      })
+      }),
     );
   }
 
   function removeCartItem(cartId: string) {
     setCart((currentCart) =>
-      currentCart.filter((item) => item.cartId !== cartId)
+      currentCart.filter((item) => item.cartId !== cartId),
     );
   }
 
@@ -775,7 +790,7 @@ export default function PublicMenuPage() {
           ...item,
           notes,
         };
-      })
+      }),
     );
   }
 
@@ -828,7 +843,9 @@ export default function PublicMenuPage() {
     }
 
     if (cart.length === 0) {
-      toast.warning("Adicione produtos ao carrinho antes de calcular a entrega.");
+      toast.warning(
+        "Adicione produtos ao carrinho antes de calcular a entrega.",
+      );
       return;
     }
 
@@ -837,7 +854,9 @@ export default function PublicMenuPage() {
       !deliveryNumber.trim() ||
       !deliveryNeighborhood.trim()
     ) {
-      toast.warning("Informe endereço, número e bairro para calcular a entrega.");
+      toast.warning(
+        "Informe endereço, número e bairro para calcular a entrega.",
+      );
       return;
     }
 
@@ -871,7 +890,9 @@ export default function PublicMenuPage() {
     setDeliveryCalculated(true);
     setDeliveryDistanceKm(result.distanceKm || null);
     setDeliveryFee(Number(result.deliveryFee || 0));
-    setDeliveryEstimatedTime(result.estimatedTime || result.durationText || null);
+    setDeliveryEstimatedTime(
+      result.estimatedTime || result.durationText || null,
+    );
     setDeliveryRuleName(result.ruleName || null);
 
     toast.success("Entrega calculada com sucesso!");
@@ -897,7 +918,7 @@ export default function PublicMenuPage() {
 
     if (orderType === "pickup" && pickupMinimumMissing) {
       toast.warning(
-        `O pedido mínimo para retirada é ${formatMoney(pickupMinimumOrder)}.`
+        `O pedido mínimo para retirada é ${formatMoney(pickupMinimumOrder)}.`,
       );
       return;
     }
@@ -989,11 +1010,23 @@ export default function PublicMenuPage() {
   useEffect(() => {
     if (!slug) return;
 
-    getCompany();
+    const timeoutId = window.setTimeout(() => {
+      void getCompany();
+    }, 0);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
   }, [slug]);
 
   useEffect(() => {
-    resetDeliveryCalculation();
+    const timeoutId = window.setTimeout(() => {
+      resetDeliveryCalculation();
+    }, 0);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
   }, [
     orderType,
     deliveryZipCode,
@@ -1039,7 +1072,7 @@ export default function PublicMenuPage() {
     if (!special) return null;
 
     const product = products.find(
-      (currentProduct) => currentProduct.id === special.product_id
+      (currentProduct) => currentProduct.id === special.product_id,
     );
 
     if (!product) return null;
@@ -1062,7 +1095,7 @@ export default function PublicMenuPage() {
       .map((category) => ({
         category,
         products: filteredProducts.filter(
-          (product) => product.category_id === category.id
+          (product) => product.category_id === category.id,
         ),
       }))
       .filter((group) => group.products.length > 0);
@@ -1076,7 +1109,8 @@ export default function PublicMenuPage() {
   const selectedProductUnitTotal = selectedProduct
     ? Number(selectedProduct.price || 0) + selectedProductOptionsTotal
     : 0;
-  const selectedProductTotal = selectedProductUnitTotal * selectedProductQuantity;
+  const selectedProductTotal =
+    selectedProductUnitTotal * selectedProductQuantity;
 
   if (loading) {
     return (
@@ -1118,290 +1152,119 @@ export default function PublicMenuPage() {
   const openNow = isCompanyOpen();
 
   return (
-    <main className="min-h-screen bg-neutral-100 text-neutral-950 dark:bg-neutral-950 dark:text-neutral-50">
-      <div className="fixed inset-x-0 top-0 z-40 border-b border-white/70 bg-white/85 shadow-sm shadow-neutral-950/5 backdrop-blur-2xl dark:border-neutral-800/70 dark:bg-neutral-950/80">
-        <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between px-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-2xl bg-orange-500 shadow-lg shadow-orange-500/20">
-              {company.logo_url ? (
-                <img
-                  src={company.logo_url}
-                  alt={company.name}
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                <Store className="h-5 w-5 text-white" />
-              )}
-            </div>
-
-            <div>
-              <p className="font-semibold tracking-tight">{company.name}</p>
-
-              <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                Cardápio digital
-              </p>
-            </div>
-          </div>
-
-          <button
-            onClick={() => setCartOpen(true)}
-            className="relative inline-flex h-10 items-center justify-center gap-2 rounded-2xl bg-orange-500 px-4 text-sm font-semibold text-white shadow-lg shadow-orange-500/20 transition hover:bg-orange-600"
-          >
-            <ShoppingBag className="h-4 w-4" />
-            Carrinho
-
-            {cartItemsCount > 0 && (
-              <span className="absolute -right-2 -top-2 flex h-5 min-w-5 items-center justify-center rounded-full bg-orange-500 px-1.5 text-xs font-semibold text-white ring-2 ring-white dark:bg-white dark:text-orange-600 dark:ring-neutral-950">
-                {cartItemsCount}
-              </span>
-            )}
-          </button>
-        </div>
-      </div>
-
-      <section className="relative overflow-hidden pt-16">
-        {company.banner_url ? (
-          <div className="absolute inset-0">
+    <main className="min-h-screen bg-[#f7f7f7] text-neutral-950 dark:bg-neutral-950 dark:text-neutral-50">
+      <section className="relative">
+        <div className="relative h-[230px] overflow-hidden bg-neutral-950 sm:h-[290px]">
+          {company.banner_url ? (
             <img
               src={company.banner_url}
               alt={company.name}
               className="h-full w-full object-cover"
             />
-            <div className="absolute inset-0 bg-gradient-to-br from-neutral-950/85 via-neutral-950/70 to-orange-950/60" />
-          </div>
-        ) : (
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_12%_15%,rgba(249,115,22,0.34),transparent_30%),radial-gradient(circle_at_90%_0%,rgba(251,146,60,0.24),transparent_26%),linear-gradient(135deg,#171717,#0a0a0a)]" />
-        )}
+          ) : (
+            <div className="h-full w-full bg-[radial-gradient(circle_at_20%_20%,rgba(249,115,22,0.35),transparent_32%),linear-gradient(135deg,#171717,#050505)]" />
+          )}
 
-        <div className="absolute left-1/2 top-24 h-80 w-80 -translate-x-1/2 rounded-full bg-orange-500/20 blur-3xl" />
+          <div className="absolute inset-0 bg-gradient-to-b from-black/65 via-black/35 to-black/75" />
 
-        <div className="relative mx-auto w-full max-w-6xl px-4 py-8 sm:py-12">
-          <div className="grid gap-6 lg:grid-cols-[1.05fr_0.95fr] lg:items-center">
-            <div>
-              <div className="mt-6 flex items-center gap-4">
-                <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-[1.75rem] bg-white/10 ring-1 ring-white/15 backdrop-blur">
-                  {company.logo_url ? (
-                    <img
-                      src={company.logo_url}
-                      alt={company.name}
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <Store className="h-9 w-9 text-white" />
-                  )}
-                </div>
+          <div className="absolute inset-x-0 top-0 z-10 mx-auto flex w-full max-w-3xl items-center justify-between px-4 pt-4">
+          <ChevronLeft className="h-5 w-5" />
+            <div className="flex items-center gap-2">
 
-                <div className="min-w-0">
-                  <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-5xl">
-                    {company.name}
-                  </h1>
-
-                  <p className="mt-2 line-clamp-2 text-sm leading-6 text-white/70 sm:text-base">
-                    {company.public_message ||
-                      "Escolha seus favoritos e envie o pedido diretamente para o restaurante."}
-                  </p>
-                </div>
-              </div>
-
-              <div className="mt-6 flex flex-wrap gap-3">
-                <div
-                  className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold ring-1 ${
-                    openNow
-                      ? "bg-green-500/15 text-green-300 ring-green-400/20"
-                      : "bg-red-500/15 text-red-300 ring-red-400/20"
-                  }`}
-                >
-                  <span
-                    className={`h-2 w-2 rounded-full ${
-                      openNow ? "bg-green-400" : "bg-red-400"
-                    }`}
-                  />
-                  {openNow ? "Aberto agora" : "Fechado agora"}
-                </div>
-
-                {company.opening_time && company.closing_time && (
-                  <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-2 text-sm font-medium text-white/80 ring-1 ring-white/10">
-                    <Clock className="h-4 w-4" />
-                    {formatMenuTime(company.opening_time)} às {" "}
-                    {formatMenuTime(company.closing_time)}
-                  </div>
-                )}
-
-                {preparationTimeLabel && (
-                  <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-2 text-sm font-medium text-white/80 ring-1 ring-white/10">
-                    <ShoppingBag className="h-4 w-4" />
-                    Preparo: {preparationTimeLabel}
-                  </div>
-                )}
-
-                {(company.city || company.state) && (
-                  <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-2 text-sm font-medium text-white/80 ring-1 ring-white/10">
-                    <MapPin className="h-4 w-4" />
-                    {[company.city, company.state].filter(Boolean).join(" - ")}
-                  </div>
-                )}
-              </div>
-
-              <div className="mt-6 grid max-w-xl grid-cols-2 gap-3 rounded-[1.5rem] border border-white/10 bg-white/10 p-2 backdrop-blur">
-                <button
-                  type="button"
-                  onClick={() => setOrderType("pickup")}
-                  className={`h-11 rounded-2xl text-sm font-semibold transition ${
-                    orderType === "pickup"
-                      ? "bg-white text-orange-600 shadow-lg shadow-black/10"
-                      : "text-white/75 hover:bg-white/10 hover:text-white"
-                  }`}
-                >
-                  Retirada
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setOrderType("delivery")}
-                  className={`h-11 rounded-2xl text-sm font-semibold transition ${
-                    orderType === "delivery"
-                      ? "bg-white text-orange-600 shadow-lg shadow-black/10"
-                      : "text-white/75 hover:bg-white/10 hover:text-white"
-                  }`}
-                >
-                  Delivery
-                </button>
-              </div>
-
-              <p
-                className={`mt-4 max-w-xl text-sm font-medium ${
-                  openNow ? "text-green-300" : "text-red-300"
-                }`}
+              <button
+                type="button"
+                onClick={() => setInfoOpen(true)}
+                className="flex h-10 w-10 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-md transition hover:bg-black/60"
+                aria-label="Informações da loja"
               >
-                {getOpeningStatusText()}
-              </p>
+                <Info className="h-5 w-5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCartOpen(true)}
+                className="relative flex h-10 w-10 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-md transition hover:bg-black/60"
+                aria-label="Abrir carrinho"
+              >
+                <ShoppingBag className="h-5 w-5" />
+
+                {cartItemsCount > 0 && (
+                  <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-orange-500 px-1 text-[10px] font-bold text-white ring-2 ring-white">
+                    {cartItemsCount > 9 ? "9+" : cartItemsCount}
+                  </span>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="relative z-20 mx-auto -mt-20 w-full max-w-3xl px-4">
+          <div className="relative rounded-[1.75rem] bg-white px-4 pb-4 pt-12 shadow-xl shadow-neutral-950/10 ring-1 ring-neutral-200/70 dark:bg-neutral-900 dark:ring-neutral-800 sm:px-6">
+            <div className="absolute left-1/2 top-0 flex h-[76px] w-[76px] -translate-x-1/2 -translate-y-1/2 items-center justify-center overflow-hidden rounded-full bg-orange-500 p-1 shadow-xl shadow-neutral-950/20 ring-4 ring-white dark:ring-neutral-900">
+              {company.logo_url ? (
+                <img
+                  src={company.logo_url}
+                  alt={company.name}
+                  className="h-full w-full rounded-full object-cover"
+                />
+              ) : (
+                <Store className="h-8 w-8 text-white" />
+              )}
             </div>
 
-            <div className="relative hidden lg:block">
-              <div className="absolute -inset-4 rounded-[2.5rem] bg-orange-500/20 blur-2xl" />
+            <button
+              type="button"
+              onClick={() => setInfoOpen(true)}
+              className="grid w-full grid-cols-[1fr_auto] items-center gap-3 text-left"
+            >
+              <div className="min-w-0">
+                <h1 className="truncate text-2xl font-semibold tracking-tight text-neutral-950 dark:text-neutral-50">
+                  {company.name}
+                </h1>
 
-              <div className="relative overflow-hidden rounded-[2rem] border border-white/15 bg-white/95 p-4 shadow-2xl shadow-black/20 dark:bg-neutral-950/95">
-                {currentDailySpecial ? (
-                  <div>
-                    <div className="relative overflow-hidden rounded-[1.5rem] bg-neutral-100 dark:bg-neutral-900">
-                      {currentDailySpecial.product.image_url ? (
-                        <img
-                          src={currentDailySpecial.product.image_url}
-                          alt={currentDailySpecial.product.name}
-                          className="h-72 w-full object-cover"
-                        />
-                      ) : (
-                        <div className="flex h-72 w-full items-center justify-center bg-[radial-gradient(circle_at_30%_20%,rgba(249,115,22,0.35),transparent_35%),linear-gradient(135deg,#171717,#404040)]">
-                          <ShoppingBag className="h-14 w-14 text-white/70" />
-                        </div>
-                      )}
-
-                      <div className="absolute left-4 top-4 rounded-full bg-orange-500 px-3 py-1 text-xs font-bold uppercase tracking-wide text-white shadow-lg shadow-orange-500/30">
-                        Prato do dia
-                      </div>
-                    </div>
-
-                    <div className="p-2 pt-4">
-                      <p className="text-xs font-semibold uppercase tracking-wide text-orange-600 dark:text-orange-400">
-                        Especial de {currentDailySpecial.dayLabel}
-                      </p>
-
-                      <div className="mt-2 flex items-start justify-between gap-4">
-                        <div>
-                          <h2 className="text-2xl font-bold tracking-tight">
-                            {currentDailySpecial.product.name}
-                          </h2>
-
-                          <p className="mt-2 line-clamp-2 text-sm leading-6 text-neutral-500 dark:text-neutral-400">
-                            {currentDailySpecial.description ||
-                              currentDailySpecial.product.description ||
-                              "Produto destacado automaticamente para hoje."}
-                          </p>
-                        </div>
-
-                        <p className="shrink-0 text-xl font-bold text-orange-600 dark:text-orange-400">
-                          {formatMoney(currentDailySpecial.product.price)}
-                        </p>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => handleProductClick(currentDailySpecial.product)}
-                        disabled={!openNow}
-                        className="mt-4 inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        Adicionar ao carrinho
-                        <Plus className="h-4 w-4" />
-                      </button>
-                    </div>
-                  </div>
-                ) : mainMenuBanner ? (
-                  <div>
-                    <div className="relative overflow-hidden rounded-[1.5rem] bg-neutral-100 dark:bg-neutral-900">
-                      {mainMenuBanner.image_url ? (
-                        <img
-                          src={mainMenuBanner.image_url}
-                          alt={mainMenuBanner.title}
-                          className="h-72 w-full object-cover"
-                        />
-                      ) : (
-                        <div className="flex h-72 w-full items-center justify-center bg-[radial-gradient(circle_at_30%_20%,rgba(249,115,22,0.35),transparent_35%),linear-gradient(135deg,#171717,#404040)]">
-                          <Sparkles className="h-14 w-14 text-white/70" />
-                        </div>
-                      )}
-
-                      <div className="absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-neutral-950/80 to-transparent" />
-
-                      <div className="absolute left-4 top-4 rounded-full bg-orange-500 px-3 py-1 text-xs font-bold uppercase tracking-wide text-white shadow-lg shadow-orange-500/30">
-                        {mainMenuBanner.badge_text || "Promoção"}
-                      </div>
-                    </div>
-
-                    <div className="p-2 pt-4">
-                      <p className="text-xs font-semibold uppercase tracking-wide text-orange-600 dark:text-orange-400">
-                        Destaque da loja
-                      </p>
-
-                      <h2 className="mt-2 text-2xl font-semibold tracking-tight">
-                        {mainMenuBanner.title}
-                      </h2>
-
-                      {mainMenuBanner.description && (
-                        <p className="mt-2 line-clamp-3 text-sm leading-6 text-neutral-500 dark:text-neutral-400">
-                          {mainMenuBanner.description}
-                        </p>
-                      )}
-
-                      {mainMenuBanner.button_href && (
-                        <a
-                          href={mainMenuBanner.button_href}
-                          className="mt-4 inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600"
-                        >
-                          {mainMenuBanner.button_text || "Ver promoção"}
-                          <Sparkles className="h-4 w-4" />
-                        </a>
-                      )}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex min-h-96 flex-col items-center justify-center rounded-[1.5rem] bg-neutral-100 p-8 text-center dark:bg-neutral-900">
-                    <ShoppingBag className="h-12 w-12 text-orange-500" />
-                    <h2 className="mt-4 text-2xl font-bold tracking-tight">
-                      Monte seu pedido
-                    </h2>
-                    <p className="mt-2 text-sm leading-6 text-neutral-500 dark:text-neutral-400">
-                      Escolha produtos, personalize acréscimos e finalize pelo carrinho.
-                    </p>
-                  </div>
-                )}
+                <p className="mt-1 truncate text-sm text-neutral-500 dark:text-neutral-400">
+                  {[company.address, company.city, company.state]
+                    .filter(Boolean)
+                    .join(" • ") || "Cardápio digital"}
+                </p>
               </div>
+
+              <ChevronLeft className="h-5 w-5 rotate-180 text-neutral-400" />
+            </button>
+
+            <div className="mt-4 grid grid-cols-[1fr_auto] items-center gap-3 border-t border-neutral-100 pt-4 dark:border-neutral-800">
+              <button
+                type="button"
+                onClick={() => setInfoOpen(true)}
+                className="flex min-w-0 items-center gap-2 text-left"
+              >
+                <Star className="h-4 w-4 fill-neutral-950 text-neutral-950 dark:fill-neutral-50 dark:text-neutral-50" />
+                <span className="text-sm font-semibold">Informações</span>
+                <span className="truncate text-sm text-neutral-500 dark:text-neutral-400">
+                  • {getOpeningStatusText()}
+                </span>
+              </button>
+
+              <ChevronLeft className="h-5 w-5 rotate-180 text-neutral-400" />
+            </div>
+
+            <div
+              className={`mt-4 rounded-2xl px-4 py-3 text-center text-xs font-semibold ${
+                openNow
+                  ? "bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-400"
+                  : "bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400"
+              }`}
+            >
+              {openNow
+                ? `Aberto para pedidos${preparationTimeLabel ? ` • ${preparationTimeLabel}` : ""}`
+                : "Loja fechada no momento"}
             </div>
           </div>
         </div>
       </section>
 
       {createdOrderNumber && (
-        <div className="mx-auto mt-6 max-w-6xl px-4">
+        <div className="mx-auto mt-5 max-w-3xl px-4">
           <div className="rounded-3xl border border-green-200 bg-green-50 p-4 text-green-700 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-400">
             <div className="flex items-start gap-3">
               <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" />
@@ -1419,352 +1282,324 @@ export default function PublicMenuPage() {
         </div>
       )}
 
-      <section className="relative -mt-1 bg-neutral-100 pb-28 pt-6 dark:bg-neutral-950">
-        <div className="mx-auto w-full max-w-6xl px-4">
-          {company.public_message && (
-            <div className="mb-5 rounded-3xl border border-orange-200 bg-orange-50 p-4 dark:border-orange-500/20 dark:bg-orange-500/10">
-              <div className="flex items-start gap-3">
-                <Info className="mt-0.5 h-5 w-5 shrink-0 text-orange-600 dark:text-orange-400" />
+      <section className="mx-auto w-full max-w-3xl px-4 pb-28 pt-6">
+        {company.public_message && (
+          <div className="mb-5 rounded-3xl border border-neutral-200 bg-white p-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
+            <div className="flex items-start gap-3">
+              <Info className="mt-0.5 h-5 w-5 shrink-0 text-orange-500" />
 
-                <p className="text-sm leading-6 text-orange-700 dark:text-orange-300">
-                  {company.public_message}
-                </p>
-              </div>
+              <p className="text-sm leading-6 text-neutral-600 dark:text-neutral-300">
+                {company.public_message}
+              </p>
             </div>
-          )}
+          </div>
+        )}
 
-          {visibleMenuBanners.length > 0 && selectedCategory === "all" && !search && (
-            <div className="mb-5 -mx-1 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              <div className="flex gap-3 lg:grid lg:grid-cols-2">
-                {visibleMenuBanners.slice(0, 4).map((banner) => (
-                  <div
-                    key={banner.id}
-                    className="relative min-w-[86%] overflow-hidden rounded-[1.75rem] border border-orange-200 bg-white p-4 shadow-sm dark:border-orange-500/20 dark:bg-neutral-900 sm:min-w-[420px] lg:min-w-0"
-                  >
-                    <div className="absolute inset-0 bg-[radial-gradient(circle_at_15%_15%,rgba(249,115,22,0.16),transparent_34%)]" />
+        <div className="sticky top-0 z-30 -mx-4 border-b border-neutral-200/80 bg-[#f7f7f7]/95 px-4 py-3 backdrop-blur-xl dark:border-neutral-800/80 dark:bg-neutral-950/95">
+          <div className="flex items-center gap-2">
+            <div className="flex h-12 flex-1 items-center gap-3 rounded-2xl border border-neutral-200 bg-white px-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
+              <Search className="h-4 w-4 shrink-0 text-neutral-400" />
 
-                    <div className="relative grid gap-4 sm:grid-cols-[1fr_132px] sm:items-center">
-                      <div className="min-w-0">
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-50 px-3 py-1 text-[11px] font-bold uppercase tracking-wide text-orange-700 ring-1 ring-orange-100 dark:bg-orange-500/10 dark:text-orange-400 dark:ring-orange-500/20">
-                          <Sparkles className="h-3.5 w-3.5" />
-                          {banner.badge_text || "Promoção"}
-                        </span>
-
-                        <h3 className="mt-3 line-clamp-2 text-xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
-                          {banner.title}
-                        </h3>
-
-                        {banner.description && (
-                          <p className="mt-2 line-clamp-2 text-sm leading-6 text-neutral-500 dark:text-neutral-400">
-                            {banner.description}
-                          </p>
-                        )}
-
-                        {banner.button_href && (
-                          <a
-                            href={banner.button_href}
-                            className="mt-4 inline-flex h-10 items-center justify-center rounded-2xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600"
-                          >
-                            {banner.button_text || "Ver agora"}
-                          </a>
-                        )}
-                      </div>
-
-                      <div className="hidden h-32 overflow-hidden rounded-[1.25rem] bg-neutral-100 dark:bg-neutral-800 sm:block">
-                        {banner.image_url ? (
-                          <img
-                            src={banner.image_url}
-                            alt={banner.title}
-                            className="h-full w-full object-cover"
-                          />
-                        ) : (
-                          <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_30%_20%,rgba(249,115,22,0.35),transparent_35%),linear-gradient(135deg,#171717,#404040)]">
-                            <Sparkles className="h-8 w-8 text-white/70" />
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
+              <input
+                type="text"
+                placeholder="Buscar no cardápio"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="w-full bg-transparent text-sm outline-none placeholder:text-neutral-400"
+              />
             </div>
-          )}
 
-        <div className="sticky top-16 z-30 -mx-4 border-b border-neutral-200/70 bg-neutral-100/90 px-4 py-3 backdrop-blur-2xl dark:border-neutral-800/70 dark:bg-neutral-950/90">
-          <div className="mx-auto w-full max-w-6xl">
-            <div className="flex items-center gap-2">
-              <div className="flex h-11 flex-1 items-center gap-3 rounded-2xl border border-neutral-200 bg-white px-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
-                <Search className="h-4 w-4 shrink-0 text-neutral-400" />
+            <button
+              type="button"
+              onClick={() =>
+                setOrderType(orderType === "pickup" ? "delivery" : "pickup")
+              }
+              className="inline-flex h-12 shrink-0 items-center gap-2 rounded-2xl border border-neutral-200 bg-white px-3 text-sm font-semibold text-neutral-700 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300"
+              title="Alternar tipo de pedido"
+            >
+              {orderType === "delivery" ? (
+                <Truck className="h-4 w-4" />
+              ) : (
+                <ShoppingBag className="h-4 w-4" />
+              )}
+              <span className="hidden sm:inline">
+                {orderType === "delivery" ? "Delivery" : "Retirada"}
+              </span>
+            </button>
+          </div>
 
-                <input
-                  type="text"
-                  placeholder="Buscar produto..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  className="w-full bg-transparent text-sm outline-none placeholder:text-neutral-400"
-                />
-              </div>
-
+          <div className="-mx-4 mt-3 overflow-x-auto px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="flex w-max gap-2">
               <button
-                onClick={() => setInfoOpen(true)}
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-neutral-200 bg-white text-neutral-600 shadow-sm transition hover:bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800 sm:w-auto sm:px-4"
-                aria-label="Informações"
+                type="button"
+                onClick={() => setSelectedCategory("all")}
+                className={`shrink-0 rounded-full px-4 py-2 text-sm font-semibold transition ${
+                  selectedCategory === "all"
+                    ? "bg-neutral-950 text-white shadow-lg shadow-neutral-950/10 dark:bg-neutral-50 dark:text-neutral-950"
+                    : "bg-white text-neutral-600 ring-1 ring-neutral-200 hover:bg-neutral-50 dark:bg-neutral-900 dark:text-neutral-400 dark:ring-neutral-800"
+                }`}
               >
-                <Info className="h-4 w-4" />
-
-                <span className="ml-2 hidden text-sm font-semibold sm:inline">
-                  Informações
-                </span>
+                Todos
               </button>
-            </div>
 
-            <div className="-mx-4 mt-3 overflow-x-auto px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              <div className="flex w-max gap-2">
+              {categories.map((category) => (
                 <button
-                  onClick={() => setSelectedCategory("all")}
+                  key={category.id}
+                  type="button"
+                  onClick={() => setSelectedCategory(category.id)}
                   className={`shrink-0 rounded-full px-4 py-2 text-sm font-semibold transition ${
-                    selectedCategory === "all"
-                      ? "bg-orange-500 text-white shadow-lg shadow-orange-500/20"
-                      : "bg-white text-neutral-600 ring-1 ring-neutral-200 hover:bg-neutral-50 dark:bg-neutral-900 dark:text-neutral-400 dark:ring-neutral-800 dark:hover:bg-neutral-800"
+                    selectedCategory === category.id
+                      ? "bg-neutral-950 text-white shadow-lg shadow-neutral-950/10 dark:bg-neutral-50 dark:text-neutral-950"
+                      : "bg-white text-neutral-600 ring-1 ring-neutral-200 hover:bg-neutral-50 dark:bg-neutral-900 dark:text-neutral-400 dark:ring-neutral-800"
                   }`}
                 >
-                  Todos
+                  {category.name}
                 </button>
-
-                {categories.map((category) => (
-                  <button
-                    key={category.id}
-                    onClick={() => setSelectedCategory(category.id)}
-                    className={`shrink-0 rounded-full px-4 py-2 text-sm font-semibold transition ${
-                      selectedCategory === category.id
-                        ? "bg-orange-500 text-white shadow-lg shadow-orange-500/20"
-                        : "bg-white text-neutral-600 ring-1 ring-neutral-200 hover:bg-neutral-50 dark:bg-neutral-900 dark:text-neutral-400 dark:ring-neutral-800 dark:hover:bg-neutral-800"
-                    }`}
-                  >
-                    {category.name}
-                  </button>
-                ))}
-              </div>
+              ))}
             </div>
           </div>
         </div>
 
-          {currentDailySpecial && selectedCategory === "all" && !search && (
-            <div className="mt-7 overflow-hidden rounded-[2rem] border border-orange-200 bg-gradient-to-br from-orange-500 to-orange-600 p-1 shadow-xl shadow-orange-500/20 dark:border-orange-500/20">
-              <div className="rounded-[1.75rem] bg-white/95 p-5 dark:bg-neutral-950/95">
-                <div className="grid gap-5 lg:grid-cols-[1.15fr_0.85fr] lg:items-center">
-                  <div>
-                    <div className="inline-flex items-center gap-2 rounded-full bg-orange-50 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-orange-700 ring-1 ring-orange-100 dark:bg-orange-500/10 dark:text-orange-300 dark:ring-orange-500/20">
-                      <Sparkles className="h-4 w-4" />
-                      {currentDailySpecial.title || "Prato do Dia"}
-                    </div>
-
-                    <h2 className="mt-4 text-3xl font-semibold tracking-tight text-neutral-950 dark:text-neutral-50">
-                      {currentDailySpecial.product.name}
-                    </h2>
-
-                    <p className="mt-2 text-sm font-medium text-orange-600 dark:text-orange-400">
-                      Especial de {currentDailySpecial.dayLabel}
-                    </p>
-
-                    <p className="mt-3 max-w-2xl text-sm leading-6 text-neutral-600 dark:text-neutral-300">
-                      {currentDailySpecial.description ||
-                        currentDailySpecial.product.description ||
-                        "Produto destacado automaticamente no cardápio de hoje."}
-                    </p>
-
-                    <div className="mt-5 flex flex-wrap items-center gap-3">
-                      <span className="text-2xl font-semibold text-orange-600 dark:text-orange-400">
-                        {formatMoney(currentDailySpecial.product.price)}
-                      </span>
-
-                      {getProductOptionGroups(currentDailySpecial.product.id).length > 0 && (
-                        <span className="rounded-full bg-neutral-100 px-3 py-1 text-xs font-semibold text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
-                          Personalizável
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="overflow-hidden rounded-[1.5rem] bg-neutral-100 dark:bg-neutral-900">
-                    {currentDailySpecial.product.image_url ? (
+        {visibleMenuBanners.length > 0 &&
+          selectedCategory === "all" &&
+          !search && (
+            <div className="mt-5 -mx-4 overflow-x-auto px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <div className="flex gap-3">
+                {visibleMenuBanners.slice(0, 4).map((banner) => (
+                  <div
+                    key={banner.id}
+                    className="relative min-w-[86%] overflow-hidden rounded-3xl bg-neutral-950 shadow-sm sm:min-w-[420px]"
+                  >
+                    {banner.image_url ? (
                       <img
-                        src={currentDailySpecial.product.image_url}
-                        alt={currentDailySpecial.product.name}
-                        className="h-64 w-full object-cover"
+                        src={banner.image_url}
+                        alt={banner.title}
+                        className="absolute inset-0 h-full w-full object-cover opacity-80"
                       />
                     ) : (
-                      <div className="flex h-64 w-full items-center justify-center bg-[radial-gradient(circle_at_30%_20%,rgba(249,115,22,0.35),transparent_35%),linear-gradient(135deg,#171717,#404040)]">
-                        <ShoppingBag className="h-14 w-14 text-white/70" />
-                      </div>
+                      <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_20%,rgba(249,115,22,0.55),transparent_35%),linear-gradient(135deg,#171717,#404040)]" />
                     )}
-                  </div>
-                </div>
 
-                <button
-                  type="button"
-                  onClick={() => handleProductClick(currentDailySpecial.product)}
-                  disabled={!openNow}
-                  className="mt-5 inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
-                >
-                  {openNow ? "Adicionar prato do dia" : "Loja fechada"}
-                  <ShoppingBag className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-          )}
+                    <div className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/45 to-black/10" />
 
-          {featuredProducts.length > 0 &&
-            selectedCategory === "all" &&
-            !search && (
-              <div className="mt-7">
-                <div className="mb-4 flex items-end justify-between gap-4">
-                  <div>
-                    <p className="text-sm font-semibold text-orange-600 dark:text-orange-400">
-                      Recomendados
-                    </p>
+                    <div className="relative min-h-36 p-5 text-white">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-3 py-1 text-[11px] font-bold uppercase tracking-wide backdrop-blur">
+                        <Sparkles className="h-3.5 w-3.5" />
+                        {banner.badge_text || "Promoção"}
+                      </span>
 
-                    <h2 className="mt-1 text-2xl font-semibold tracking-tight">
-                      Destaques do cardápio
-                    </h2>
-                  </div>
-
-                  <span className="hidden rounded-full bg-white px-4 py-2 text-xs font-semibold text-neutral-500 ring-1 ring-neutral-200 dark:bg-neutral-900 dark:ring-neutral-800 sm:inline-flex">
-                    {featuredProducts.length} opções
-                  </span>
-                </div>
-
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                  {featuredProducts.map((product, index) => (
-                    <FeaturedProductCard
-                      key={product.id}
-                      product={product}
-                      index={index}
-                      onAdd={() => handleProductClick(product)}
-                      formatMoney={formatMoney}
-                      disabled={!openNow}
-                      hasOptions={getProductOptionGroups(product.id).length > 0}
-                    />
-                  ))}
-                </div>
-              </div>
-            )}
-
-          <div className="mt-10">
-            <div className="mb-4 flex items-end justify-between gap-4">
-              <div>
-                <p className="text-sm font-semibold text-orange-600 dark:text-orange-400">
-                  Produtos
-                </p>
-
-                <h2 className="mt-1 text-2xl font-semibold tracking-tight">
-                  Faça seu pedido
-                </h2>
-              </div>
-
-              <span className="rounded-full bg-white px-4 py-2 text-xs font-semibold text-neutral-500 ring-1 ring-neutral-200 dark:bg-neutral-900 dark:ring-neutral-800">
-                {filteredProducts.length} produto(s)
-              </span>
-            </div>
-
-            {!openNow && (
-              <div className="mb-5 overflow-hidden rounded-[1.75rem] border border-red-200 bg-red-50 dark:border-red-500/20 dark:bg-red-500/10">
-                <div className="flex items-start gap-3 p-4">
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-red-100 text-red-600 dark:bg-red-500/15 dark:text-red-400">
-                    <Clock className="h-5 w-5" />
-                  </div>
-
-                  <div>
-                    <p className="text-sm font-bold text-red-700 dark:text-red-400">
-                      Loja fechada para pedidos agora
-                    </p>
-
-                    <p className="mt-1 text-sm leading-6 text-red-700/80 dark:text-red-300">
-                      Você ainda pode consultar o cardápio. Os botões de compra serão liberados quando a loja abrir.
-                    </p>
-
-                    {company.opening_time && company.closing_time && (
-                      <p className="mt-2 text-xs font-semibold text-red-700 dark:text-red-300">
-                        Horário: {formatMenuTime(company.opening_time)} às {formatMenuTime(company.closing_time)}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {filteredProducts.length === 0 ? (
-              <div className="rounded-3xl border border-dashed border-neutral-300 bg-white p-8 text-center dark:border-neutral-800 dark:bg-neutral-900">
-                <Search className="mx-auto h-8 w-8 text-neutral-400" />
-
-                <h3 className="mt-3 font-semibold">
-                  Nenhum produto encontrado
-                </h3>
-
-                <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
-                  Tente buscar por outro nome ou selecione outra categoria.
-                </p>
-              </div>
-            ) : selectedCategory === "all" && !search ? (
-              <div className="space-y-8">
-                {groupedProducts.map((group) => (
-                  <div key={group.category.id}>
-                    <div className="mb-3 flex items-center gap-2">
-                      <h3 className="text-lg font-semibold">
-                        {group.category.name}
+                      <h3 className="mt-3 line-clamp-2 max-w-[70%] text-xl font-semibold tracking-tight">
+                        {banner.title}
                       </h3>
 
-                      <span className="rounded-full bg-orange-50 px-3 py-1 text-xs font-semibold text-orange-700 dark:bg-orange-500/10 dark:text-orange-400">
-                        {group.products.length}
-                      </span>
-                    </div>
+                      {banner.description && (
+                        <p className="mt-1 line-clamp-2 max-w-[72%] text-sm leading-5 text-white/80">
+                          {banner.description}
+                        </p>
+                      )}
 
-                    <div className="grid gap-4 md:grid-cols-2">
-                      {group.products.map((product) => (
-                        <ProductCard
-                          key={product.id}
-                          product={product}
-                          onAdd={() => handleProductClick(product)}
-                          formatMoney={formatMoney}
-                          getCategoryName={getCategoryName}
-                          disabled={!openNow}
-                          hasOptions={getProductOptionGroups(product.id).length > 0}
-                        />
-                      ))}
+                      {banner.button_href && (
+                        <a
+                          href={banner.button_href}
+                          className="mt-4 inline-flex h-9 items-center justify-center rounded-full bg-white px-4 text-xs font-bold text-neutral-950"
+                        >
+                          {banner.button_text || "Ver agora"}
+                        </a>
+                      )}
                     </div>
                   </div>
                 ))}
               </div>
-            ) : (
-              <div className="grid gap-4 md:grid-cols-2">
-                {filteredProducts.map((product) => (
-                  <ProductCard
+            </div>
+          )}
+
+        {!openNow && (
+          <div className="mt-5 rounded-3xl border border-red-200 bg-red-50 p-4 dark:border-red-500/20 dark:bg-red-500/10">
+            <div className="flex items-start gap-3">
+              <Clock className="mt-0.5 h-5 w-5 shrink-0 text-red-600 dark:text-red-400" />
+
+              <div>
+                <p className="text-sm font-bold text-red-700 dark:text-red-400">
+                  Loja fechada para pedidos agora
+                </p>
+
+                <p className="mt-1 text-sm leading-6 text-red-700/80 dark:text-red-300">
+                  Você ainda pode consultar o cardápio. Os botões de compra
+                  serão liberados quando a loja abrir.
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {currentDailySpecial && selectedCategory === "all" && !search && (
+          <div className="mt-7">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h2 className="text-xl font-semibold tracking-tight">
+                Prato do dia
+              </h2>
+              <span className="rounded-full bg-orange-50 px-3 py-1 text-xs font-bold text-orange-700 dark:bg-orange-500/10 dark:text-orange-400">
+                {currentDailySpecial.dayLabel}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => handleProductClick(currentDailySpecial.product)}
+              disabled={!openNow}
+              className="group grid w-full grid-cols-[112px_1fr] gap-4 rounded-3xl border border-orange-200 bg-white p-3 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg disabled:cursor-not-allowed disabled:opacity-60 dark:border-orange-500/20 dark:bg-neutral-900"
+            >
+              <div className="relative h-28 overflow-hidden rounded-2xl bg-neutral-200 dark:bg-neutral-800">
+                {currentDailySpecial.product.image_url ? (
+                  <img
+                    src={currentDailySpecial.product.image_url}
+                    alt={currentDailySpecial.product.name}
+                    className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_30%_20%,rgba(249,115,22,0.35),transparent_35%),linear-gradient(135deg,#171717,#404040)]">
+                    <ShoppingBag className="h-8 w-8 text-white/70" />
+                  </div>
+                )}
+
+                <span className="absolute left-2 top-2 rounded-full bg-orange-500 px-2 py-1 text-[10px] font-bold uppercase text-white">
+                  Hoje
+                </span>
+              </div>
+
+              <div className="min-w-0 py-1">
+                <p className="text-xs font-semibold text-orange-600 dark:text-orange-400">
+                  {currentDailySpecial.title || "Especial do dia"}
+                </p>
+
+                <h3 className="mt-1 line-clamp-1 font-semibold tracking-tight">
+                  {currentDailySpecial.product.name}
+                </h3>
+
+                <p className="mt-1 line-clamp-2 text-sm leading-5 text-neutral-500 dark:text-neutral-400">
+                  {currentDailySpecial.description ||
+                    currentDailySpecial.product.description ||
+                    "Produto destacado automaticamente para hoje."}
+                </p>
+
+                <p className="mt-2 font-semibold text-neutral-950 dark:text-neutral-50">
+                  {formatMoney(currentDailySpecial.product.price)}
+                </p>
+              </div>
+            </button>
+          </div>
+        )}
+
+        {featuredProducts.length > 0 &&
+          selectedCategory === "all" &&
+          !search && (
+            <div className="mt-7">
+              <h2 className="mb-3 text-xl font-semibold tracking-tight">
+                Destaques
+              </h2>
+
+              <div className="grid grid-cols-3 gap-3">
+                {featuredProducts.map((product, index) => (
+                  <FeaturedProductCard
                     key={product.id}
                     product={product}
+                    index={index}
                     onAdd={() => handleProductClick(product)}
                     formatMoney={formatMoney}
-                    getCategoryName={getCategoryName}
                     disabled={!openNow}
                     hasOptions={getProductOptionGroups(product.id).length > 0}
                   />
                 ))}
               </div>
-            )}
+            </div>
+          )}
+
+        <div className="mt-8">
+          <div className="mb-4 flex items-end justify-between gap-4">
+            <div>
+              <h2 className="text-xl font-semibold tracking-tight">
+                {selectedCategory === "all" && !search
+                  ? "Cardápio"
+                  : "Resultados"}
+              </h2>
+              <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
+                {filteredProducts.length} produto(s) encontrado(s)
+              </p>
+            </div>
           </div>
+
+          {filteredProducts.length === 0 ? (
+            <div className="rounded-3xl border border-dashed border-neutral-300 bg-white p-8 text-center dark:border-neutral-800 dark:bg-neutral-900">
+              <Search className="mx-auto h-8 w-8 text-neutral-400" />
+
+              <h3 className="mt-3 font-semibold">Nenhum produto encontrado</h3>
+
+              <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
+                Tente buscar por outro nome ou selecione outra categoria.
+              </p>
+            </div>
+          ) : selectedCategory === "all" && !search ? (
+            <div className="space-y-8">
+              {groupedProducts.map((group) => (
+                <div key={group.category.id}>
+                  <div className="mb-3 flex items-center gap-2">
+                    <h3 className="text-lg font-semibold">
+                      {group.category.name}
+                    </h3>
+                    <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-neutral-500 ring-1 ring-neutral-200 dark:bg-neutral-900 dark:ring-neutral-800">
+                      {group.products.length}
+                    </span>
+                  </div>
+
+                  <div className="space-y-3">
+                    {group.products.map((product) => (
+                      <ProductCard
+                        key={product.id}
+                        product={product}
+                        onAdd={() => handleProductClick(product)}
+                        formatMoney={formatMoney}
+                        getCategoryName={getCategoryName}
+                        disabled={!openNow}
+                        hasOptions={
+                          getProductOptionGroups(product.id).length > 0
+                        }
+                      />
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {filteredProducts.map((product) => (
+                <ProductCard
+                  key={product.id}
+                  product={product}
+                  onAdd={() => handleProductClick(product)}
+                  formatMoney={formatMoney}
+                  getCategoryName={getCategoryName}
+                  disabled={!openNow}
+                  hasOptions={getProductOptionGroups(product.id).length > 0}
+                />
+              ))}
+            </div>
+          )}
         </div>
       </section>
 
       {cartItemsCount > 0 && (
         <button
           onClick={() => setCartOpen(true)}
-          className="fixed inset-x-4 bottom-4 z-40 mx-auto flex h-14 max-w-xl items-center justify-between rounded-[1.25rem] bg-orange-500 px-5 text-white shadow-2xl shadow-orange-500/30 ring-1 ring-orange-300/30 transition hover:-translate-y-0.5 hover:bg-orange-600 sm:bottom-6"
+          className="fixed inset-x-4 bottom-4 z-40 mx-auto flex h-14 max-w-xl items-center justify-between rounded-2xl bg-neutral-950 px-5 text-white shadow-2xl shadow-neutral-950/25 ring-1 ring-neutral-800 transition hover:-translate-y-0.5 dark:bg-orange-500 dark:ring-orange-400/30 sm:bottom-6"
         >
           <span className="flex items-center gap-2 text-sm font-semibold">
             <ShoppingBag className="h-4 w-4" />
-            {cartItemsCount} item(ns)
+            Ver carrinho
           </span>
 
-          <span className="text-sm font-semibold">{formatMoney(cartTotal)}</span>
+          <span className="text-sm font-semibold">
+            {cartItemsCount} item(ns) • {formatMoney(cartTotal)}
+          </span>
         </button>
       )}
 
@@ -1824,7 +1659,7 @@ export default function PublicMenuPage() {
                 <div className="mt-5 space-y-4">
                   {selectedProductGroups.map((group) => {
                     const currentGroupOptions = selectedOptions.filter(
-                      (option) => option.groupId === group.id
+                      (option) => option.groupId === group.id,
                     );
                     const minSelect = Number(group.min_select || 0);
                     const maxSelect = Number(group.max_select || 1);
@@ -1846,7 +1681,8 @@ export default function PublicMenuPage() {
                           </div>
 
                           <span className="shrink-0 rounded-full bg-white px-3 py-1 text-xs font-semibold text-neutral-500 ring-1 ring-neutral-200 dark:bg-neutral-950 dark:ring-neutral-800">
-                            {minSelect > 0 ? `mín. ${minSelect}` : "opcional"} • máx. {maxSelect}
+                            {minSelect > 0 ? `mín. ${minSelect}` : "opcional"} •
+                            máx. {maxSelect}
                           </span>
                         </div>
 
@@ -1854,7 +1690,7 @@ export default function PublicMenuPage() {
                           {(group.product_option_items || []).map((option) => {
                             const isSelected = currentGroupOptions.some(
                               (selectedOption) =>
-                                selectedOption.optionItemId === option.id
+                                selectedOption.optionItemId === option.id,
                             );
 
                             return (
@@ -1926,7 +1762,7 @@ export default function PublicMenuPage() {
                       type="button"
                       onClick={() =>
                         setSelectedProductQuantity((currentValue) =>
-                          Math.max(currentValue - 1, 1)
+                          Math.max(currentValue - 1, 1),
                         )
                       }
                       className="flex h-10 w-10 items-center justify-center rounded-2xl border border-neutral-300 transition hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-800"
@@ -1941,8 +1777,8 @@ export default function PublicMenuPage() {
                     <button
                       type="button"
                       onClick={() =>
-                        setSelectedProductQuantity((currentValue) =>
-                          currentValue + 1
+                        setSelectedProductQuantity(
+                          (currentValue) => currentValue + 1,
                         )
                       }
                       className="flex h-10 w-10 items-center justify-center rounded-2xl border border-neutral-300 transition hover:bg-neutral-100 dark:border-neutral-700 dark:hover:bg-neutral-800"
@@ -2217,7 +2053,8 @@ export default function PublicMenuPage() {
                         : "text-green-700 dark:text-green-400"
                     }`}
                   >
-                    Pedido mínimo para retirada: {formatMoney(pickupMinimumOrder)}
+                    Pedido mínimo para retirada:{" "}
+                    {formatMoney(pickupMinimumOrder)}
                   </p>
 
                   {pickupMinimumMissing ? (
@@ -2376,7 +2213,8 @@ export default function PublicMenuPage() {
                               <p>
                                 Distância aproximada:{" "}
                                 <strong>
-                                  {deliveryDistanceKm.toLocaleString("pt-BR")} km
+                                  {deliveryDistanceKm.toLocaleString("pt-BR")}{" "}
+                                  km
                                 </strong>
                               </p>
                             )}
@@ -2634,9 +2472,9 @@ function FeaturedProductCard({
       type="button"
       onClick={onAdd}
       disabled={disabled}
-      className="group overflow-hidden rounded-[1.75rem] border border-neutral-200 bg-white text-left shadow-sm transition hover:-translate-y-1 hover:border-orange-200 hover:shadow-xl hover:shadow-orange-500/10 disabled:cursor-not-allowed disabled:opacity-60 dark:border-neutral-800 dark:bg-neutral-900 dark:hover:border-orange-500/20"
+      className="group min-w-0 text-left disabled:cursor-not-allowed disabled:opacity-60"
     >
-      <div className="relative h-44 overflow-hidden bg-neutral-200 dark:bg-neutral-800">
+      <div className="relative aspect-square overflow-hidden rounded-2xl bg-neutral-200 shadow-sm transition group-hover:-translate-y-0.5 group-hover:shadow-lg dark:bg-neutral-800">
         {product.image_url ? (
           <img
             src={product.image_url}
@@ -2645,51 +2483,37 @@ function FeaturedProductCard({
           />
         ) : (
           <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_30%_20%,rgba(249,115,22,0.35),transparent_35%),linear-gradient(135deg,#171717,#404040)]">
-            <ShoppingBag className="h-10 w-10 text-white/70" />
+            <ShoppingBag className="h-8 w-8 text-white/70" />
           </div>
         )}
 
-        <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-neutral-950/75 to-transparent" />
+        <div className="absolute inset-x-0 top-0 h-14 bg-gradient-to-b from-black/50 to-transparent" />
 
-        <div className="absolute left-3 top-3 rounded-full bg-white/95 px-3 py-1 text-xs font-bold text-orange-600 shadow-sm backdrop-blur">
-          {index === 0 ? "Mais pedido" : "Destaque"}
-        </div>
-
-        {hasOptions && (
-          <div className="absolute bottom-3 left-3 rounded-full bg-orange-500 px-3 py-1 text-xs font-semibold text-white shadow-lg shadow-orange-500/20">
-            Personalizável
-          </div>
-        )}
+        <span className="absolute left-2 top-2 rounded-full bg-black/70 px-2 py-1 text-[9px] font-bold uppercase text-white backdrop-blur">
+          {index === 0 ? "Mais pedido" : hasOptions ? "Monte" : "Destaque"}
+        </span>
       </div>
 
-      <div className="p-4">
-        <h3 className="line-clamp-1 font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
-          {product.name}
-        </h3>
+      <div className="mt-2 min-w-0">
+        <p className="text-sm font-semibold text-neutral-950 dark:text-neutral-50">
+          {formatMoney(product.price)}
+        </p>
 
-        {product.description && (
-          <p className="mt-1 line-clamp-2 text-sm leading-6 text-neutral-500 dark:text-neutral-400">
-            {product.description}
+        {product.old_price && product.old_price > product.price && (
+          <p className="text-[11px] text-neutral-400 line-through">
+            {formatMoney(product.old_price)}
           </p>
         )}
 
-        <div className="mt-4 flex items-center justify-between gap-3">
-          <div>
-            {product.old_price && product.old_price > product.price && (
-              <p className="text-xs text-neutral-400 line-through">
-                {formatMoney(product.old_price)}
-              </p>
-            )}
+        {hasOptions && (
+          <p className="mt-0.5 text-[11px] font-semibold text-purple-600 dark:text-purple-400">
+            Personalizável
+          </p>
+        )}
 
-            <p className="text-xl font-semibold text-orange-600 dark:text-orange-400">
-              {formatMoney(product.price)}
-            </p>
-          </div>
-
-          <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-orange-500 text-white shadow-lg shadow-orange-500/20 transition group-hover:bg-orange-600">
-            <Plus className="h-5 w-5" />
-          </span>
-        </div>
+        <h3 className="mt-1 line-clamp-2 text-sm leading-5 text-neutral-700 dark:text-neutral-300">
+          {product.name}
+        </h3>
       </div>
     </button>
   );
@@ -2715,9 +2539,47 @@ function ProductCard({
       type="button"
       onClick={onAdd}
       disabled={disabled}
-      className="group grid grid-cols-[104px_1fr] gap-4 rounded-[1.75rem] border border-neutral-200 bg-white p-3 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-orange-200 hover:shadow-lg hover:shadow-orange-500/10 disabled:cursor-not-allowed disabled:opacity-60 dark:border-neutral-800 dark:bg-neutral-900 dark:hover:border-orange-500/20 sm:grid-cols-[132px_1fr]"
+      className="group grid w-full grid-cols-[1fr_112px] gap-4 rounded-3xl border border-neutral-200 bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg disabled:cursor-not-allowed disabled:opacity-60 dark:border-neutral-800 dark:bg-neutral-900 sm:grid-cols-[1fr_132px]"
     >
-      <div className="relative h-28 overflow-hidden rounded-[1.35rem] bg-neutral-200 dark:bg-neutral-800 sm:h-32">
+      <div className="flex min-w-0 flex-col">
+        <div className="min-w-0">
+          <p className="text-xs font-semibold text-neutral-400">
+            {getCategoryName(product)}
+          </p>
+
+          <h3 className="mt-1 line-clamp-2 font-semibold leading-5 tracking-tight text-neutral-950 dark:text-neutral-50">
+            {product.name}
+          </h3>
+
+          {product.description && (
+            <p className="mt-2 line-clamp-2 text-sm leading-5 text-neutral-500 dark:text-neutral-400">
+              {product.description}
+            </p>
+          )}
+        </div>
+
+        <div className="mt-auto pt-3">
+          {product.old_price && product.old_price > product.price && (
+            <p className="text-xs text-neutral-400 line-through">
+              {formatMoney(product.old_price)}
+            </p>
+          )}
+
+          <div className="flex items-center gap-2">
+            <p className="text-base font-semibold text-neutral-950 dark:text-neutral-50">
+              {formatMoney(product.price)}
+            </p>
+
+            {hasOptions && (
+              <span className="rounded-full bg-purple-50 px-2 py-0.5 text-[10px] font-bold text-purple-700 dark:bg-purple-500/10 dark:text-purple-400">
+                Acréscimos
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="relative h-28 overflow-hidden rounded-2xl bg-neutral-200 dark:bg-neutral-800 sm:h-32">
         {product.image_url ? (
           <img
             src={product.image_url}
@@ -2730,57 +2592,9 @@ function ProductCard({
           </div>
         )}
 
-        {hasOptions && (
-          <span className="absolute bottom-2 left-2 rounded-full bg-neutral-950/80 px-2.5 py-1 text-[10px] font-semibold text-white backdrop-blur">
-            Acréscimos
-          </span>
-        )}
-      </div>
-
-      <div className="flex min-w-0 flex-col">
-        <div className="min-w-0">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-xs font-semibold text-orange-600 dark:text-orange-400">
-                {getCategoryName(product)}
-              </p>
-
-              <h3 className="mt-1 line-clamp-1 font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
-                {product.name}
-              </h3>
-            </div>
-
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-neutral-950 text-white transition group-hover:bg-orange-500 dark:bg-orange-500 dark:group-hover:bg-orange-600">
-              <Plus className="h-4 w-4" />
-            </span>
-          </div>
-
-          {product.description && (
-            <p className="mt-2 line-clamp-2 text-sm leading-6 text-neutral-500 dark:text-neutral-400">
-              {product.description}
-            </p>
-          )}
-        </div>
-
-        <div className="mt-auto flex items-end justify-between gap-3 pt-3">
-          <div>
-            {product.old_price && product.old_price > product.price && (
-              <p className="text-xs text-neutral-400 line-through">
-                {formatMoney(product.old_price)}
-              </p>
-            )}
-
-            <p className="text-lg font-bold text-orange-600 dark:text-orange-400">
-              {formatMoney(product.price)}
-            </p>
-          </div>
-
-          {hasOptions && (
-            <span className="hidden rounded-full bg-orange-50 px-3 py-1 text-[11px] font-semibold text-orange-700 ring-1 ring-orange-100 dark:bg-orange-500/10 dark:text-orange-400 dark:ring-orange-500/20 sm:inline-flex">
-              Personalizar
-            </span>
-          )}
-        </div>
+        <span className="absolute bottom-2 right-2 flex h-8 w-8 items-center justify-center rounded-full bg-white text-neutral-950 shadow-lg transition group-hover:bg-orange-500 group-hover:text-white dark:bg-neutral-950 dark:text-neutral-50">
+          <Plus className="h-4 w-4" />
+        </span>
       </div>
     </button>
   );

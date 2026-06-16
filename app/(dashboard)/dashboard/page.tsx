@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   BarChart3,
   CheckCircle2,
@@ -95,8 +95,109 @@ type BestSellingProduct = {
   total: number;
 };
 
+function getTodayStartDate() {
+  const date = new Date();
+  date.setHours(0, 0, 0, 0);
+
+  return date.toISOString();
+}
+
+function getTodayEndDate() {
+  const date = new Date();
+  date.setHours(23, 59, 59, 999);
+
+  return date.toISOString();
+}
+
+function getTableNumber(order: Order) {
+  if (!order.tables) return "Sem mesa";
+
+  if (Array.isArray(order.tables)) {
+    return order.tables[0]?.number || "Sem mesa";
+  }
+
+  return order.tables.number || "Sem mesa";
+}
+
+function getOrderTitle(order: Order) {
+  if (order.order_type === "counter") {
+    return "Venda balcão / PDV";
+  }
+
+  if (order.order_type === "delivery") {
+    return "Pedido delivery";
+  }
+
+  if (order.order_type === "whatsapp") {
+    return "Pedido WhatsApp";
+  }
+
+  return `Mesa ${getTableNumber(order)}`;
+}
+
+function getPayments(order: Order): Payment[] {
+  if (!order.payments) return [];
+
+  if (Array.isArray(order.payments)) {
+    return order.payments;
+  }
+
+  return [order.payments];
+}
+
+function getPaymentMethodLabel(method: string | null | undefined) {
+  if (!method) return "Pendente";
+
+  const methods: Record<string, string> = {
+    pix: "Pix",
+    money: "Dinheiro",
+    debit_card: "Débito",
+    credit_card: "Crédito",
+  };
+
+  return methods[method] || method;
+}
+
+function getPaymentSummaryLabel(order: Order) {
+  const payments = getPayments(order);
+
+  if (payments.length === 0) return "Pendente";
+
+  if (payments.length === 1) {
+    return getPaymentMethodLabel(payments[0].payment_method);
+  }
+
+  return "Múltiplos pagamentos";
+}
+
+function getOrderPaymentTotal(order: Order) {
+  return getPayments(order).reduce((acc, payment) => {
+    return acc + Number(payment.amount);
+  }, 0);
+}
+
+function getOrderFromItem(item: OrderItem) {
+  if (!item.orders) return null;
+
+  if (Array.isArray(item.orders)) {
+    return item.orders[0] || null;
+  }
+
+  return item.orders;
+}
+
+function getProductFromItem(item: OrderItem) {
+  if (!item.products) return null;
+
+  if (Array.isArray(item.products)) {
+    return item.products[0] || null;
+  }
+
+  return item.products;
+}
+
 export default function DashboardPage() {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
 
   const [ordersToday, setOrdersToday] = useState<Order[]>([]);
   const [tables, setTables] = useState<Table[]>([]);
@@ -108,19 +209,7 @@ export default function DashboardPage() {
 
   const [loading, setLoading] = useState(true);
 
-  function getTodayStartDate() {
-    const date = new Date();
-    date.setHours(0, 0, 0, 0);
-    return date.toISOString();
-  }
-
-  function getTodayEndDate() {
-    const date = new Date();
-    date.setHours(23, 59, 59, 999);
-    return date.toISOString();
-  }
-
-  async function getCompanyId() {
+  const getCompanyId = useCallback(async () => {
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -139,144 +228,163 @@ export default function DashboardPage() {
     }
 
     return data?.[0]?.company_id || null;
-  }
+  }, [supabase]);
 
-  async function getOrdersToday(companyId: string) {
-    const { data, error } = await supabase
-      .from("orders")
-      .select(`
-        id,
-        total,
-        status,
-        created_at,
-        order_type,
-        tables:table_id (
-          number
-        ),
-        payments (
-          payment_method,
-          amount
-        )
-      `)
-      .eq("company_id", companyId)
-      .eq("status", "closed")
-      .gte("created_at", getTodayStartDate())
-      .lte("created_at", getTodayEndDate())
-      .order("created_at", { ascending: false })
-      .limit(5);
-
-    if (error) {
-      toast.error(error.message);
-      return [];
-    }
-
-    return data || [];
-  }
-
-  async function getTables(companyId: string) {
-    const { data, error } = await supabase
-      .from("tables")
-      .select("id, status")
-      .eq("company_id", companyId)
-      .eq("active", true);
-
-    if (error) {
-      toast.error(error.message);
-      return [];
-    }
-
-    return data || [];
-  }
-
-  async function getProducts(companyId: string) {
-    const { data, error } = await supabase
-      .from("products")
-      .select("id")
-      .eq("company_id", companyId)
-      .eq("active", true);
-
-    if (error) {
-      toast.error(error.message);
-      return [];
-    }
-
-    return data || [];
-  }
-
-  async function getOpenCashRegister(companyId: string) {
-    const { data, error } = await supabase
-      .from("cash_registers")
-      .select("id, status, opening_balance, opened_at")
-      .eq("company_id", companyId)
-      .eq("status", "open")
-      .order("opened_at", { ascending: false })
-      .limit(1);
-
-    if (error) {
-      toast.error(error.message);
-      return null;
-    }
-
-    return data?.[0] || null;
-  }
-
-  async function getBestSellingProducts(companyId: string) {
-    const { data, error } = await supabase
-      .from("order_items")
-      .select(`
-        id,
-        quantity,
-        price,
-        canceled,
-        orders:order_id (
-          company_id,
-          status,
-          created_at
-        ),
-        products:product_id (
+  const getOrdersToday = useCallback(
+    async (companyId: string) => {
+      const { data, error } = await supabase
+        .from("orders")
+        .select(
+          `
           id,
-          name
+          total,
+          status,
+          created_at,
+          order_type,
+          tables:table_id (
+            number
+          ),
+          payments (
+            payment_method,
+            amount
+          )
+        `
         )
-      `)
-      .gte("created_at", getTodayStartDate())
-      .lte("created_at", getTodayEndDate());
+        .eq("company_id", companyId)
+        .eq("status", "closed")
+        .gte("created_at", getTodayStartDate())
+        .lte("created_at", getTodayEndDate())
+        .order("created_at", { ascending: false })
+        .limit(5);
 
-    if (error) {
-      toast.error(error.message);
-      return [];
-    }
-
-    const groupedProducts: Record<string, BestSellingProduct> = {};
-
-    (data || []).forEach((item) => {
-      const order = getOrderFromItem(item);
-      const product = getProductFromItem(item);
-
-      if (!order || !product) return;
-      if (order.company_id !== companyId) return;
-      if (order.status !== "closed") return;
-      if (item.canceled) return;
-
-      if (!groupedProducts[product.id]) {
-        groupedProducts[product.id] = {
-          id: product.id,
-          name: product.name,
-          quantity: 0,
-          total: 0,
-        };
+      if (error) {
+        toast.error(error.message);
+        return [];
       }
 
-      groupedProducts[product.id].quantity += Number(item.quantity);
-      groupedProducts[product.id].total +=
-        Number(item.quantity) * Number(item.price);
-    });
+      return (data || []) as Order[];
+    },
+    [supabase]
+  );
 
-    return Object.values(groupedProducts)
-      .sort((a, b) => b.quantity - a.quantity)
-      .slice(0, 5);
-  }
+  const getTables = useCallback(
+    async (companyId: string) => {
+      const { data, error } = await supabase
+        .from("tables")
+        .select("id, status")
+        .eq("company_id", companyId)
+        .eq("active", true);
 
-  async function loadDashboard() {
+      if (error) {
+        toast.error(error.message);
+        return [];
+      }
+
+      return (data || []) as Table[];
+    },
+    [supabase]
+  );
+
+  const getProducts = useCallback(
+    async (companyId: string) => {
+      const { data, error } = await supabase
+        .from("products")
+        .select("id")
+        .eq("company_id", companyId)
+        .eq("active", true);
+
+      if (error) {
+        toast.error(error.message);
+        return [];
+      }
+
+      return (data || []) as Product[];
+    },
+    [supabase]
+  );
+
+  const getOpenCashRegister = useCallback(
+    async (companyId: string) => {
+      const { data, error } = await supabase
+        .from("cash_registers")
+        .select("id, status, opening_balance, opened_at")
+        .eq("company_id", companyId)
+        .eq("status", "open")
+        .order("opened_at", { ascending: false })
+        .limit(1);
+
+      if (error) {
+        toast.error(error.message);
+        return null;
+      }
+
+      return (data?.[0] || null) as CashRegister | null;
+    },
+    [supabase]
+  );
+
+  const getBestSellingProducts = useCallback(
+    async (companyId: string) => {
+      const { data, error } = await supabase
+        .from("order_items")
+        .select(
+          `
+          id,
+          quantity,
+          price,
+          canceled,
+          orders:order_id (
+            company_id,
+            status,
+            created_at
+          ),
+          products:product_id (
+            id,
+            name
+          )
+        `
+        )
+        .gte("created_at", getTodayStartDate())
+        .lte("created_at", getTodayEndDate());
+
+      if (error) {
+        toast.error(error.message);
+        return [];
+      }
+
+      const groupedProducts: Record<string, BestSellingProduct> = {};
+
+      ((data || []) as OrderItem[]).forEach((item) => {
+        const order = getOrderFromItem(item);
+        const product = getProductFromItem(item);
+
+        if (!order || !product) return;
+        if (order.company_id !== companyId) return;
+        if (order.status !== "closed") return;
+        if (item.canceled) return;
+
+        if (!groupedProducts[product.id]) {
+          groupedProducts[product.id] = {
+            id: product.id,
+            name: product.name,
+            quantity: 0,
+            total: 0,
+          };
+        }
+
+        groupedProducts[product.id].quantity += Number(item.quantity);
+        groupedProducts[product.id].total +=
+          Number(item.quantity) * Number(item.price);
+      });
+
+      return Object.values(groupedProducts)
+        .sort((a, b) => b.quantity - a.quantity)
+        .slice(0, 5);
+    },
+    [supabase]
+  );
+
+  const loadDashboard = useCallback(async () => {
     setLoading(true);
 
     const companyId = await getCompanyId();
@@ -308,111 +416,35 @@ export default function DashboardPage() {
     setBestSellingProducts(bestSellingData);
 
     setLoading(false);
-  }
+  }, [
+    getBestSellingProducts,
+    getCompanyId,
+    getOpenCashRegister,
+    getOrdersToday,
+    getProducts,
+    getTables,
+  ]);
 
-  function getTableNumber(order: Order) {
-    if (!order.tables) return "Sem mesa";
+  const totalReceivedToday = ordersToday.reduce((acc, order) => {
+    return acc + getOrderPaymentTotal(order);
+  }, 0);
 
-    if (Array.isArray(order.tables)) {
-      return order.tables[0]?.number || "Sem mesa";
-    }
-
-    return order.tables.number || "Sem mesa";
-  }
-
-  function getOrderTitle(order: Order) {
-    if (order.order_type === "counter") {
-      return "Venda balcão / PDV";
-    }
-
-    if (order.order_type === "delivery") {
-      return "Pedido delivery";
-    }
-
-    if (order.order_type === "whatsapp") {
-      return "Pedido WhatsApp";
-    }
-
-    return `Mesa ${getTableNumber(order)}`;
-  }
-
-  function getPayments(order: Order): Payment[] {
-    if (!order.payments) return [];
-
-    if (Array.isArray(order.payments)) {
-      return order.payments;
-    }
-
-    return [order.payments];
-  }
-
-  function getPaymentMethodLabel(method: string | null | undefined) {
-    if (!method) return "Pendente";
-
-    const methods: Record<string, string> = {
-      pix: "Pix",
-      money: "Dinheiro",
-      debit_card: "Débito",
-      credit_card: "Crédito",
-    };
-
-    return methods[method] || method;
-  }
-
-  function getPaymentSummaryLabel(order: Order) {
-    const payments = getPayments(order);
-
-    if (payments.length === 0) return "Pendente";
-
-    if (payments.length === 1) {
-      return getPaymentMethodLabel(payments[0].payment_method);
-    }
-
-    return "Múltiplos pagamentos";
-  }
-
-  function getOrderPaymentTotal(order: Order) {
-    return getPayments(order).reduce((acc, payment) => {
-      return acc + Number(payment.amount);
-    }, 0);
-  }
-
-  function getOrderFromItem(item: OrderItem) {
-    if (!item.orders) return null;
-
-    if (Array.isArray(item.orders)) {
-      return item.orders[0] || null;
-    }
-
-    return item.orders;
-  }
-
-  function getProductFromItem(item: OrderItem) {
-    if (!item.products) return null;
-
-    if (Array.isArray(item.products)) {
-      return item.products[0] || null;
-    }
-
-    return item.products;
-  }
-
-  const totalReceivedToday = useMemo(() => {
-    return ordersToday.reduce((acc, order) => {
-      return acc + getOrderPaymentTotal(order);
-    }, 0);
-  }, [ordersToday]);
-
-  const occupiedTables = useMemo(() => {
-    return tables.filter((table) => table.status === "occupied").length;
-  }, [tables]);
+  const occupiedTables = tables.filter(
+    (table) => table.status === "occupied"
+  ).length;
 
   const averageTicket =
     ordersToday.length > 0 ? totalReceivedToday / ordersToday.length : 0;
 
   useEffect(() => {
-    loadDashboard();
-  }, []);
+    const timeoutId = window.setTimeout(() => {
+      void loadDashboard();
+    }, 0);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
+  }, [loadDashboard]);
 
   const stats = [
     {
@@ -487,6 +519,7 @@ export default function DashboardPage() {
         />
 
         <button
+          type="button"
           onClick={loadDashboard}
           className="inline-flex h-10 items-center justify-center rounded-xl border border-neutral-200 bg-white px-4 text-sm font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
         >

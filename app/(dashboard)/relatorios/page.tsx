@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   BarChart3,
   CalendarDays,
@@ -76,8 +76,144 @@ type BestSellingProduct = {
   total: number;
 };
 
+function getReportStartDate(period: Period, startDate: string) {
+  const date = new Date();
+
+  if (period === "custom" && startDate) {
+    return new Date(`${startDate}T00:00:00`).toISOString();
+  }
+
+  if (period === "today") {
+    date.setHours(0, 0, 0, 0);
+    return date.toISOString();
+  }
+
+  if (period === "7days") {
+    date.setDate(date.getDate() - 7);
+    date.setHours(0, 0, 0, 0);
+    return date.toISOString();
+  }
+
+  date.setDate(date.getDate() - 30);
+  date.setHours(0, 0, 0, 0);
+
+  return date.toISOString();
+}
+
+function getReportEndDate(period: Period, endDate: string) {
+  if (period === "custom" && endDate) {
+    return new Date(`${endDate}T23:59:59`).toISOString();
+  }
+
+  return new Date().toISOString();
+}
+
+function getTableNumber(order: Order) {
+  if (!order.tables) return "Sem mesa";
+
+  if (Array.isArray(order.tables)) {
+    return order.tables[0]?.number || "Sem mesa";
+  }
+
+  return order.tables.number || "Sem mesa";
+}
+
+function getPayments(order: Order): Payment[] {
+  if (!order.payments) return [];
+
+  if (Array.isArray(order.payments)) {
+    return order.payments;
+  }
+
+  return [order.payments];
+}
+
+function getPaymentMethodLabel(method: string | null | undefined) {
+  if (!method) return "Pendente";
+
+  const methods: Record<string, string> = {
+    pix: "Pix",
+    money: "Dinheiro",
+    debit_card: "Débito",
+    credit_card: "Crédito",
+  };
+
+  return methods[method] || method;
+}
+
+function getPaymentSummaryLabel(order: Order) {
+  const orderPayments = getPayments(order);
+
+  if (orderPayments.length === 0) {
+    return "Pendente";
+  }
+
+  if (orderPayments.length === 1) {
+    return getPaymentMethodLabel(orderPayments[0].payment_method);
+  }
+
+  return "Múltiplos pagamentos";
+}
+
+function getOrderPaymentTotal(order: Order) {
+  return getPayments(order).reduce((acc, payment) => {
+    return acc + Number(payment.amount);
+  }, 0);
+}
+
+function getOrderFromItem(item: OrderItem) {
+  if (!item.orders) return null;
+
+  if (Array.isArray(item.orders)) {
+    return item.orders[0] || null;
+  }
+
+  return item.orders;
+}
+
+function getProductFromItem(item: OrderItem) {
+  if (!item.products) return null;
+
+  if (Array.isArray(item.products)) {
+    return item.products[0] || null;
+  }
+
+  return item.products;
+}
+
+function calculatePaymentMethodTotal(orders: Order[], method: string) {
+  return orders.reduce((acc, order) => {
+    const orderPayments = getPayments(order);
+
+    const paymentTotal = orderPayments.reduce((paymentAcc, payment) => {
+      if (payment.payment_method !== method) {
+        return paymentAcc;
+      }
+
+      return paymentAcc + Number(payment.amount);
+    }, 0);
+
+    return acc + paymentTotal;
+  }, 0);
+}
+
+function getPeriodLabel(period: Period, startDate: string, endDate: string) {
+  if (period === "today") return "Hoje";
+  if (period === "7days") return "Últimos 7 dias";
+  if (period === "30days") return "Últimos 30 dias";
+
+  return `${startDate || "Data inicial"} até ${endDate || "Data final"}`;
+}
+
+function formatMoney(value: number | null | undefined) {
+  return Number(value || 0).toLocaleString("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+  });
+}
+
 export default function RelatoriosPage() {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
 
   const [orders, setOrders] = useState<Order[]>([]);
   const [bestSellingProducts, setBestSellingProducts] = useState<
@@ -90,38 +226,7 @@ export default function RelatoriosPage() {
 
   const [loading, setLoading] = useState(true);
 
-  function getStartDate() {
-    const date = new Date();
-
-    if (period === "custom" && startDate) {
-      return new Date(`${startDate}T00:00:00`).toISOString();
-    }
-
-    if (period === "today") {
-      date.setHours(0, 0, 0, 0);
-      return date.toISOString();
-    }
-
-    if (period === "7days") {
-      date.setDate(date.getDate() - 7);
-      date.setHours(0, 0, 0, 0);
-      return date.toISOString();
-    }
-
-    date.setDate(date.getDate() - 30);
-    date.setHours(0, 0, 0, 0);
-    return date.toISOString();
-  }
-
-  function getEndDate() {
-    if (period === "custom" && endDate) {
-      return new Date(`${endDate}T23:59:59`).toISOString();
-    }
-
-    return new Date().toISOString();
-  }
-
-  async function getCompanyId() {
+  const getCompanyId = useCallback(async () => {
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -140,95 +245,105 @@ export default function RelatoriosPage() {
     }
 
     return data?.[0]?.company_id || null;
-  }
+  }, [supabase]);
 
-  async function getOrders(companyId: string) {
-    const { data, error } = await supabase
-      .from("orders")
-      .select(`
-        id,
-        total,
-        status,
-        created_at,
-        tables:table_id (
-          number
-        ),
-        payments (
-          payment_method,
-          amount
-        )
-      `)
-      .eq("company_id", companyId)
-      .eq("status", "closed")
-      .gte("created_at", getStartDate())
-      .lte("created_at", getEndDate())
-      .order("created_at", { ascending: false });
-
-    if (error) {
-      toast.error(error.message);
-      return [];
-    }
-
-    return data || [];
-  }
-
-  async function getBestSellingProducts(companyId: string) {
-    const { data, error } = await supabase
-      .from("order_items")
-      .select(`
-        id,
-        quantity,
-        price,
-        canceled,
-        orders:order_id (
-          company_id,
-          status,
-          created_at
-        ),
-        products:product_id (
+  const getOrders = useCallback(
+    async (companyId: string) => {
+      const { data, error } = await supabase
+        .from("orders")
+        .select(
+          `
           id,
-          name
+          total,
+          status,
+          created_at,
+          tables:table_id (
+            number
+          ),
+          payments (
+            payment_method,
+            amount
+          )
+        `
         )
-      `)
-      .gte("created_at", getStartDate())
-      .lte("created_at", getEndDate());
+        .eq("company_id", companyId)
+        .eq("status", "closed")
+        .gte("created_at", getReportStartDate(period, startDate))
+        .lte("created_at", getReportEndDate(period, endDate))
+        .order("created_at", { ascending: false });
 
-    if (error) {
-      toast.error(error.message);
-      return [];
-    }
-
-    const groupedProducts: Record<string, BestSellingProduct> = {};
-
-    (data || []).forEach((item) => {
-      const order = getOrderFromItem(item);
-      const product = getProductFromItem(item);
-
-      if (!order || !product) return;
-      if (order.company_id !== companyId) return;
-      if (order.status !== "closed") return;
-      if (item.canceled) return;
-
-      if (!groupedProducts[product.id]) {
-        groupedProducts[product.id] = {
-          id: product.id,
-          name: product.name,
-          quantity: 0,
-          total: 0,
-        };
+      if (error) {
+        toast.error(error.message);
+        return [];
       }
 
-      groupedProducts[product.id].quantity += Number(item.quantity);
-      groupedProducts[product.id].total +=
-        Number(item.quantity) * Number(item.price);
-    });
+      return (data || []) as unknown as Order[];
+    },
+    [endDate, period, startDate, supabase]
+  );
 
-    return Object.values(groupedProducts)
-      .sort((a, b) => b.quantity - a.quantity)
-      .slice(0, 5);
-  }
+  const getBestSellingProducts = useCallback(
+    async (companyId: string) => {
+      const { data, error } = await supabase
+        .from("order_items")
+        .select(
+          `
+          id,
+          quantity,
+          price,
+          canceled,
+          orders:order_id (
+            company_id,
+            status,
+            created_at
+          ),
+          products:product_id (
+            id,
+            name
+          )
+        `
+        )
+        .gte("created_at", getReportStartDate(period, startDate))
+        .lte("created_at", getReportEndDate(period, endDate));
 
-  async function loadReports() {
+      if (error) {
+        toast.error(error.message);
+        return [];
+      }
+
+      const groupedProducts: Record<string, BestSellingProduct> = {};
+
+      ((data || []) as unknown as OrderItem[]).forEach((item) => {
+        const order = getOrderFromItem(item);
+        const product = getProductFromItem(item);
+
+        if (!order || !product) return;
+        if (order.company_id !== companyId) return;
+        if (order.status !== "closed") return;
+        if (item.canceled) return;
+
+        if (!groupedProducts[product.id]) {
+          groupedProducts[product.id] = {
+            id: product.id,
+            name: product.name,
+            quantity: 0,
+            total: 0,
+          };
+        }
+
+        groupedProducts[product.id].quantity += Number(item.quantity);
+        groupedProducts[product.id].total +=
+          Number(item.quantity) * Number(item.price);
+      });
+
+      return Object.values(groupedProducts)
+        .sort((a, b) => b.quantity - a.quantity)
+        .slice(0, 5);
+    },
+    [endDate, period, startDate, supabase]
+  );
+
+  const loadReports = useCallback(async () => {
     if (period === "custom" && (!startDate || !endDate)) {
       toast.warning("Selecione a data inicial e final.");
       return;
@@ -253,123 +368,38 @@ export default function RelatoriosPage() {
     setBestSellingProducts(rankingData);
 
     setLoading(false);
-  }
+  }, [
+    endDate,
+    getBestSellingProducts,
+    getCompanyId,
+    getOrders,
+    period,
+    startDate,
+  ]);
 
-  function getTableNumber(order: Order) {
-    if (!order.tables) return "Sem mesa";
+  useEffect(() => {
+    if (period === "custom") return;
 
-    if (Array.isArray(order.tables)) {
-      return order.tables[0]?.number || "Sem mesa";
-    }
+    const timeoutId = window.setTimeout(() => {
+      void loadReports();
+    }, 0);
 
-    return order.tables.number || "Sem mesa";
-  }
-
-  function getPayments(order: Order): Payment[] {
-    if (!order.payments) return [];
-
-    if (Array.isArray(order.payments)) {
-      return order.payments;
-    }
-
-    return [order.payments];
-  }
-
-  function getPaymentMethodLabel(method: string | null | undefined) {
-    if (!method) return "Pendente";
-
-    const methods: Record<string, string> = {
-      pix: "Pix",
-      money: "Dinheiro",
-      debit_card: "Débito",
-      credit_card: "Crédito",
+    return () => {
+      window.clearTimeout(timeoutId);
     };
+  }, [loadReports, period]);
 
-    return methods[method] || method;
-  }
-
-  function getPaymentSummaryLabel(order: Order) {
-    const orderPayments = getPayments(order);
-
-    if (orderPayments.length === 0) {
-      return "Pendente";
-    }
-
-    if (orderPayments.length === 1) {
-      return getPaymentMethodLabel(orderPayments[0].payment_method);
-    }
-
-    return "Múltiplos pagamentos";
-  }
-
-  function getOrderPaymentTotal(order: Order) {
-    return getPayments(order).reduce((acc, payment) => {
-      return acc + Number(payment.amount);
-    }, 0);
-  }
-
-  function getOrderFromItem(item: OrderItem) {
-    if (!item.orders) return null;
-
-    if (Array.isArray(item.orders)) {
-      return item.orders[0] || null;
-    }
-
-    return item.orders;
-  }
-
-  function getProductFromItem(item: OrderItem) {
-    if (!item.products) return null;
-
-    if (Array.isArray(item.products)) {
-      return item.products[0] || null;
-    }
-
-    return item.products;
-  }
-
-  function calculatePaymentMethodTotal(method: string) {
-    return orders.reduce((acc, order) => {
-      const orderPayments = getPayments(order);
-
-      const paymentTotal = orderPayments.reduce((paymentAcc, payment) => {
-        if (payment.payment_method !== method) {
-          return paymentAcc;
-        }
-
-        return paymentAcc + Number(payment.amount);
-      }, 0);
-
-      return acc + paymentTotal;
-    }, 0);
-  }
-
-  function getPeriodLabel() {
-    if (period === "today") return "Hoje";
-    if (period === "7days") return "Últimos 7 dias";
-    if (period === "30days") return "Últimos 30 dias";
-
-    return `${startDate || "Data inicial"} até ${endDate || "Data final"}`;
-  }
-
-  const totalSold = useMemo(() => {
-    return orders.reduce((acc, order) => acc + Number(order.total), 0);
-  }, [orders]);
+  const totalSold = orders.reduce((acc, order) => {
+    return acc + Number(order.total);
+  }, 0);
 
   const averageTicket = orders.length > 0 ? totalSold / orders.length : 0;
 
-  const totalPayments = useMemo(() => {
-    return orders.reduce((acc, order) => {
-      return acc + getOrderPaymentTotal(order);
-    }, 0);
-  }, [orders]);
+  const totalPayments = orders.reduce((acc, order) => {
+    return acc + getOrderPaymentTotal(order);
+  }, 0);
 
-  useEffect(() => {
-    if (period !== "custom") {
-      loadReports();
-    }
-  }, [period]);
-    return (
+  return (
     <div>
       <PageHeader
         title="Relatórios de Vendas"
@@ -386,6 +416,7 @@ export default function RelatoriosPage() {
           ].map((item) => (
             <button
               key={item.value}
+              type="button"
               onClick={() => setPeriod(item.value as Period)}
               className={`rounded-xl px-4 py-2 text-sm font-medium transition ${
                 period === item.value
@@ -398,6 +429,7 @@ export default function RelatoriosPage() {
           ))}
 
           <button
+            type="button"
             onClick={loadReports}
             className="inline-flex h-10 items-center gap-2 rounded-xl border border-neutral-200 bg-white px-4 text-sm font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
           >
@@ -436,6 +468,7 @@ export default function RelatoriosPage() {
 
             <div className="flex items-end">
               <button
+                type="button"
                 onClick={loadReports}
                 className="inline-flex h-10 w-full items-center justify-center rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600 sm:w-auto"
               >
@@ -455,10 +488,7 @@ export default function RelatoriosPage() {
               </p>
 
               <h2 className="mt-3 text-2xl font-bold text-neutral-950 dark:text-neutral-50">
-                {totalSold.toLocaleString("pt-BR", {
-                  style: "currency",
-                  currency: "BRL",
-                })}
+                {formatMoney(totalSold)}
               </h2>
             </div>
 
@@ -494,10 +524,7 @@ export default function RelatoriosPage() {
               </p>
 
               <h2 className="mt-3 text-2xl font-bold text-neutral-950 dark:text-neutral-50">
-                {averageTicket.toLocaleString("pt-BR", {
-                  style: "currency",
-                  currency: "BRL",
-                })}
+                {formatMoney(averageTicket)}
               </h2>
             </div>
 
@@ -515,10 +542,7 @@ export default function RelatoriosPage() {
               </p>
 
               <h2 className="mt-3 text-2xl font-bold text-neutral-950 dark:text-neutral-50">
-                {totalPayments.toLocaleString("pt-BR", {
-                  style: "currency",
-                  currency: "BRL",
-                })}
+                {formatMoney(totalPayments)}
               </h2>
             </div>
 
@@ -551,12 +575,8 @@ export default function RelatoriosPage() {
                   </span>
 
                   <span className="font-semibold text-neutral-950 dark:text-neutral-50">
-                    {calculatePaymentMethodTotal(method.value).toLocaleString(
-                      "pt-BR",
-                      {
-                        style: "currency",
-                        currency: "BRL",
-                      }
+                    {formatMoney(
+                      calculatePaymentMethodTotal(orders, method.value)
                     )}
                   </span>
                 </div>
@@ -598,10 +618,7 @@ export default function RelatoriosPage() {
                     </div>
 
                     <p className="text-sm font-semibold text-orange-600 dark:text-orange-400">
-                      {product.total.toLocaleString("pt-BR", {
-                        style: "currency",
-                        currency: "BRL",
-                      })}
+                      {formatMoney(product.total)}
                     </p>
                   </div>
                 ))}
@@ -618,7 +635,7 @@ export default function RelatoriosPage() {
 
               <div>
                 <p className="text-sm font-medium text-neutral-950 dark:text-neutral-50">
-                  {getPeriodLabel()}
+                  {getPeriodLabel(period, startDate, endDate)}
                 </p>
 
                 <p className="text-xs text-neutral-500 dark:text-neutral-400">
@@ -717,10 +734,7 @@ export default function RelatoriosPage() {
                         </p>
 
                         <p className="text-sm font-semibold text-green-600 dark:text-green-400">
-                          {paymentTotal.toLocaleString("pt-BR", {
-                            style: "currency",
-                            currency: "BRL",
-                          })}
+                          {formatMoney(paymentTotal)}
                         </p>
                       </div>
 
@@ -730,10 +744,7 @@ export default function RelatoriosPage() {
                         </p>
 
                         <p className="text-sm font-semibold text-orange-600 dark:text-orange-400">
-                          {Number(order.total).toLocaleString("pt-BR", {
-                            style: "currency",
-                            currency: "BRL",
-                          })}
+                          {formatMoney(order.total)}
                         </p>
                       </div>
                     </div>

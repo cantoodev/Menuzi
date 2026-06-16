@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ClipboardList,
@@ -8,6 +8,7 @@ import {
   Search,
   Smartphone,
   Table2,
+  type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -26,23 +27,68 @@ type RestaurantTable = {
   active: boolean;
 };
 
-export default function GarcomPage() {
-  const supabase = createClient();
+const TABLE_STATUS_ICONS: Record<TableStatus, LucideIcon> = {
+  available: Table2,
+  occupied: ClipboardList,
+  payment: CreditCard,
+};
 
-  const [companyId, setCompanyId] = useState<string | null>(null);
+function getStatusLabel(status: TableStatus) {
+  if (status === "available") return "Livre";
+  if (status === "occupied") return "Ocupada";
+
+  return "Aguardando pagamento";
+}
+
+function getStatusDescription(status: TableStatus) {
+  if (status === "available") {
+    return "Abrir comanda";
+  }
+
+  if (status === "occupied") {
+    return "Adicionar itens";
+  }
+
+  return "Fechar conta";
+}
+
+function getStatusClass(status: TableStatus) {
+  if (status === "available") {
+    return "border-green-200 bg-green-50 text-green-700 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-400";
+  }
+
+  if (status === "occupied") {
+    return "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/20 dark:bg-rose-500/10 dark:text-rose-400";
+  }
+
+  return "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-400";
+}
+
+function getCardClass(status: TableStatus) {
+  if (status === "available") {
+    return "border-green-200 bg-green-50/70 dark:border-green-500/20 dark:bg-green-500/10";
+  }
+
+  if (status === "occupied") {
+    return "border-rose-200 bg-rose-50/70 dark:border-rose-500/20 dark:bg-rose-500/10";
+  }
+
+  return "border-blue-200 bg-blue-50/70 dark:border-blue-500/20 dark:bg-blue-500/10";
+}
+
+export default function GarcomPage() {
+  const supabase = useMemo(() => createClient(), []);
+
   const [tables, setTables] = useState<RestaurantTable[]>([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
 
-  async function getCompanyId() {
+  const getCompanyId = useCallback(async () => {
     const {
       data: { user },
     } = await supabase.auth.getUser();
 
-    if (!user) {
-      setLoading(false);
-      return;
-    }
+    if (!user) return null;
 
     const { data, error } = await supabase
       .from("profiles")
@@ -52,11 +98,35 @@ export default function GarcomPage() {
 
     if (error) {
       toast.error(error.message);
-      setLoading(false);
-      return;
+      return null;
     }
 
-    const currentCompanyId = data?.[0]?.company_id;
+    return data?.[0]?.company_id || null;
+  }, [supabase]);
+
+  const getTables = useCallback(
+    async (currentCompanyId: string) => {
+      const { data, error } = await supabase
+        .from("tables")
+        .select("id, company_id, number, status, active")
+        .eq("company_id", currentCompanyId)
+        .eq("active", true)
+        .order("number", { ascending: true });
+
+      if (error) {
+        toast.error(error.message);
+        return [];
+      }
+
+      return (data || []) as RestaurantTable[];
+    },
+    [supabase]
+  );
+
+  const loadPageData = useCallback(async () => {
+    setLoading(true);
+
+    const currentCompanyId = await getCompanyId();
 
     if (!currentCompanyId) {
       toast.error("Empresa não encontrada.");
@@ -64,82 +134,21 @@ export default function GarcomPage() {
       return;
     }
 
-    setCompanyId(currentCompanyId);
+    const tablesData = await getTables(currentCompanyId);
 
-    await getTables(currentCompanyId);
-
+    setTables(tablesData);
     setLoading(false);
-  }
-
-  async function getTables(currentCompanyId: string) {
-    const { data, error } = await supabase
-      .from("tables")
-      .select("id, company_id, number, status, active")
-      .eq("company_id", currentCompanyId)
-      .eq("active", true)
-      .order("number", { ascending: true });
-
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
-
-    setTables((data || []) as RestaurantTable[]);
-  }
-
-  function getStatusLabel(status: TableStatus) {
-    if (status === "available") return "Livre";
-    if (status === "occupied") return "Ocupada";
-
-    return "Aguardando pagamento";
-  }
-
-  function getStatusDescription(status: TableStatus) {
-    if (status === "available") {
-      return "Abrir comanda";
-    }
-
-    if (status === "occupied") {
-      return "Adicionar itens";
-    }
-
-    return "Fechar conta";
-  }
-
-  function getStatusClass(status: TableStatus) {
-    if (status === "available") {
-      return "border-green-200 bg-green-50 text-green-700 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-400";
-    }
-
-    if (status === "occupied") {
-      return "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/20 dark:bg-rose-500/10 dark:text-rose-400";
-    }
-
-    return "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-400";
-  }
-
-  function getCardClass(status: TableStatus) {
-    if (status === "available") {
-      return "border-green-200 bg-green-50/70 dark:border-green-500/20 dark:bg-green-500/10";
-    }
-
-    if (status === "occupied") {
-      return "border-rose-200 bg-rose-50/70 dark:border-rose-500/20 dark:bg-rose-500/10";
-    }
-
-    return "border-blue-200 bg-blue-50/70 dark:border-blue-500/20 dark:bg-blue-500/10";
-  }
-
-  function getIcon(status: TableStatus) {
-    if (status === "available") return Table2;
-    if (status === "occupied") return ClipboardList;
-
-    return CreditCard;
-  }
+  }, [getCompanyId, getTables]);
 
   useEffect(() => {
-    getCompanyId();
-  }, []);
+    const timeoutId = window.setTimeout(() => {
+      void loadPageData();
+    }, 0);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
+  }, [loadPageData]);
 
   const filteredTables = useMemo(() => {
     const normalizedSearch = search.trim().toLowerCase();
@@ -272,7 +281,7 @@ export default function GarcomPage() {
         ) : (
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {filteredTables.map((table) => {
-              const Icon = getIcon(table.status);
+              const Icon = TABLE_STATUS_ICONS[table.status];
 
               return (
                 <Link

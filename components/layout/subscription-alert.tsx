@@ -8,6 +8,7 @@ import {
   Crown,
   X,
   XCircle,
+  type LucideIcon,
 } from "lucide-react";
 
 type SubscriptionAlertIconName =
@@ -26,14 +27,13 @@ type SubscriptionAlertProps = {
   storageKey: string;
 };
 
-function getIcon(iconName: SubscriptionAlertIconName) {
-  if (iconName === "success") return CheckCircle2;
-  if (iconName === "danger") return XCircle;
-  if (iconName === "warning") return AlertTriangle;
-  if (iconName === "trial") return Crown;
-
-  return Clock;
-}
+const SUBSCRIPTION_ALERT_ICONS: Record<SubscriptionAlertIconName, LucideIcon> = {
+  success: CheckCircle2,
+  danger: XCircle,
+  warning: AlertTriangle,
+  info: Clock,
+  trial: Crown,
+};
 
 export function SubscriptionAlert({
   title,
@@ -43,20 +43,24 @@ export function SubscriptionAlert({
   iconName,
   storageKey,
 }: SubscriptionAlertProps) {
-  const Icon = getIcon(iconName);
-
   const [isVisible, setIsVisible] = useState(false);
 
-  useEffect(() => {
-    const dismissedAlert = localStorage.getItem(storageKey);
+  const Icon = SUBSCRIPTION_ALERT_ICONS[iconName];
 
-    if (!dismissedAlert) {
-      setIsVisible(true);
-    }
+  useEffect(() => {
+    const timeoutId = window.setTimeout(() => {
+      const dismissedAlert = window.localStorage.getItem(storageKey);
+
+      setIsVisible(!dismissedAlert);
+    }, 0);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
   }, [storageKey]);
 
   function handleClose() {
-    localStorage.setItem(storageKey, "true");
+    window.localStorage.setItem(storageKey, "true");
     setIsVisible(false);
   }
 

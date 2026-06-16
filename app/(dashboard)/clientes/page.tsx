@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+} from "react";
 import {
   Eye,
   MapPin,
@@ -45,8 +51,42 @@ type Customer = {
   created_at: string;
 };
 
+function normalizePhone(value: string) {
+  return value.replace(/\D/g, "");
+}
+
+function normalizeZipCode(value: string) {
+  return value.replace(/\D/g, "");
+}
+
+function getFullAddress(customer: Customer) {
+  if (!customer.address) return "Endereço não informado";
+
+  const firstLine = `${customer.address}${
+    customer.number ? `, ${customer.number}` : ""
+  }`;
+
+  const secondLine = [
+    customer.neighborhood,
+    customer.city,
+    customer.state,
+  ]
+    .filter(Boolean)
+    .join(" - ");
+
+  const zipLine = customer.zip_code ? `CEP: ${customer.zip_code}` : "";
+
+  return [firstLine, secondLine, zipLine].filter(Boolean).join(" • ");
+}
+
+function getWhatsappLink(customer: Customer) {
+  if (!customer.whatsapp) return null;
+
+  return `https://wa.me/${customer.whatsapp}`;
+}
+
 export default function ClientesPage() {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
 
   const [companyId, setCompanyId] = useState<string | null>(null);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -76,7 +116,26 @@ export default function ClientesPage() {
 
   const [loading, setLoading] = useState(true);
 
-  async function getCompanyId() {
+  const getCustomers = useCallback(
+    async (currentCompanyId: string) => {
+      const { data, error } = await supabase
+        .from("customers")
+        .select("*")
+        .eq("company_id", currentCompanyId)
+        .eq("active", true)
+        .order("created_at", { ascending: false });
+
+      if (error) {
+        toast.error(error.message);
+        return [];
+      }
+
+      return (data || []) as Customer[];
+    },
+    [supabase]
+  );
+
+  const loadPageData = useCallback(async () => {
     setLoading(true);
 
     const {
@@ -108,35 +167,12 @@ export default function ClientesPage() {
       return;
     }
 
+    const customersData = await getCustomers(currentCompanyId);
+
     setCompanyId(currentCompanyId);
-    await getCustomers(currentCompanyId);
-
+    setCustomers(customersData);
     setLoading(false);
-  }
-
-  async function getCustomers(currentCompanyId: string) {
-    const { data, error } = await supabase
-      .from("customers")
-      .select("*")
-      .eq("company_id", currentCompanyId)
-      .eq("active", true)
-      .order("created_at", { ascending: false });
-
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
-
-    setCustomers(data || []);
-  }
-
-  function normalizePhone(value: string) {
-    return value.replace(/\D/g, "");
-  }
-
-  function normalizeZipCode(value: string) {
-    return value.replace(/\D/g, "");
-  }
+  }, [getCustomers, supabase]);
 
   function clearForm() {
     setName("");
@@ -152,7 +188,7 @@ export default function ClientesPage() {
     setNotes("");
   }
 
-  async function handleCreateCustomer(e: React.FormEvent) {
+  async function handleCreateCustomer(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
     if (!companyId) {
@@ -194,12 +230,13 @@ export default function ClientesPage() {
       return;
     }
 
+    const customersData = await getCustomers(companyId);
+
     clearForm();
     setCreateCustomerModalOpen(false);
+    setCustomers(customersData);
 
     toast.success("Cliente cadastrado com sucesso!");
-
-    await getCustomers(companyId);
   }
 
   async function handleDeleteCustomer() {
@@ -215,37 +252,12 @@ export default function ClientesPage() {
       return;
     }
 
+    const customersData = await getCustomers(companyId);
+
     setCustomerToDelete(null);
+    setCustomers(customersData);
 
     toast.success("Cliente removido com sucesso!");
-
-    await getCustomers(companyId);
-  }
-
-  function getFullAddress(customer: Customer) {
-    if (!customer.address) return "Endereço não informado";
-
-    const firstLine = `${customer.address}${
-      customer.number ? `, ${customer.number}` : ""
-    }`;
-
-    const secondLine = [
-      customer.neighborhood,
-      customer.city,
-      customer.state,
-    ]
-      .filter(Boolean)
-      .join(" - ");
-
-    const zipLine = customer.zip_code ? `CEP: ${customer.zip_code}` : "";
-
-    return [firstLine, secondLine, zipLine].filter(Boolean).join(" • ");
-  }
-
-  function getWhatsappLink(customer: Customer) {
-    if (!customer.whatsapp) return null;
-
-    return `https://wa.me/${customer.whatsapp}`;
   }
 
   function handleOpenCreateCustomerModal() {
@@ -254,8 +266,14 @@ export default function ClientesPage() {
   }
 
   useEffect(() => {
-    getCompanyId();
-  }, []);
+    const timeoutId = window.setTimeout(() => {
+      void loadPageData();
+    }, 0);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
+  }, [loadPageData]);
 
   const filteredCustomers = useMemo(() => {
     const normalizedSearch = search.trim().toLowerCase();
@@ -275,13 +293,13 @@ export default function ClientesPage() {
     });
   }, [customers, search]);
 
-  const customersWithWhatsapp = useMemo(() => {
-    return customers.filter((customer) => customer.whatsapp).length;
-  }, [customers]);
+  const customersWithWhatsapp = customers.filter(
+    (customer) => customer.whatsapp
+  ).length;
 
-  const customersWithAddress = useMemo(() => {
-    return customers.filter((customer) => customer.address).length;
-  }, [customers]);
+  const customersWithAddress = customers.filter(
+    (customer) => customer.address
+  ).length;
 
   const stats = [
     {
@@ -323,6 +341,7 @@ export default function ClientesPage() {
         />
 
         <button
+          type="button"
           onClick={handleOpenCreateCustomerModal}
           className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600"
         >
@@ -423,6 +442,7 @@ export default function ClientesPage() {
                           <a
                             href={whatsappLink}
                             target="_blank"
+                            rel="noopener noreferrer"
                             className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-green-50 text-green-600 transition hover:bg-green-100 dark:bg-green-500/10 dark:text-green-400 dark:hover:bg-green-500/20"
                             title="Abrir WhatsApp"
                           >
@@ -462,17 +482,21 @@ export default function ClientesPage() {
 
                       <div className="flex gap-2 md:justify-end">
                         <button
+                          type="button"
                           onClick={() => setSelectedCustomer(customer)}
                           className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-blue-600 transition hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-500/10"
                           title="Ver detalhes"
+                          aria-label={`Ver detalhes de ${customer.name}`}
                         >
                           <Eye className="h-4 w-4" />
                         </button>
 
                         <button
+                          type="button"
                           onClick={() => setCustomerToDelete(customer)}
                           className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-red-600 transition hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-500/10"
                           title="Remover cliente"
+                          aria-label={`Remover cliente ${customer.name}`}
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
@@ -796,6 +820,7 @@ export default function ClientesPage() {
 
           <DialogFooter>
             <button
+              type="button"
               onClick={() => setSelectedCustomer(null)}
               className="inline-flex h-10 items-center justify-center rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600"
             >
@@ -833,6 +858,7 @@ export default function ClientesPage() {
 
           <DialogFooter>
             <button
+              type="button"
               onClick={() => setCustomerToDelete(null)}
               className="inline-flex h-10 items-center justify-center rounded-xl border border-neutral-300 bg-white px-4 text-sm font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
             >
@@ -840,6 +866,7 @@ export default function ClientesPage() {
             </button>
 
             <button
+              type="button"
               onClick={handleDeleteCustomer}
               className="inline-flex h-10 items-center justify-center rounded-xl bg-red-600 px-4 text-sm font-semibold text-white transition hover:bg-red-700"
             >

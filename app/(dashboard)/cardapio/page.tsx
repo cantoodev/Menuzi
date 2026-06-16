@@ -1735,8 +1735,14 @@ export default function CardapioPage() {
   }
 
   useEffect(() => {
-    setBaseUrl(window.location.origin);
-    loadInitialData();
+    const timeoutId = window.setTimeout(() => {
+      setBaseUrl(window.location.origin);
+      void loadInitialData();
+    }, 0);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
   }, []);
 
   const totalAddons = optionGroups.reduce(

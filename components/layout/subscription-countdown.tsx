@@ -1,7 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Crown, Clock, CheckCircle2, XCircle, AlertTriangle } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  Crown,
+  XCircle,
+  type LucideIcon,
+} from "lucide-react";
 
 import { createClient } from "@/lib/supabase/client";
 
@@ -11,47 +18,62 @@ type CompanySubscription = {
 };
 
 export function SubscriptionCountdown() {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
 
   const [company, setCompany] = useState<CompanySubscription | null>(null);
-  const [now, setNow] = useState(new Date());
-
-  async function getSubscriptionData() {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) return;
-
-    const { data: profileData } = await supabase
-      .from("profiles")
-      .select("company_id")
-      .eq("id", user.id)
-      .limit(1);
-
-    const companyId = profileData?.[0]?.company_id;
-
-    if (!companyId) return;
-
-    const { data: companyData } = await supabase
-      .from("companies")
-      .select("trial_ends_at, subscription_status")
-      .eq("id", companyId)
-      .limit(1);
-
-    setCompany(companyData?.[0] || null);
-  }
+  const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
-    getSubscriptionData();
-  }, []);
+    let active = true;
+
+    const timeoutId = window.setTimeout(() => {
+      async function loadSubscriptionData() {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+
+        if (!active || !user) return;
+
+        const { data: profileData } = await supabase
+          .from("profiles")
+          .select("company_id")
+          .eq("id", user.id)
+          .limit(1);
+
+        if (!active) return;
+
+        const companyId = profileData?.[0]?.company_id;
+
+        if (!companyId) return;
+
+        const { data: companyData } = await supabase
+          .from("companies")
+          .select("trial_ends_at, subscription_status")
+          .eq("id", companyId)
+          .limit(1);
+
+        if (!active) return;
+
+        setCompany(companyData?.[0] || null);
+      }
+
+      void loadSubscriptionData();
+    }, 0);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timeoutId);
+    };
+  }, [supabase]);
 
   useEffect(() => {
-    const interval = setInterval(() => {
+    const intervalId = window.setInterval(() => {
       setNow(new Date());
     }, 60000);
 
-    return () => clearInterval(interval);
+    return () => {
+      window.clearInterval(intervalId);
+    };
   }, []);
 
   if (!company) {
@@ -143,7 +165,7 @@ function Badge({
   label,
   className,
 }: {
-  icon: React.ElementType;
+  icon: LucideIcon;
   label: string;
   className: string;
 }) {

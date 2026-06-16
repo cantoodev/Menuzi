@@ -1,21 +1,23 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+} from "react";
 import {
   Clock,
   Copy,
   ExternalLink,
-  FileText,
   Globe2,
   Image,
-  Info,
   MapPin,
   MessageSquareText,
-  Palette,
   ReceiptText,
   Save,
-  Settings,
   Store,
   Timer,
 } from "lucide-react";
@@ -57,8 +59,35 @@ type Company = {
   receipt_footer_message: string | null;
 };
 
+function normalizeSlug(value: string) {
+  return value
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+function normalizeWhatsapp(value: string) {
+  return value.replace(/\D/g, "");
+}
+
+function normalizeZipCode(value: string) {
+  return value.replace(/\D/g, "");
+}
+
+function parseMoneyInput(value: string) {
+  if (!value.trim()) return null;
+
+  const parsedValue = Number(value.replace(",", "."));
+
+  if (Number.isNaN(parsedValue) || parsedValue < 0) return null;
+
+  return parsedValue;
+}
+
 export default function ConfiguracoesPage() {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
 
   const [company, setCompany] = useState<Company | null>(null);
   const [baseUrl, setBaseUrl] = useState("");
@@ -108,7 +137,7 @@ export default function ConfiguracoesPage() {
     return [mainAddress, location].filter(Boolean).join(" · ");
   }, [address, number, neighborhood, city, stateUf]);
 
-  async function getCompanyData() {
+  const getCompanyData = useCallback(async () => {
     setLoading(true);
 
     const {
@@ -230,43 +259,9 @@ export default function ConfiguracoesPage() {
     }
 
     setLoading(false);
-  }
+  }, [supabase]);
 
-  function normalizeSlug(value: string) {
-    return value
-      .toLowerCase()
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "");
-  }
-
-  function normalizeWhatsapp(value: string) {
-    return value.replace(/\D/g, "");
-  }
-
-  function normalizeZipCode(value: string) {
-    return value.replace(/\D/g, "");
-  }
-
-  function parseMoneyInput(value: string) {
-    if (!value.trim()) return null;
-
-    const parsedValue = Number(value.replace(",", "."));
-
-    if (Number.isNaN(parsedValue) || parsedValue < 0) return null;
-
-    return parsedValue;
-  }
-
-  function formatMoney(value: number | null | undefined) {
-    return Number(value || 0).toLocaleString("pt-BR", {
-      style: "currency",
-      currency: "BRL",
-    });
-  }
-
-  async function handleSaveSettings(e: React.FormEvent) {
+  async function handleSaveSettings(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
     if (!company) {
@@ -460,9 +455,15 @@ export default function ConfiguracoesPage() {
   }
 
   useEffect(() => {
-    setBaseUrl(window.location.origin);
-    getCompanyData();
-  }, []);
+    const timeoutId = window.setTimeout(() => {
+      setBaseUrl(window.location.origin);
+      void getCompanyData();
+    }, 0);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
+  }, [getCompanyData]);
 
   return (
     <div>
@@ -585,7 +586,8 @@ export default function ConfiguracoesPage() {
                       </h3>
 
                       <p className="text-sm text-neutral-500 dark:text-neutral-400">
-                        Configure imagens por URL. Upload direto pode ser adicionado depois com Storage.
+                        Configure imagens por URL. Upload direto pode ser
+                        adicionado depois com Storage.
                       </p>
                     </div>
                   </div>
@@ -633,7 +635,8 @@ export default function ConfiguracoesPage() {
                       </h3>
 
                       <p className="text-sm text-neutral-500 dark:text-neutral-400">
-                        Controle status da loja, horários, preparo e pedido mínimo.
+                        Controle status da loja, horários, preparo e pedido
+                        mínimo.
                       </p>
                     </div>
                   </div>
@@ -646,7 +649,8 @@ export default function ConfiguracoesPage() {
                         </p>
 
                         <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
-                          Use este controle para pausar manualmente novos pedidos no cardápio.
+                          Use este controle para pausar manualmente novos
+                          pedidos no cardápio.
                         </p>
                       </div>
 
@@ -697,7 +701,9 @@ export default function ConfiguracoesPage() {
                           min={0}
                           placeholder="Ex: 30"
                           value={averagePreparationTime}
-                          onChange={(e) => setAveragePreparationTime(e.target.value)}
+                          onChange={(e) =>
+                            setAveragePreparationTime(e.target.value)
+                          }
                           className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-rose-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
                         />
                       </div>
@@ -856,7 +862,8 @@ export default function ConfiguracoesPage() {
                       </h3>
 
                       <p className="text-sm text-neutral-500 dark:text-neutral-400">
-                        Informações que poderão aparecer em recibos e comprovantes.
+                        Informações que poderão aparecer em recibos e
+                        comprovantes.
                       </p>
                     </div>
                   </div>
@@ -930,7 +937,9 @@ export default function ConfiguracoesPage() {
                           type="text"
                           placeholder="Obrigado pela preferência!"
                           value={receiptFooterMessage}
-                          onChange={(e) => setReceiptFooterMessage(e.target.value)}
+                          onChange={(e) =>
+                            setReceiptFooterMessage(e.target.value)
+                          }
                           className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-rose-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
                         />
                       </div>
@@ -975,6 +984,7 @@ export default function ConfiguracoesPage() {
 
               <div className="grid gap-2">
                 <button
+                  type="button"
                   onClick={handleCopyPublicLink}
                   disabled={!publicMenuUrl}
                   className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-4 text-sm font-medium text-neutral-700 transition hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
@@ -994,6 +1004,7 @@ export default function ConfiguracoesPage() {
                   </Link>
                 ) : (
                   <button
+                    type="button"
                     disabled
                     className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white opacity-50"
                   >
@@ -1141,7 +1152,9 @@ export default function ConfiguracoesPage() {
 
               <div className="space-y-1 text-xs text-neutral-500 dark:text-neutral-400">
                 <p>
-                  {receiptAddress || fullAddressPreview || "Endereço não configurado"}
+                  {receiptAddress ||
+                    fullAddressPreview ||
+                    "Endereço não configurado"}
                 </p>
                 <p>{receiptPhone || whatsapp || "Telefone não configurado"}</p>
               </div>

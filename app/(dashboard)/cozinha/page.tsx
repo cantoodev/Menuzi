@@ -1,6 +1,14 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import {
   ArrowRight,
   VolumeX,
@@ -28,9 +36,9 @@ import { toast } from "sonner";
 
 import {
   DndContext,
-  DragEndEvent,
+  type DragEndEvent,
   DragOverlay,
-  DragStartEvent,
+  type DragStartEvent,
   PointerSensor,
   useDroppable,
   useSensor,
@@ -138,6 +146,10 @@ type NewOrderItem = {
   notes: string;
 };
 
+type KitchenTypeFilter = "all" | "delivery" | "pickup" | "table";
+
+const ORDER_ALERT_SOUND_STORAGE_KEY = "menuzi-order-alert-sound-enabled";
+
 const statusConfig = {
   pending: {
     label: "Recebidos",
@@ -186,12 +198,6 @@ const originLabels: Record<OrderOrigin, string> = {
   qr_code: "Cardápio QR Code",
 };
 
-function getOriginLabel(origin: string | null | undefined) {
-  return originLabels[origin as OrderOrigin] || "Cardápio digital";
-}
-
-type KitchenTypeFilter = "all" | "delivery" | "pickup" | "table";
-
 const kitchenTypeFilters: {
   label: string;
   value: KitchenTypeFilter;
@@ -202,7 +208,9 @@ const kitchenTypeFilters: {
   { label: "Mesas", value: "table" },
 ];
 
-const ORDER_ALERT_SOUND_STORAGE_KEY = "menuzi-order-alert-sound-enabled";
+function getOriginLabel(origin: string | null | undefined) {
+  return originLabels[origin as OrderOrigin] || "Cardápio digital";
+}
 
 function getElapsedMinutes(createdAt: string) {
   const now = new Date();
@@ -238,7 +246,15 @@ function getKitchenTypeLabel(order: Order) {
 
   if (type === "delivery") return "Delivery";
   if (type === "table") return "Mesa";
+
   return "Retirada";
+}
+
+function getOrderTitle(order: Order) {
+  if (order.table_name) return order.table_name;
+  if (order.customer_name) return order.customer_name;
+
+  return getOriginLabel(order.origin) || "Pedido";
 }
 
 function isOrderLate(order: Order) {
@@ -261,9 +277,47 @@ function isOrderVeryLate(order: Order) {
   return false;
 }
 
+function formatMoney(value: number) {
+  return Number(value || 0).toLocaleString("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+  });
+}
+
+function playAlertPattern(audioContext: AudioContext) {
+  const startAt = audioContext.currentTime + 0.03;
+
+  const beeps = [
+    { offset: 0, frequency: 880, duration: 0.22 },
+    { offset: 0.32, frequency: 880, duration: 0.22 },
+    { offset: 0.64, frequency: 1108, duration: 0.28 },
+  ];
+
+  beeps.forEach((beep) => {
+    const oscillator = audioContext.createOscillator();
+    const gain = audioContext.createGain();
+    const beepStart = startAt + beep.offset;
+    const beepEnd = beepStart + beep.duration;
+
+    oscillator.type = "square";
+    oscillator.frequency.setValueAtTime(beep.frequency, beepStart);
+
+    gain.gain.setValueAtTime(0.0001, beepStart);
+    gain.gain.exponentialRampToValueAtTime(0.28, beepStart + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, beepEnd);
+
+    oscillator.connect(gain);
+    gain.connect(audioContext.destination);
+
+    oscillator.start(beepStart);
+    oscillator.stop(beepEnd + 0.03);
+  });
+}
 
 export default function CozinhaPage() {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
+  const realtimeId = useId().replaceAll(":", "");
+
   const lastOrderIdsRef = useRef<Set<string>>(new Set());
   const audioContextRef = useRef<AudioContext | null>(null);
   const soundEnabledRef = useRef(true);
@@ -277,7 +331,7 @@ export default function CozinhaPage() {
   const [typeFilter, setTypeFilter] = useState<KitchenTypeFilter>("all");
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [fullscreenMode, setFullscreenMode] = useState(false);
-  const [minuteTicker, setMinuteTicker] = useState(0);
+  const [, setMinuteTicker] = useState(0);
   const [createOrderModalOpen, setCreateOrderModalOpen] = useState(false);
 
   const [origin, setOrigin] = useState<OrderOrigin>("counter");
@@ -308,7 +362,98 @@ export default function CozinhaPage() {
     })
   );
 
-  async function getCompanyId() {
+  const fetchOrders = useCallback(
+    async (currentCompanyId: string) => {
+      const { data, error } = await supabase
+        .from("orders")
+        .select(
+          `
+          id,
+          company_id,
+          customer_id,
+          order_number,
+          origin,
+          status,
+          kitchen_status,
+          payment_status,
+          table_name,
+          customer_name,
+          customer_phone,
+          subtotal,
+          delivery_fee,
+          discount,
+          total,
+          notes,
+          created_at,
+          updated_at,
+          order_items (
+            id,
+            order_id,
+            company_id,
+            product_id,
+            product_name,
+            quantity,
+            unit_price,
+            total,
+            notes,
+            send_to_kitchen,
+            kitchen_status,
+            created_at,
+            order_item_options (
+              id,
+              group_name,
+              option_name,
+              price_delta,
+              quantity
+            )
+          )
+        `
+        )
+        .eq("company_id", currentCompanyId)
+        .in("kitchen_status", ["pending", "preparing", "ready"])
+        .neq("status", "canceled")
+        .order("created_at", { ascending: true });
+
+      if (error) {
+        toast.error(error.message);
+        return [];
+      }
+
+      return (data || []) as unknown as Order[];
+    },
+    [supabase]
+  );
+
+  const fetchProducts = useCallback(
+    async (currentCompanyId: string) => {
+      const { data, error } = await supabase
+        .from("products")
+        .select("id, company_id, name, price, active")
+        .eq("company_id", currentCompanyId)
+        .eq("active", true)
+        .order("name", { ascending: true });
+
+      if (error) {
+        toast.error(error.message);
+        return [];
+      }
+
+      return (data || []) as Product[];
+    },
+    [supabase]
+  );
+
+  const refreshOrders = useCallback(
+    async (currentCompanyId: string) => {
+      const nextOrders = await fetchOrders(currentCompanyId);
+
+      setOrders(nextOrders);
+      lastOrderIdsRef.current = new Set(nextOrders.map((order) => order.id));
+    },
+    [fetchOrders]
+  );
+
+  const loadPageData = useCallback(async () => {
     setLoading(true);
 
     const {
@@ -340,95 +485,19 @@ export default function CozinhaPage() {
       return;
     }
 
-    setCompanyId(currentCompanyId);
-
-    await Promise.all([
-      getOrders(currentCompanyId),
-      getProducts(currentCompanyId),
+    const [ordersData, productsData] = await Promise.all([
+      fetchOrders(currentCompanyId),
+      fetchProducts(currentCompanyId),
     ]);
 
+    setCompanyId(currentCompanyId);
+    setOrders(ordersData);
+    setProducts(productsData);
+    lastOrderIdsRef.current = new Set(ordersData.map((order) => order.id));
     setLoading(false);
-  }
+  }, [fetchOrders, fetchProducts, supabase]);
 
-  async function getOrders(currentCompanyId: string) {
-    const { data, error } = await supabase
-      .from("orders")
-      .select(
-        `
-        id,
-        company_id,
-        customer_id,
-        order_number,
-        origin,
-        status,
-        kitchen_status,
-        payment_status,
-        table_name,
-        customer_name,
-        customer_phone,
-        subtotal,
-        delivery_fee,
-        discount,
-        total,
-        notes,
-        created_at,
-        updated_at,
-        order_items (
-          id,
-          order_id,
-          company_id,
-          product_id,
-          product_name,
-          quantity,
-          unit_price,
-          total,
-          notes,
-          send_to_kitchen,
-          kitchen_status,
-          created_at,
-          order_item_options (
-            id,
-            group_name,
-            option_name,
-            price_delta,
-            quantity
-          )
-        )
-      `
-      )
-      .eq("company_id", currentCompanyId)
-      .in("kitchen_status", ["pending", "preparing", "ready"])
-      .neq("status", "canceled")
-      .order("created_at", { ascending: true });
-
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
-
-    const nextOrders = (data || []) as unknown as Order[];
-
-    setOrders(nextOrders);
-    lastOrderIdsRef.current = new Set(nextOrders.map((order) => order.id));
-  }
-
-  async function getProducts(currentCompanyId: string) {
-    const { data, error } = await supabase
-      .from("products")
-      .select("id, company_id, name, price, active")
-      .eq("company_id", currentCompanyId)
-      .eq("active", true)
-      .order("name", { ascending: true });
-
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
-
-    setProducts(data || []);
-  }
-
-  function getAudioContext() {
+  const getAudioContext = useCallback(() => {
     try {
       const AudioContextClass =
         window.AudioContext ||
@@ -458,57 +527,35 @@ export default function CozinhaPage() {
     } catch {
       return null;
     }
-  }
+  }, []);
 
-  function playAlertPattern(audioContext: AudioContext) {
-    const startAt = audioContext.currentTime + 0.03;
-
-    const beeps = [
-      { offset: 0, frequency: 880, duration: 0.22 },
-      { offset: 0.32, frequency: 880, duration: 0.22 },
-      { offset: 0.64, frequency: 1108, duration: 0.28 },
-    ];
-
-    beeps.forEach((beep) => {
-      const oscillator = audioContext.createOscillator();
-      const gain = audioContext.createGain();
-      const beepStart = startAt + beep.offset;
-      const beepEnd = beepStart + beep.duration;
-
-      oscillator.type = "square";
-      oscillator.frequency.setValueAtTime(beep.frequency, beepStart);
-
-      gain.gain.setValueAtTime(0.0001, beepStart);
-      gain.gain.exponentialRampToValueAtTime(0.28, beepStart + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, beepEnd);
-
-      oscillator.connect(gain);
-      gain.connect(audioContext.destination);
-
-      oscillator.start(beepStart);
-      oscillator.stop(beepEnd + 0.03);
-    });
-  }
-
-  function playNewOrderSound() {
+  const playNewOrderSound = useCallback(() => {
     if (!soundEnabledRef.current) return;
 
     try {
       const audioContext = getAudioContext();
+
       if (!audioContext) return;
 
       playAlertPattern(audioContext);
     } catch {
       // O som é apenas uma melhoria operacional. Se falhar, o KDS segue funcionando.
     }
-  }
+  }, [getAudioContext]);
 
-  function toggleSound() {
+  const unlockOrderAlertSound = useCallback(() => {
+    if (!soundEnabledRef.current || audioUnlockedRef.current) return;
+
+    getAudioContext();
+  }, [getAudioContext]);
+
+  const toggleSound = useCallback(() => {
     const nextValue = !soundEnabledRef.current;
 
     soundEnabledRef.current = nextValue;
     setSoundEnabled(nextValue);
-    localStorage.setItem(
+
+    window.localStorage.setItem(
       ORDER_ALERT_SOUND_STORAGE_KEY,
       nextValue ? "true" : "false"
     );
@@ -527,13 +574,7 @@ export default function CozinhaPage() {
 
     playAlertPattern(audioContext);
     toast.success("Alerta sonoro da cozinha ativado.");
-  }
-
-  function unlockOrderAlertSound() {
-    if (!soundEnabledRef.current || audioUnlockedRef.current) return;
-
-    getAudioContext();
-  }
+  }, [getAudioContext]);
 
   async function toggleFullscreen() {
     try {
@@ -559,7 +600,9 @@ export default function CozinhaPage() {
     }
 
     const itemsHtml = order.order_items
-      .filter((item) => item.send_to_kitchen && item.kitchen_status !== "canceled")
+      .filter(
+        (item) => item.send_to_kitchen && item.kitchen_status !== "canceled"
+      )
       .map((item) => {
         const optionsHtml = (item.order_item_options || [])
           .map((option) => {
@@ -572,11 +615,7 @@ export default function CozinhaPage() {
         return `
           <div class="item">
             <strong>${item.quantity}x ${item.product_name}</strong>
-            ${
-              optionsHtml
-                ? `<ul class="options">${optionsHtml}</ul>`
-                : ""
-            }
+            ${optionsHtml ? `<ul class="options">${optionsHtml}</ul>` : ""}
             ${
               item.notes
                 ? `<p class="notes"><strong>Obs:</strong> ${item.notes}</p>`
@@ -704,23 +743,26 @@ export default function CozinhaPage() {
     ticketWindow.document.close();
   }
 
-  async function getNextOrderNumber(currentCompanyId: string) {
-    const { data, error } = await supabase
-      .from("orders")
-      .select("order_number")
-      .eq("company_id", currentCompanyId)
-      .order("order_number", { ascending: false })
-      .limit(1);
+  const getNextOrderNumber = useCallback(
+    async (currentCompanyId: string) => {
+      const { data, error } = await supabase
+        .from("orders")
+        .select("order_number")
+        .eq("company_id", currentCompanyId)
+        .order("order_number", { ascending: false })
+        .limit(1);
 
-    if (error) {
-      toast.error(error.message);
-      return 1;
-    }
+      if (error) {
+        toast.error(error.message);
+        return 1;
+      }
 
-    const lastOrderNumber = data?.[0]?.order_number || 0;
+      const lastOrderNumber = data?.[0]?.order_number || 0;
 
-    return lastOrderNumber + 1;
-  }
+      return lastOrderNumber + 1;
+    },
+    [supabase]
+  );
 
   function clearForm() {
     setOrigin("counter");
@@ -790,14 +832,7 @@ export default function CozinhaPage() {
     );
   }
 
-  function formatMoney(value: number) {
-    return Number(value || 0).toLocaleString("pt-BR", {
-      style: "currency",
-      currency: "BRL",
-    });
-  }
-
-  async function handleCreateOrder(e: React.FormEvent) {
+  async function handleCreateOrder(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
     if (!companyId) {
@@ -842,132 +877,128 @@ export default function CozinhaPage() {
 
     setSavingOrder(true);
 
-    const orderNumber = await getNextOrderNumber(companyId);
-    const subtotal = validItems.reduce((acc, item) => acc + item.total, 0);
+    try {
+      const orderNumber = await getNextOrderNumber(companyId);
+      const subtotal = validItems.reduce((acc, item) => acc + item.total, 0);
 
-    const { data: orderData, error: orderError } = await supabase
-      .from("orders")
-      .insert({
+      const { data: orderData, error: orderError } = await supabase
+        .from("orders")
+        .insert({
+          company_id: companyId,
+          order_number: orderNumber,
+          origin,
+          status: "confirmed",
+          kitchen_status: "pending",
+          payment_status: "pending",
+          table_name: tableName.trim() || null,
+          customer_name: customerName.trim() || null,
+          customer_phone: customerPhone.trim() || null,
+          subtotal,
+          delivery_fee: 0,
+          discount: 0,
+          total: subtotal,
+          notes: notes.trim() || null,
+          updated_at: new Date().toISOString(),
+        })
+        .select("id")
+        .single();
+
+      if (orderError) {
+        toast.error(orderError.message);
+        return;
+      }
+
+      const itemsPayload = validItems.map((item) => ({
+        order_id: orderData.id,
         company_id: companyId,
-        order_number: orderNumber,
-        origin,
-        status: "confirmed",
+        product_id: item.product_id,
+        product_name: item.product_name,
+        quantity: item.quantity,
+        unit_price: item.unit_price,
+        total: item.total,
+        notes: item.notes || null,
+        send_to_kitchen: true,
         kitchen_status: "pending",
-        payment_status: "pending",
-        table_name: tableName.trim() || null,
-        customer_name: customerName.trim() || null,
-        customer_phone: customerPhone.trim() || null,
-        subtotal,
-        delivery_fee: 0,
-        discount: 0,
-        total: subtotal,
-        notes: notes.trim() || null,
-        updated_at: new Date().toISOString(),
-      })
-      .select("id")
-      .single();
+      }));
 
-    if (orderError) {
-      toast.error(orderError.message);
+      const { error: itemsError } = await supabase
+        .from("order_items")
+        .insert(itemsPayload);
+
+      if (itemsError) {
+        toast.error(itemsError.message);
+        return;
+      }
+
+      clearForm();
+      setCreateOrderModalOpen(false);
+
+      await refreshOrders(companyId);
+
+      toast.success("Pedido enviado para a cozinha!");
+    } finally {
       setSavingOrder(false);
-      return;
     }
-
-    const itemsPayload = validItems.map((item) => ({
-      order_id: orderData.id,
-      company_id: companyId,
-      product_id: item.product_id,
-      product_name: item.product_name,
-      quantity: item.quantity,
-      unit_price: item.unit_price,
-      total: item.total,
-      notes: item.notes || null,
-      send_to_kitchen: true,
-      kitchen_status: "pending",
-    }));
-
-    const { error: itemsError } = await supabase
-      .from("order_items")
-      .insert(itemsPayload);
-
-    if (itemsError) {
-      toast.error(itemsError.message);
-      setSavingOrder(false);
-      return;
-    }
-
-    toast.success("Pedido enviado para a cozinha!");
-
-    clearForm();
-    setCreateOrderModalOpen(false);
-
-    await getOrders(companyId);
-
-    setSavingOrder(false);
   }
 
-  async function updateOrderStatus(orderId: string, status: KitchenStatus) {
-    if (!companyId) return;
+  const updateOrderStatus = useCallback(
+    async (orderId: string, status: KitchenStatus) => {
+      if (!companyId) return;
 
-    setUpdatingOrderId(orderId);
+      setUpdatingOrderId(orderId);
 
-    const orderStatus =
-      status === "preparing"
-        ? "in_progress"
-        : status === "ready"
-          ? "ready"
-          : status === "delivered"
-            ? "delivered"
-            : status === "canceled"
-              ? "canceled"
-              : "confirmed";
+      const orderStatus =
+        status === "preparing"
+          ? "in_progress"
+          : status === "ready"
+            ? "ready"
+            : status === "delivered"
+              ? "delivered"
+              : status === "canceled"
+                ? "canceled"
+                : "confirmed";
 
-    const { error: orderError } = await supabase
-      .from("orders")
-      .update({
-        kitchen_status: status,
-        status: orderStatus,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", orderId);
+      const { error: orderError } = await supabase
+        .from("orders")
+        .update({
+          kitchen_status: status,
+          status: orderStatus,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", orderId);
 
-    if (orderError) {
-      toast.error(orderError.message);
+      if (orderError) {
+        toast.error(orderError.message);
+        setUpdatingOrderId(null);
+        return;
+      }
+
+      const { error: itemsError } = await supabase
+        .from("order_items")
+        .update({
+          kitchen_status: status,
+        })
+        .eq("order_id", orderId)
+        .eq("send_to_kitchen", true);
+
+      if (itemsError) {
+        toast.error(itemsError.message);
+        setUpdatingOrderId(null);
+        return;
+      }
+
+      if (status === "pending") toast.success("Pedido movido para recebidos.");
+      if (status === "preparing") toast.success("Pedido movido para preparo.");
+      if (status === "ready") toast.success("Pedido marcado como pronto.");
+      if (status === "delivered") toast.success("Pedido finalizado.");
+      if (status === "canceled") toast.success("Pedido cancelado.");
+
+      await refreshOrders(companyId);
+
       setUpdatingOrderId(null);
-      return;
-    }
-
-    const { error: itemsError } = await supabase
-      .from("order_items")
-      .update({
-        kitchen_status: status,
-      })
-      .eq("order_id", orderId)
-      .eq("send_to_kitchen", true);
-
-    if (itemsError) {
-      toast.error(itemsError.message);
-      setUpdatingOrderId(null);
-      return;
-    }
-
-    if (status === "pending") toast.success("Pedido movido para recebidos.");
-    if (status === "preparing") toast.success("Pedido movido para preparo.");
-    if (status === "ready") toast.success("Pedido marcado como pronto.");
-    if (status === "delivered") toast.success("Pedido finalizado.");
-    if (status === "canceled") toast.success("Pedido cancelado.");
-
-    await getOrders(companyId);
-
-    setUpdatingOrderId(null);
-  }
-
-  function getOrderTitle(order: Order) {
-    if (order.table_name) return order.table_name;
-    if (order.customer_name) return order.customer_name;
-
-    return getOriginLabel(order.origin) || "Pedido";
-  }
+    },
+    [companyId, refreshOrders, supabase]
+  );
 
   function handleDragStart(event: DragStartEvent) {
     const orderId = String(event.active.id);
@@ -1002,17 +1033,25 @@ export default function CozinhaPage() {
   }
 
   useEffect(() => {
-    const storedPreference = localStorage.getItem(ORDER_ALERT_SOUND_STORAGE_KEY);
-    const shouldEnable = storedPreference !== "false";
+    const timeoutId = window.setTimeout(() => {
+      const storedPreference = window.localStorage.getItem(
+        ORDER_ALERT_SOUND_STORAGE_KEY
+      );
+      const shouldEnable = storedPreference !== "false";
 
-    soundEnabledRef.current = shouldEnable;
-    setSoundEnabled(shouldEnable);
+      soundEnabledRef.current = shouldEnable;
+      setSoundEnabled(shouldEnable);
 
-    if (storedPreference === null) {
-      localStorage.setItem(ORDER_ALERT_SOUND_STORAGE_KEY, "true");
-    }
+      if (storedPreference === null) {
+        window.localStorage.setItem(ORDER_ALERT_SOUND_STORAGE_KEY, "true");
+      }
+    }, 0);
 
-    const events: (keyof WindowEventMap)[] = ["pointerdown", "keydown", "touchstart"];
+    const events: (keyof WindowEventMap)[] = [
+      "pointerdown",
+      "keydown",
+      "touchstart",
+    ];
 
     events.forEach((eventName) => {
       window.addEventListener(eventName, unlockOrderAlertSound, {
@@ -1022,22 +1061,32 @@ export default function CozinhaPage() {
     });
 
     return () => {
+      window.clearTimeout(timeoutId);
+
       events.forEach((eventName) => {
         window.removeEventListener(eventName, unlockOrderAlertSound);
       });
     };
-  }, []);
+  }, [unlockOrderAlertSound]);
 
   useEffect(() => {
-    getCompanyId();
-  }, []);
+    const timeoutId = window.setTimeout(() => {
+      void loadPageData();
+    }, 0);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
+  }, [loadPageData]);
 
   useEffect(() => {
-    const interval = window.setInterval(() => {
+    const intervalId = window.setInterval(() => {
       setMinuteTicker((currentValue) => currentValue + 1);
     }, 60000);
 
-    return () => window.clearInterval(interval);
+    return () => {
+      window.clearInterval(intervalId);
+    };
   }, []);
 
   useEffect(() => {
@@ -1055,8 +1104,10 @@ export default function CozinhaPage() {
   useEffect(() => {
     if (!companyId) return;
 
+    let active = true;
+
     const channel = supabase
-      .channel(`kitchen-orders-${companyId}`)
+      .channel(`kitchen-orders-${companyId}-${realtimeId}`)
       .on(
         "postgres_changes",
         {
@@ -1066,7 +1117,12 @@ export default function CozinhaPage() {
           filter: `company_id=eq.${companyId}`,
         },
         async (payload) => {
-          const newOrder = payload.new as { id?: string; kitchen_status?: string } | null;
+          if (!active) return;
+
+          const newOrder = payload.new as {
+            id?: string;
+            kitchen_status?: string;
+          } | null;
 
           if (
             payload.eventType === "INSERT" &&
@@ -1077,7 +1133,7 @@ export default function CozinhaPage() {
             toast.success("Novo pedido recebido na cozinha!");
           }
 
-          await getOrders(companyId);
+          await refreshOrders(companyId);
         }
       )
       .on(
@@ -1089,15 +1145,18 @@ export default function CozinhaPage() {
           filter: `company_id=eq.${companyId}`,
         },
         async () => {
-          await getOrders(companyId);
+          if (!active) return;
+
+          await refreshOrders(companyId);
         }
       )
       .subscribe();
 
     return () => {
+      active = false;
       supabase.removeChannel(channel);
     };
-  }, [companyId]);
+  }, [companyId, playNewOrderSound, realtimeId, refreshOrders, supabase]);
 
   const filteredOrders = useMemo(() => {
     const normalizedSearch = search.trim().toLowerCase();
@@ -1141,7 +1200,7 @@ export default function CozinhaPage() {
         itemMatch
       );
     });
-  }, [orders, search, typeFilter, minuteTicker]);
+  }, [orders, search, typeFilter]);
 
   const pendingOrders = useMemo(() => {
     return filteredOrders.filter((order) => order.kitchen_status === "pending");
@@ -1247,7 +1306,7 @@ export default function CozinhaPage() {
 
           <button
             type="button"
-            onClick={() => companyId && getOrders(companyId)}
+            onClick={() => companyId && refreshOrders(companyId)}
             className="inline-flex h-11 items-center justify-center gap-2 rounded-2xl border border-neutral-300 bg-white px-4 text-sm font-semibold text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
           >
             <RefreshCw className="h-4 w-4" />
@@ -1504,7 +1563,7 @@ export default function CozinhaPage() {
               <div className="space-y-3">
                 {items.map((item, index) => (
                   <div
-                    key={index}
+                    key={`${index}-${item.product_id || "new-item"}`}
                     className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-900"
                   >
                     <div className="grid gap-3 sm:grid-cols-[1fr_90px_40px]">
@@ -1519,7 +1578,8 @@ export default function CozinhaPage() {
 
                         {products.map((product) => (
                           <option key={product.id} value={product.id}>
-                            {product.name} — {formatMoney(Number(product.price || 0))}
+                            {product.name} —{" "}
+                            {formatMoney(Number(product.price || 0))}
                           </option>
                         ))}
                       </select>
@@ -1547,8 +1607,8 @@ export default function CozinhaPage() {
 
                     {item.product_name && (
                       <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">
-                        Produto selecionado: {item.product_name} · Valor unitário:{" "}
-                        {formatMoney(item.unit_price)}
+                        Produto selecionado: {item.product_name} · Valor
+                        unitário: {formatMoney(item.unit_price)}
                       </p>
                     )}
 
@@ -1574,7 +1634,11 @@ export default function CozinhaPage() {
               <p className="mt-1 text-2xl font-bold text-orange-600 dark:text-orange-400">
                 {formatMoney(
                   items.reduce((acc, item) => {
-                    return acc + Number(item.quantity || 0) * Number(item.unit_price || 0);
+                    return (
+                      acc +
+                      Number(item.quantity || 0) *
+                        Number(item.unit_price || 0)
+                    );
                   }, 0)
                 )}
               </p>
@@ -1780,36 +1844,6 @@ function KitchenOrderCard({
   const late = isOrderLate(order);
   const veryLate = isOrderVeryLate(order);
 
-  function getElapsedTime(createdAt: string) {
-    const now = new Date();
-    const createdDate = new Date(createdAt);
-
-    const diffMs = now.getTime() - createdDate.getTime();
-    const diffMinutes = Math.max(Math.floor(diffMs / (1000 * 60)), 0);
-
-    if (diffMinutes < 1) return "Agora";
-    if (diffMinutes < 60) return `${diffMinutes} min`;
-
-    const hours = Math.floor(diffMinutes / 60);
-    const minutes = diffMinutes % 60;
-
-    return `${hours}h ${minutes}min`;
-  }
-
-  function formatMoney(value: number) {
-    return Number(value || 0).toLocaleString("pt-BR", {
-      style: "currency",
-      currency: "BRL",
-    });
-  }
-
-  function getOrderTitle(currentOrder: Order) {
-    if (currentOrder.table_name) return currentOrder.table_name;
-    if (currentOrder.customer_name) return currentOrder.customer_name;
-
-    return getOriginLabel(currentOrder.origin) || "Pedido";
-  }
-
   return (
     <div
       className={`rounded-3xl border bg-white p-4 shadow-sm transition hover:shadow-lg dark:bg-neutral-900 ${
@@ -1836,7 +1870,7 @@ function KitchenOrderCard({
           }`}
         >
           <Timer className="h-3.5 w-3.5" />
-          {getElapsedTime(order.created_at)}
+          {getElapsedTimeLabel(order.created_at)}
         </div>
       </div>
 
@@ -1859,7 +1893,8 @@ function KitchenOrderCard({
           </h4>
 
           <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-            Tipo: {getKitchenTypeLabel(order)} · Origem: {getOriginLabel(order.origin)}
+            Tipo: {getKitchenTypeLabel(order)} · Origem:{" "}
+            {getOriginLabel(order.origin)}
           </p>
 
           <p className="mt-1 text-xs font-semibold text-orange-600 dark:text-orange-400">
@@ -1884,7 +1919,9 @@ function KitchenOrderCard({
 
       <div className="mt-4 space-y-2">
         {order.order_items
-          .filter((item) => item.send_to_kitchen && item.kitchen_status !== "canceled")
+          .filter(
+            (item) => item.send_to_kitchen && item.kitchen_status !== "canceled"
+          )
           .map((item) => {
             const itemOptions = item.order_item_options || [];
 

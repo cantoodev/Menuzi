@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
   CircleDollarSign,
@@ -72,8 +72,40 @@ type FinishedSale = {
   totalPaid: number;
 };
 
+function getCategoryName(product: Product) {
+  if (!product.categories) return "Sem categoria";
+
+  if (Array.isArray(product.categories)) {
+    return product.categories[0]?.name || "Sem categoria";
+  }
+
+  return product.categories.name || "Sem categoria";
+}
+
+function getPaymentMethodLabel(method: string) {
+  const methods: Record<string, string> = {
+    pix: "Pix",
+    money: "Dinheiro",
+    debit_card: "Cartão de débito",
+    credit_card: "Cartão de crédito",
+  };
+
+  return methods[method] || method;
+}
+
+function formatMoney(value: number | null | undefined) {
+  return Number(value || 0).toLocaleString("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+  });
+}
+
+function parseMoneyInput(value: string) {
+  return Number(value.replace(",", ".") || 0);
+}
+
 export default function VendasPage() {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
 
   const [companyId, setCompanyId] = useState<string | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
@@ -94,7 +126,37 @@ export default function VendasPage() {
   const [saleSuccessModalOpen, setSaleSuccessModalOpen] = useState(false);
   const [finishedSale, setFinishedSale] = useState<FinishedSale | null>(null);
 
-  async function getCompanyId() {
+  const getProducts = useCallback(
+    async (currentCompanyId: string) => {
+      const { data, error } = await supabase
+        .from("products")
+        .select(
+          `
+          id,
+          name,
+          description,
+          price,
+          active,
+          categories (
+            name
+          )
+        `
+        )
+        .eq("company_id", currentCompanyId)
+        .eq("active", true)
+        .order("name", { ascending: true });
+
+      if (error) {
+        toast.error(error.message);
+        return [];
+      }
+
+      return (data || []) as Product[];
+    },
+    [supabase]
+  );
+
+  const getCompanyId = useCallback(async () => {
     const {
       data: { user },
     } = await supabase.auth.getUser();
@@ -119,66 +181,11 @@ export default function VendasPage() {
       return;
     }
 
+    const productsData = await getProducts(currentCompanyId);
+
     setCompanyId(currentCompanyId);
-    await getProducts(currentCompanyId);
-  }
-
-  async function getProducts(currentCompanyId: string) {
-    const { data, error } = await supabase
-      .from("products")
-      .select(`
-        id,
-        name,
-        description,
-        price,
-        active,
-        categories (
-          name
-        )
-      `)
-      .eq("company_id", currentCompanyId)
-      .eq("active", true)
-      .order("name", { ascending: true });
-
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
-
-    setProducts((data || []) as Product[]);
-  }
-
-  function getCategoryName(product: Product) {
-    if (!product.categories) return "Sem categoria";
-
-    if (Array.isArray(product.categories)) {
-      return product.categories[0]?.name || "Sem categoria";
-    }
-
-    return product.categories.name || "Sem categoria";
-  }
-
-  function getPaymentMethodLabel(method: string) {
-    const methods: Record<string, string> = {
-      pix: "Pix",
-      money: "Dinheiro",
-      debit_card: "Cartão de débito",
-      credit_card: "Cartão de crédito",
-    };
-
-    return methods[method] || method;
-  }
-
-  function formatMoney(value: number | null | undefined) {
-    return Number(value || 0).toLocaleString("pt-BR", {
-      style: "currency",
-      currency: "BRL",
-    });
-  }
-
-  function parseMoneyInput(value: string) {
-    return Number(value.replace(",", ".") || 0);
-  }
+    setProducts(productsData);
+  }, [getProducts, supabase]);
 
   function handleAddToCart(product: Product) {
     setCart((currentCart) => {
@@ -257,6 +264,47 @@ export default function VendasPage() {
     setPaymentAmount("");
     setDiscount("");
   }
+
+  const categories = Array.from(
+    new Set(products.map((product) => getCategoryName(product)))
+  ).sort((a, b) => a.localeCompare(b));
+
+  const filteredProducts = products.filter((product) => {
+    const normalizedSearch = search.trim().toLowerCase();
+    const categoryName = getCategoryName(product);
+
+    const matchesCategory =
+      selectedCategory === "all" || categoryName === selectedCategory;
+
+    const matchesSearch =
+      !normalizedSearch ||
+      product.name.toLowerCase().includes(normalizedSearch) ||
+      product.description?.toLowerCase().includes(normalizedSearch) ||
+      categoryName.toLowerCase().includes(normalizedSearch);
+
+    return matchesCategory && matchesSearch;
+  });
+
+  const subtotal = cart.reduce((acc, item) => {
+    return acc + Number(item.price) * Number(item.quantity);
+  }, 0);
+
+  const discountValue = parseMoneyInput(discount);
+
+  const discountAmount =
+    Number.isNaN(discountValue) || discountValue < 0 ? 0 : discountValue;
+
+  const total = Math.max(subtotal - discountAmount, 0);
+
+  const totalPaid = payments.reduce((acc, payment) => {
+    return acc + Number(payment.amount);
+  }, 0);
+
+  const remainingAmount = Math.max(total - totalPaid, 0);
+
+  const totalItems = cart.reduce((acc, item) => {
+    return acc + item.quantity;
+  }, 0);
 
   function handleFillRemainingAmount() {
     if (remainingAmount <= 0) return;
@@ -582,67 +630,14 @@ export default function VendasPage() {
   }
 
   useEffect(() => {
-    getCompanyId();
-  }, []);
-
-  const categories = useMemo(() => {
-    const categorySet = new Set<string>();
-
-    products.forEach((product) => {
-      categorySet.add(getCategoryName(product));
-    });
-
-    return Array.from(categorySet).sort((a, b) => a.localeCompare(b));
-  }, [products]);
-
-  const filteredProducts = useMemo(() => {
-    const normalizedSearch = search.trim().toLowerCase();
-
-    return products.filter((product) => {
-      const categoryName = getCategoryName(product);
-
-      const matchesCategory =
-        selectedCategory === "all" || categoryName === selectedCategory;
-
-      const matchesSearch =
-        !normalizedSearch ||
-        product.name.toLowerCase().includes(normalizedSearch) ||
-        product.description?.toLowerCase().includes(normalizedSearch) ||
-        categoryName.toLowerCase().includes(normalizedSearch);
-
-      return matchesCategory && matchesSearch;
-    });
-  }, [products, search, selectedCategory]);
-
-  const subtotal = useMemo(() => {
-    return cart.reduce((acc, item) => {
-      return acc + Number(item.price) * Number(item.quantity);
+    const timeoutId = window.setTimeout(() => {
+      void getCompanyId();
     }, 0);
-  }, [cart]);
 
-  const discountAmount = useMemo(() => {
-    const value = parseMoneyInput(discount);
-
-    if (Number.isNaN(value) || value < 0) return 0;
-
-    return value;
-  }, [discount]);
-
-  const total = useMemo(() => {
-    return Math.max(subtotal - discountAmount, 0);
-  }, [subtotal, discountAmount]);
-
-  const totalPaid = useMemo(() => {
-    return payments.reduce((acc, payment) => {
-      return acc + Number(payment.amount);
-    }, 0);
-  }, [payments]);
-
-  const remainingAmount = Math.max(total - totalPaid, 0);
-
-  const totalItems = useMemo(() => {
-    return cart.reduce((acc, item) => acc + item.quantity, 0);
-  }, [cart]);
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
+  }, [getCompanyId]);
 
   return (
     <div>
@@ -759,6 +754,7 @@ export default function VendasPage() {
                 {filteredProducts.map((product) => (
                   <button
                     key={product.id}
+                    type="button"
                     onClick={() => handleAddToCart(product)}
                     className="group rounded-2xl border border-neutral-200 bg-neutral-50 p-4 text-left transition hover:-translate-y-0.5 hover:border-orange-300 hover:bg-orange-50 dark:border-neutral-800 dark:bg-neutral-950 dark:hover:border-orange-500/40 dark:hover:bg-orange-500/10"
                   >
@@ -836,6 +832,7 @@ export default function VendasPage() {
                         </div>
 
                         <button
+                          type="button"
                           onClick={() => handleRemoveFromCart(item.product_id)}
                           className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-red-600 transition hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-500/10"
                         >
@@ -845,6 +842,7 @@ export default function VendasPage() {
 
                       <div className="mt-3 flex items-center gap-3">
                         <button
+                          type="button"
                           onClick={() =>
                             handleUpdateQuantity(item.product_id, "decrease")
                           }
@@ -858,6 +856,7 @@ export default function VendasPage() {
                         </span>
 
                         <button
+                          type="button"
                           onClick={() =>
                             handleUpdateQuantity(item.product_id, "increase")
                           }
@@ -977,6 +976,7 @@ export default function VendasPage() {
                       />
 
                       <button
+                        type="button"
                         onClick={handleFillRemainingAmount}
                         className="inline-flex h-10 items-center justify-center rounded-xl border border-neutral-300 bg-white px-3 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
                       >
@@ -985,6 +985,7 @@ export default function VendasPage() {
                     </div>
 
                     <button
+                      type="button"
                       onClick={handleAddPayment}
                       className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600"
                     >
@@ -1017,6 +1018,7 @@ export default function VendasPage() {
                           </div>
 
                           <button
+                            type="button"
                             onClick={() => handleRemovePayment(payment.id)}
                             className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-red-600 transition hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-500/10"
                           >
@@ -1029,8 +1031,11 @@ export default function VendasPage() {
                 )}
 
                 <button
+                  type="button"
                   onClick={handleOpenConfirmSaleModal}
-                  disabled={loading || remainingAmount > 0 || payments.length === 0}
+                  disabled={
+                    loading || remainingAmount > 0 || payments.length === 0
+                  }
                   className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-green-600 px-4 text-sm font-semibold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <CircleDollarSign className="h-4 w-4" />
@@ -1048,7 +1053,8 @@ export default function VendasPage() {
             <DialogTitle>Confirmar venda</DialogTitle>
 
             <DialogDescription className="text-neutral-500 dark:text-neutral-400">
-              Revise os itens, desconto, pagamentos e total antes de finalizar a venda.
+              Revise os itens, desconto, pagamentos e total antes de finalizar a
+              venda.
             </DialogDescription>
           </DialogHeader>
 
@@ -1142,6 +1148,7 @@ export default function VendasPage() {
 
           <DialogFooter>
             <button
+              type="button"
               onClick={() => setConfirmSaleModalOpen(false)}
               className="inline-flex h-10 items-center justify-center rounded-xl border border-neutral-300 bg-white px-4 text-sm font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
             >
@@ -1149,6 +1156,7 @@ export default function VendasPage() {
             </button>
 
             <button
+              type="button"
               onClick={handleFinishSale}
               disabled={loading}
               className="inline-flex h-10 items-center justify-center rounded-xl bg-green-600 px-4 text-sm font-semibold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50"
@@ -1168,7 +1176,8 @@ export default function VendasPage() {
             </DialogTitle>
 
             <DialogDescription className="text-neutral-500 dark:text-neutral-400">
-              A venda foi registrada no caixa, enviada para a cozinha e vinculada ao pedido.
+              A venda foi registrada no caixa, enviada para a cozinha e
+              vinculada ao pedido.
             </DialogDescription>
           </DialogHeader>
 

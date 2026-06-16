@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowRight,
@@ -423,7 +423,7 @@ const stepLabels = [
 ];
 
 export default function OnboardingPage() {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
   const router = useRouter();
 
   const [companyId, setCompanyId] = useState<string | null>(null);
@@ -477,7 +477,7 @@ export default function OnboardingPage() {
     return `${baseSlug || "minha-loja"}-${randomSuffix}`;
   }
 
-  async function ensureCompanyForCurrentUser() {
+  const ensureCompanyForCurrentUser = useCallback(async () => {
     const response = await fetch("/api/onboarding/ensure-company", {
       method: "POST",
     });
@@ -493,7 +493,7 @@ export default function OnboardingPage() {
     }
 
     return result.companyId as string;
-  }
+  }, []);
 
   function formatMoney(value: number) {
     return Number(value || 0).toLocaleString("pt-BR", {
@@ -520,6 +520,15 @@ export default function OnboardingPage() {
 
       return [...currentIds, productId];
     });
+  }
+
+  function handleBusinessTypeChange(nextBusinessType: BusinessType) {
+    const nextTemplate =
+      businessTemplates.find((template) => template.id === nextBusinessType) ||
+      businessTemplates[0];
+
+    setBusinessType(nextBusinessType);
+    setSelectedProductIds(nextTemplate.products.map((product) => product.id));
   }
 
   function selectAllTemplateProducts() {
@@ -570,7 +579,7 @@ export default function OnboardingPage() {
     setStep((currentStep) => Math.max(currentStep - 1, 1));
   }
 
-  async function loadOnboardingData() {
+  const loadOnboardingData = useCallback(async () => {
     setLoading(true);
 
     const {
@@ -691,7 +700,7 @@ export default function OnboardingPage() {
 
     setStep(Number(currentCompany.onboarding_step || 1));
     setLoading(false);
-  }
+  }, [ensureCompanyForCurrentUser, router, supabase]);
 
 
   async function createInitialTables(currentCompanyId: string) {
@@ -864,37 +873,42 @@ export default function OnboardingPage() {
   }
 
 
-  async function saveCurrentStep(nextStepValue: number) {
+  const saveCurrentStep = useCallback(
+    async (nextStepValue: number) => {
+      if (!companyId) return;
+
+      await supabase
+        .from("companies")
+        .update({
+          onboarding_step: nextStepValue,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", companyId);
+    },
+    [companyId, supabase]
+  );
+
+  useEffect(() => {
+    const timeoutId = window.setTimeout(() => {
+      void loadOnboardingData();
+    }, 0);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
+  }, [loadOnboardingData]);
+
+  useEffect(() => {
     if (!companyId) return;
 
-    await supabase
-      .from("companies")
-      .update({
-        onboarding_step: nextStepValue,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", companyId);
-  }
+    const timeoutId = window.setTimeout(() => {
+      void saveCurrentStep(step);
+    }, 0);
 
-  useEffect(() => {
-    loadOnboardingData();
-  }, []);
-
-  useEffect(() => {
-    if (!companyId) return;
-
-    saveCurrentStep(step);
-  }, [step, companyId]);
-
-  useEffect(() => {
-    const template = businessTemplates.find(
-      (currentTemplate) => currentTemplate.id === businessType
-    );
-
-    if (!template) return;
-
-    setSelectedProductIds(template.products.map((product) => product.id));
-  }, [businessType]);
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
+  }, [step, companyId, saveCurrentStep]);
 
   const progress = (step / 5) * 100;
 
@@ -1251,7 +1265,7 @@ export default function OnboardingPage() {
                       <button
                         key={template.id}
                         type="button"
-                        onClick={() => setBusinessType(template.id)}
+                        onClick={() => handleBusinessTypeChange(template.id)}
                         className={`group rounded-3xl border p-5 text-left transition-all duration-300 hover:-translate-y-0.5 hover:shadow-xl ${
                           isSelected
                             ? "border-orange-300 bg-orange-50 shadow-lg shadow-orange-500/10 ring-2 ring-orange-500/10 dark:border-orange-500/30 dark:bg-orange-500/10"

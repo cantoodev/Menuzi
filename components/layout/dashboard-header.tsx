@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Bell, CheckCheck, Menu } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 
@@ -14,6 +21,7 @@ import type { PlanType } from "@/lib/plans";
 import {
   Sheet,
   SheetContent,
+  SheetDescription,
   SheetHeader,
   SheetTitle,
   SheetTrigger,
@@ -47,10 +55,42 @@ function formatNotificationDate(value: string) {
   });
 }
 
+function playAlertPattern(audioContext: AudioContext) {
+  const startAt = audioContext.currentTime + 0.03;
+
+  const beeps = [
+    { offset: 0, frequency: 880, duration: 0.22 },
+    { offset: 0.32, frequency: 880, duration: 0.22 },
+    { offset: 0.64, frequency: 1108, duration: 0.28 },
+  ];
+
+  beeps.forEach((beep) => {
+    const oscillator = audioContext.createOscillator();
+    const gain = audioContext.createGain();
+    const beepStart = startAt + beep.offset;
+    const beepEnd = beepStart + beep.duration;
+
+    oscillator.type = "square";
+    oscillator.frequency.setValueAtTime(beep.frequency, beepStart);
+
+    gain.gain.setValueAtTime(0.0001, beepStart);
+    gain.gain.exponentialRampToValueAtTime(0.28, beepStart + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, beepEnd);
+
+    oscillator.connect(gain);
+    gain.connect(audioContext.destination);
+
+    oscillator.start(beepStart);
+    oscillator.stop(beepEnd + 0.03);
+  });
+}
+
 export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
   const router = useRouter();
   const pathname = usePathname();
+  const realtimeId = useId().replaceAll(":", "");
+
   const audioContextRef = useRef<AudioContext | null>(null);
   const audioUnlockedRef = useRef(false);
 
@@ -65,24 +105,27 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
     return notifications.filter((notification) => !notification.read_at).length;
   }, [notifications]);
 
-  async function loadNotifications(currentCompanyId: string) {
-    setLoadingNotifications(true);
+  const loadNotifications = useCallback(
+    async (currentCompanyId: string) => {
+      setLoadingNotifications(true);
 
-    const { data, error } = await supabase
-      .from("notifications")
-      .select("id, type, title, message, href, read_at, created_at")
-      .eq("company_id", currentCompanyId)
-      .order("created_at", { ascending: false })
-      .limit(8);
+      const { data, error } = await supabase
+        .from("notifications")
+        .select("id, type, title, message, href, read_at, created_at")
+        .eq("company_id", currentCompanyId)
+        .order("created_at", { ascending: false })
+        .limit(8);
 
-    if (!error) {
-      setNotifications((data || []) as NotificationItem[]);
-    }
+      if (!error) {
+        setNotifications((data || []) as NotificationItem[]);
+      }
 
-    setLoadingNotifications(false);
-  }
+      setLoadingNotifications(false);
+    },
+    [supabase]
+  );
 
-  function getAudioContext() {
+  const getAudioContext = useCallback(() => {
     try {
       const AudioContextClass =
         window.AudioContext ||
@@ -112,101 +155,35 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
     } catch {
       return null;
     }
-  }
+  }, []);
 
-  function playAlertPattern(audioContext: AudioContext) {
-    const startAt = audioContext.currentTime + 0.03;
-
-    const beeps = [
-      { offset: 0, frequency: 880, duration: 0.22 },
-      { offset: 0.32, frequency: 880, duration: 0.22 },
-      { offset: 0.64, frequency: 1108, duration: 0.28 },
-    ];
-
-    beeps.forEach((beep) => {
-      const oscillator = audioContext.createOscillator();
-      const gain = audioContext.createGain();
-      const beepStart = startAt + beep.offset;
-      const beepEnd = beepStart + beep.duration;
-
-      oscillator.type = "square";
-      oscillator.frequency.setValueAtTime(beep.frequency, beepStart);
-
-      gain.gain.setValueAtTime(0.0001, beepStart);
-      gain.gain.exponentialRampToValueAtTime(0.28, beepStart + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, beepEnd);
-
-      oscillator.connect(gain);
-      gain.connect(audioContext.destination);
-
-      oscillator.start(beepStart);
-      oscillator.stop(beepEnd + 0.03);
-    });
-  }
-
-  function playNewOrderSound() {
-    const soundPreference = localStorage.getItem(ORDER_ALERT_SOUND_STORAGE_KEY);
+  const playNewOrderSound = useCallback(() => {
+    const soundPreference = window.localStorage.getItem(
+      ORDER_ALERT_SOUND_STORAGE_KEY
+    );
 
     if (soundPreference === "false") return;
 
     try {
       const audioContext = getAudioContext();
+
       if (!audioContext) return;
 
       playAlertPattern(audioContext);
     } catch {
       // Mantém silencioso caso o navegador bloqueie áudio.
     }
-  }
+  }, [getAudioContext]);
 
-  function unlockOrderAlertSound() {
-    const soundPreference = localStorage.getItem(ORDER_ALERT_SOUND_STORAGE_KEY);
+  const unlockOrderAlertSound = useCallback(() => {
+    const soundPreference = window.localStorage.getItem(
+      ORDER_ALERT_SOUND_STORAGE_KEY
+    );
 
     if (soundPreference === "false" || audioUnlockedRef.current) return;
 
     getAudioContext();
-  }
-
-  async function getCompanyData() {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) return;
-
-    const { data: profileData, error: profileError } = await supabase
-      .from("profiles")
-      .select("company_id")
-      .eq("id", user.id)
-      .limit(1);
-
-    if (profileError) {
-      return;
-    }
-
-    const currentCompanyId = profileData?.[0]?.company_id;
-
-    if (!currentCompanyId) return;
-
-    setCompanyId(currentCompanyId);
-    await loadNotifications(currentCompanyId);
-
-    const { data: companyData, error: companyError } = await supabase
-      .from("companies")
-      .select("name")
-      .eq("id", currentCompanyId)
-      .limit(1);
-
-    if (companyError) {
-      return;
-    }
-
-    const currentCompanyName = companyData?.[0]?.name;
-
-    if (currentCompanyName) {
-      setCompanyName(currentCompanyName);
-    }
-  }
+  }, [getAudioContext]);
 
   async function handleNotificationClick(notification: NotificationItem) {
     if (!notification.read_at) {
@@ -253,13 +230,19 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
   }
 
   useEffect(() => {
-    const storedPreference = localStorage.getItem(ORDER_ALERT_SOUND_STORAGE_KEY);
+    const storedPreference = window.localStorage.getItem(
+      ORDER_ALERT_SOUND_STORAGE_KEY
+    );
 
     if (storedPreference === null) {
-      localStorage.setItem(ORDER_ALERT_SOUND_STORAGE_KEY, "true");
+      window.localStorage.setItem(ORDER_ALERT_SOUND_STORAGE_KEY, "true");
     }
 
-    const events: (keyof WindowEventMap)[] = ["pointerdown", "keydown", "touchstart"];
+    const events: (keyof WindowEventMap)[] = [
+      "pointerdown",
+      "keydown",
+      "touchstart",
+    ];
 
     events.forEach((eventName) => {
       window.addEventListener(eventName, unlockOrderAlertSound, {
@@ -273,17 +256,67 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
         window.removeEventListener(eventName, unlockOrderAlertSound);
       });
     };
-  }, []);
+  }, [unlockOrderAlertSound]);
 
   useEffect(() => {
-    getCompanyData();
-  }, []);
+    let active = true;
+
+    const timeoutId = window.setTimeout(() => {
+      async function loadCompanyData() {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+
+        if (!active || !user) return;
+
+        const { data: profileData, error: profileError } = await supabase
+          .from("profiles")
+          .select("company_id")
+          .eq("id", user.id)
+          .limit(1);
+
+        if (!active || profileError) return;
+
+        const currentCompanyId = profileData?.[0]?.company_id;
+
+        if (!currentCompanyId) return;
+
+        setCompanyId(currentCompanyId);
+        await loadNotifications(currentCompanyId);
+
+        if (!active) return;
+
+        const { data: companyData, error: companyError } = await supabase
+          .from("companies")
+          .select("name")
+          .eq("id", currentCompanyId)
+          .limit(1);
+
+        if (!active || companyError) return;
+
+        const currentCompanyName = companyData?.[0]?.name;
+
+        if (currentCompanyName) {
+          setCompanyName(currentCompanyName);
+        }
+      }
+
+      void loadCompanyData();
+    }, 0);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timeoutId);
+    };
+  }, [loadNotifications, supabase]);
 
   useEffect(() => {
     if (!companyId) return;
 
+    let active = true;
+
     const channel = supabase
-      .channel(`menuzi-notifications-header-${companyId}`)
+      .channel(`menuzi-notifications-header-${companyId}-${realtimeId}`)
       .on(
         "postgres_changes",
         {
@@ -293,10 +326,16 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
           filter: `company_id=eq.${companyId}`,
         },
         async (payload) => {
+          if (!active) return;
+
           const isOrderPage = pathname?.startsWith("/pedidos");
           const isKitchenPage = pathname?.startsWith("/cozinha");
 
-          if (payload.eventType === "INSERT" && !isOrderPage && !isKitchenPage) {
+          if (
+            payload.eventType === "INSERT" &&
+            !isOrderPage &&
+            !isKitchenPage
+          ) {
             playNewOrderSound();
           }
 
@@ -306,9 +345,17 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
       .subscribe();
 
     return () => {
+      active = false;
       supabase.removeChannel(channel);
     };
-  }, [companyId, pathname]);
+  }, [
+    companyId,
+    loadNotifications,
+    pathname,
+    playNewOrderSound,
+    realtimeId,
+    supabase,
+  ]);
 
   return (
     <header className="sticky top-0 z-50 border-b border-neutral-200/50 bg-neutral-50/70 px-4 py-3 backdrop-blur-md backdrop-saturate-150 supports-backdrop-filter:bg-neutral-50/60 dark:border-neutral-800/50 dark:bg-neutral-950/70 dark:supports-backdrop-filter:bg-neutral-950/60 sm:px-6 lg:px-8">
@@ -316,7 +363,11 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
         <div className="flex min-w-0 items-center gap-3">
           <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
             <SheetTrigger asChild>
-              <button className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-neutral-100 text-neutral-700 transition hover:bg-neutral-200 lg:hidden dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800">
+              <button
+                type="button"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-neutral-100 text-neutral-700 transition hover:bg-neutral-200 lg:hidden dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                aria-label="Abrir menu lateral"
+              >
                 <Menu className="h-5 w-5" />
               </button>
             </SheetTrigger>
@@ -327,6 +378,9 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
             >
               <SheetHeader className="sr-only">
                 <SheetTitle>Menu lateral</SheetTitle>
+                <SheetDescription>
+                  Navegação principal do painel administrativo do Menuzi.
+                </SheetDescription>
               </SheetHeader>
 
               <SidebarContent
@@ -338,12 +392,8 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
           </Sheet>
 
           <div className="min-w-0">
-            <p className="truncate text-sm font-semibold text-neutral-950 dark:text-neutral-50">
+            <p className="truncate text-sm font-bold text-neutral-950 dark:text-neutral-50">
               {companyName}
-            </p>
-
-            <p className="hidden text-xs text-neutral-500 dark:text-neutral-400 sm:block">
-              Painel administrativo
             </p>
           </div>
         </div>
@@ -354,9 +404,12 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
           <div className="relative">
             <button
               type="button"
-              onClick={() => setNotificationsOpen((currentValue) => !currentValue)}
+              onClick={() =>
+                setNotificationsOpen((currentValue) => !currentValue)
+              }
               className="relative inline-flex h-10 w-10 items-center justify-center rounded-xl border border-neutral-200 bg-white text-neutral-600 transition hover:bg-neutral-100 hover:text-neutral-950 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800 dark:hover:text-neutral-50"
               title="Notificações"
+              aria-label="Abrir notificações"
             >
               <Bell className="h-4 w-4" />
 
@@ -432,7 +485,9 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
                             )}
 
                             <span className="mt-1 block text-[11px] font-medium text-neutral-400 dark:text-neutral-500">
-                              {formatNotificationDate(notification.created_at)}
+                              {formatNotificationDate(
+                                notification.created_at
+                              )}
                             </span>
                           </span>
                         </button>
