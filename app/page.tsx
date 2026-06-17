@@ -1,235 +1,192 @@
 import Link from "next/link";
 import { MenuziLogo } from "@/components/brand/menuzi-logo";
+import { HowItWorksSlider } from "@/components/landing/how-it-works-slider";
 import type { ElementType, ReactNode } from "react";
 import {
   ArrowRight,
+  BadgeCheck,
   BarChart3,
   Boxes,
   CheckCircle2,
+  ChefHat,
+  ChevronDown,
   ClipboardList,
   CreditCard,
+  Globe2,
   HelpCircle,
   LayoutDashboard,
-  MapPin,
+  LockKeyhole,
+  MessageCircle,
+  MonitorSmartphone,
   QrCode,
+  ReceiptText,
   ShieldCheck,
   Sparkles,
-  Store,
   Table2,
   Truck,
-  Users,
   Wallet,
   Zap,
-  ChefHat,
 } from "lucide-react";
 
 import { Reveal, SpotlightCard } from "@/components/landing/reveal";
 
+const supportWhatsappUrl =
+  "https://wa.me/5500000000000?text=Ol%C3%A1%2C%20tenho%20interesse%20em%20conhecer%20o%20Menuzi.";
+
+const companyInfo = {
+  name: "Menuzi",
+  description: "Sistema de gestão para restaurantes, lanchonetes e deliverys.",
+  email: "contato@menuzi.com.br",
+  phone: "(31) 97543-3150",
+  address: "Belo Horizonte - MG",
+  instagram: "https://instagram.com",
+  facebook: "https://facebook.com",
+  website: "https://menuzi.vercel.app",
+};
+
+const services = [
+  {
+    title: "PDV e vendas",
+    description:
+      "Venda no balcão, registre pagamentos, aplique descontos e acompanhe as vendas do dia.",
+    icon: CreditCard,
+  },
+  {
+    title: "Mesas e comandas",
+    description:
+      "Controle mesas abertas, pedidos por comanda, divisão de conta e fechamento do atendimento.",
+    icon: Table2,
+  },
+  {
+    title: "Cardápio digital",
+    description:
+      "Tenha um link público para seu cardápio, com produtos, categorias e pedido pelo WhatsApp.",
+    icon: QrCode,
+  },
+  {
+    title: "Delivery",
+    description:
+      "Organize pedidos de entrega, retirada, taxa, pedido mínimo e dados do cliente.",
+    icon: Truck,
+  },
+  {
+    title: "Estoque",
+    description:
+      "Cadastre insumos, acompanhe quantidades, custos e ficha técnica dos produtos.",
+    icon: Boxes,
+  },
+  {
+    title: "Relatórios",
+    description:
+      "Veja vendas, ticket médio, formas de pagamento e produtos mais vendidos.",
+    icon: BarChart3,
+  },
+];
+
+const systemHighlights = [
+  "Dashboard com indicadores do dia",
+  "Abertura e fechamento de caixa",
+  "Mesas, comandas e pedidos",
+  "Cardápio digital com QR Code",
+  "Controle de estoque e ficha técnica",
+  "Relatórios de vendas e pagamentos",
+];
+
+const authorityItems = [
+  {
+    title: "Operação mais organizada",
+    description:
+      "Menos planilhas soltas e mais controle sobre pedidos, pagamentos, mesas e estoque.",
+    icon: BadgeCheck,
+  },
+  {
+    title: "Atendimento mais rápido",
+    description:
+      "A equipe lança pedidos, acompanha comandas e fecha contas com mais agilidade.",
+    icon: Zap,
+  },
+  {
+    title: "Painel responsivo",
+    description:
+      "Acesse no computador, tablet ou celular, sem instalação complicada.",
+    icon: MonitorSmartphone,
+  },
+];
+
+const pricingFeatures = [
+  "PDV, mesas e comandas",
+  "Cardápio digital com QR Code",
+  "Pedidos, clientes e delivery",
+  "Controle de caixa diário",
+  "Estoque e ficha técnica",
+  "Relatórios de vendas",
+  "Recibos e impressão",
+  "Programa de fidelidade",
+  "10 dias grátis",
+  "Sem cartão de crédito",
+  "Cancele quando quiser",
+  "Suporte para configuração",
+];
+
+const faqs = [
+  {
+    question: "O Menuzi tem teste grátis?",
+    answer:
+      "Sim. Você pode testar o Menuzi por 10 dias grátis, sem precisar cadastrar cartão de crédito.",
+  },
+  {
+    question: "Preciso instalar algum programa?",
+    answer:
+      "Não. O Menuzi funciona pelo navegador e pode ser acessado no computador, tablet ou celular.",
+  },
+  {
+    question: "Posso cancelar quando quiser?",
+    answer:
+      "Sim. Não existe fidelidade. Você pode cancelar quando quiser, sem multa ou burocracia.",
+  },
+  {
+    question: "O sistema funciona para delivery?",
+    answer:
+      "Sim. O Menuzi possui recursos para pedidos, retirada, delivery, dados do cliente e acompanhamento da operação.",
+  },
+  {
+    question: "O cardápio digital já vem incluso?",
+    answer:
+      "Sim. Você pode configurar seu cardápio, compartilhar o link e utilizar QR Code para os clientes acessarem.",
+  },
+  {
+    question: "Consigo falar com suporte?",
+    answer:
+      "Sim. A landing possui botão direto para falar com o suporte e tirar dúvidas antes de começar.",
+  },
+];
+
+const segments = [
+  "Restaurantes",
+  "Lanchonetes",
+  "Hamburguerias",
+  "Pizzarias",
+  "Bares",
+  "Food trucks",
+  "Cafeterias",
+  "Açaiterias",
+  "Pastelarias",
+  "Deliverys",
+];
+
 export default function HomePage() {
-  const premiumHighlights = [
-    {
-      title: "Venda sem travar a operação",
-      description:
-        "Use PDV, mesas e comandas com uma experiência fluida para o atendimento do dia a dia.",
-      icon: CreditCard,
-    },
-    {
-      title: "Cardápio digital com identidade",
-      description:
-        "Cada loja pode usar seu próprio link, cor, descrição e WhatsApp no cardápio público.",
-      icon: QrCode,
-    },
-    {
-      title: "Controle real do negócio",
-      description:
-        "Acompanhe caixa, pedidos, estoque, clientes e relatórios com mais clareza.",
-      icon: LayoutDashboard,
-    },
-  ];
-
-  const benefits = [
-    {
-      title: "Operação centralizada",
-      description:
-        "Vendas, mesas, comandas, delivery, clientes, estoque, caixa e relatórios em um só painel.",
-      icon: LayoutDashboard,
-    },
-    {
-      title: "Atendimento mais rápido",
-      description:
-        "PDV, mesas, comandas e cardápio QR Code para sua equipe atender com mais agilidade.",
-      icon: Zap,
-    },
-    {
-      title: "Gestão mais clara",
-      description:
-        "Acompanhe vendas, formas de pagamento, estoque, caixa e desempenho do restaurante.",
-      icon: BarChart3,
-    },
-    {
-      title: "Experiência premium",
-      description:
-        "Uma interface moderna, responsiva e fácil de usar no computador, tablet ou celular.",
-      icon: ShieldCheck,
-    },
-  ];
-
-  const features = [
-    {
-      title: "Vendas",
-      description: "Venda balcão, pedidos, múltiplos pagamentos e caixa.",
-      icon: CreditCard,
-      items: [
-        "PDV / Venda Balcão",
-        "Múltiplos pagamentos",
-        "Controle de caixa",
-        "Histórico de pedidos",
-      ],
-    },
-    {
-      title: "Atendimento",
-      description: "Mesas, comandas, clientes e pedidos com mais organização.",
-      icon: Table2,
-      items: [
-        "Mesas e comandas",
-        "Divisão de contas",
-        "Cadastro de clientes",
-        "Pedidos via WhatsApp",
-      ],
-    },
-    {
-      title: "Cardápio digital",
-      description: "Cardápio público com QR Code, carrinho e personalização.",
-      icon: QrCode,
-      items: [
-        "Link público por loja",
-        "QR Code do cardápio",
-        "Carrinho público",
-        "Cores da marca",
-      ],
-    },
-    {
-      title: "Delivery",
-      description: "Configure entrega por raio, taxas e pedido mínimo.",
-      icon: Truck,
-      items: [
-        "Faixas por distância",
-        "Taxa de entrega",
-        "Pedido mínimo",
-        "Simulador de frete",
-      ],
-    },
-    {
-      title: "Estoque",
-      description: "Controle insumos, entradas, saídas e alertas.",
-      icon: Boxes,
-      items: [
-        "Cadastro de insumos",
-        "Entrada e saída",
-        "Estoque mínimo",
-        "Histórico de movimentações",
-      ],
-    },
-    {
-      title: "Relatórios",
-      description: "Veja resultados e acompanhe o desempenho do negócio.",
-      icon: BarChart3,
-      items: [
-        "Vendas por período",
-        "Produtos mais vendidos",
-        "Formas de pagamento",
-        "Indicadores do dashboard",
-      ],
-    },
-  ];
-
-  const steps = [
-    {
-      number: "01",
-      title: "Crie sua conta",
-      description:
-        "Cadastre sua loja e comece com 10 dias grátis para testar o Menuzi.",
-      icon: Store,
-    },
-    {
-      number: "02",
-      title: "Configure sua loja",
-      description:
-        "Adicione dados, WhatsApp, endereço, cor da marca e link público do cardápio.",
-      icon: ShieldCheck,
-    },
-    {
-      number: "03",
-      title: "Cadastre produtos",
-      description:
-        "Organize categorias, preços, produtos ativos e informações do cardápio.",
-      icon: ChefHat,
-    },
-    {
-      number: "04",
-      title: "Comece a vender",
-      description:
-        "Use o PDV, mesas, comandas, delivery, caixa, estoque e relatórios em tempo real.",
-      icon: BarChart3,
-    },
-  ];
-
-  const segments = [
-    "Restaurantes",
-    "Lanchonetes",
-    "Pizzarias",
-    "Hamburguerias",
-    "Bares",
-    "Food trucks",
-    "Cafeterias",
-    "Açaiterias",
-    "Pastelarias",
-    "Deliverys",
-  ];
-
-  const faqs = [
-    {
-      question: "O Menuzi tem teste grátis?",
-      answer:
-        "Sim. Cada loja pode testar o Menuzi por 10 dias antes de contratar um plano.",
-    },
-    {
-      question: "Precisa instalar alguma coisa?",
-      answer:
-        "Não. O Menuzi roda pelo navegador e pode ser acessado pelo computador, tablet ou celular.",
-    },
-    {
-      question: "O cardápio QR Code já funciona?",
-      answer:
-        "Sim. A loja pode compartilhar o link público, gerar QR Code e receber pedidos pelo WhatsApp.",
-    },
-    {
-      question: "O sistema tem controle de delivery?",
-      answer:
-        "Sim. O Menuzi possui base de delivery por raio, com faixas de distância, taxa, pedido mínimo e simulador de frete.",
-    },
-    {
-      question: "O sistema funciona para quais tipos de negócio?",
-      answer:
-        "O Menuzi funciona para restaurantes, lanchonetes, pizzarias, bares, hamburguerias, food trucks, cafeterias e operações de delivery.",
-    },
-  ];
-
   return (
     <main className="min-h-screen overflow-hidden bg-white text-neutral-950">
-      <header className="fixed left-0 right-0 top-0 z-50 border-b border-white/40 bg-white/70 shadow-sm shadow-neutral-950/5 backdrop-blur-2xl backdrop-saturate-150">
-        <div className="mx-auto flex w-full max-w-7xl items-center justify-between px-4 py-4 sm:px-6 lg:px-8">
+      <header className="menuzi-glass-nav fixed left-0 right-0 top-0 z-50">
+        <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6 sm:py-4 lg:px-8">
           <MenuziLogo size="md" />
 
           <nav className="hidden items-center gap-7 text-sm font-medium text-neutral-500 lg:flex">
-            <a href="#beneficios" className="transition hover:text-orange-600">
-              Benefícios
+            <a href="#servicos" className="transition hover:text-orange-600">
+              Serviços
             </a>
-            <a
-              href="#funcionalidades"
-              className="transition hover:text-orange-600"
-            >
-              Funcionalidades
+            <a href="#sistema" className="transition hover:text-orange-600">
+              Sistema
             </a>
             <a
               href="#como-funciona"
@@ -245,106 +202,121 @@ export default function HomePage() {
             </a>
           </nav>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
+            <a
+              href={supportWhatsappUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="hidden h-10 items-center justify-center gap-2 rounded-xl border border-neutral-200 bg-white px-4 text-sm font-semibold text-neutral-700 transition hover:bg-neutral-50 hover:text-neutral-950 md:inline-flex"
+            >
+              <MessageCircle className="h-4 w-4" />
+              Suporte
+            </a>
+
             <Link
               href="/login"
-              className="hidden h-10 items-center justify-center rounded-xl px-4 text-sm font-semibold text-neutral-600 transition hover:bg-neutral-100 hover:text-neutral-950 sm:inline-flex"
+              className="inline-flex h-9 items-center justify-center rounded-xl border border-neutral-200 bg-white px-3 text-xs font-semibold text-neutral-700 transition hover:bg-neutral-50 hover:text-neutral-950 sm:h-10 sm:px-4 sm:text-sm"
             >
               Entrar
             </Link>
 
             <Link
               href="/cadastro"
-              className="inline-flex h-10 items-center justify-center rounded-xl bg-neutral-950 px-4 text-sm font-semibold text-white transition hover:bg-neutral-800"
+              className="inline-flex h-9 items-center justify-center rounded-xl bg-neutral-950 px-3 text-xs font-semibold text-white transition hover:bg-neutral-800 sm:h-10 sm:px-4 sm:text-sm"
             >
-              Começar grátis
+              Testar grátis
             </Link>
           </div>
         </div>
       </header>
 
-      <section className="relative bg-white pt-20">
+      <section className="relative bg-white pt-16 sm:pt-20">
         <div className="absolute inset-0 overflow-hidden">
-          <div className="menuzi-plasma absolute -left-24 top-24 h-80 w-80 rounded-full bg-orange-300/40 blur-3xl" />
-          <div className="menuzi-plasma absolute right-0 top-10 h-96 w-96 rounded-full bg-yellow-200/50 blur-3xl" />
-          <div className="menuzi-plasma absolute bottom-0 left-1/2 h-80 w-80 rounded-full bg-orange-500/20 blur-3xl" />
+          <div className="absolute left-1/2 top-0 h-[360px] w-[360px] -translate-x-1/2 rounded-full bg-orange-100 blur-3xl sm:h-[560px] sm:w-[560px]" />
+          <div className="absolute right-0 top-28 h-72 w-72 rounded-full bg-yellow-100 blur-3xl sm:h-96 sm:w-96" />
+          <div className="absolute left-0 top-48 h-64 w-64 rounded-full bg-orange-50 blur-3xl sm:h-80 sm:w-80" />
         </div>
 
-        <div className="relative mx-auto grid w-full max-w-7xl gap-14 px-4 py-20 sm:px-6 lg:grid-cols-[1fr_0.95fr] lg:px-8 lg:py-28">
+        <div className="relative mx-auto grid w-full max-w-7xl gap-10 px-4 py-12 sm:px-6 sm:py-20 lg:grid-cols-[1fr_1.02fr] lg:px-8 lg:py-28">
           <div className="flex flex-col justify-center">
             <Reveal direction="left">
-              <div className="inline-flex w-fit items-center gap-2 rounded-full border border-orange-200 bg-white/70 px-4 py-2 text-sm font-semibold text-orange-700 shadow-sm backdrop-blur">
+              <div className="menuzi-glass-soft inline-flex w-fit items-center gap-2 rounded-full px-3 py-2 text-xs font-semibold text-orange-700 sm:px-4 sm:text-sm">
                 <Sparkles className="h-4 w-4" />
-                Produto premium para restaurantes
+                10 dias grátis • sem cartão
               </div>
             </Reveal>
 
             <Reveal direction="left" delay={120}>
-              <h1 className="mt-7 max-w-4xl text-5xl font-semibold tracking-tight text-neutral-950 sm:text-6xl lg:text-7xl">
-                Controle seu restaurante com uma{" "}
+              <h1 className="mt-6 max-w-4xl text-4xl font-semibold tracking-tight text-neutral-950 sm:mt-7 sm:text-6xl lg:text-7xl">
+                Organize seu restaurante com um{" "}
                 <span className="menuzi-gradient-text font-bold">
-                  gestão mais inteligente.
+                  sistema simples de usar.
                 </span>
               </h1>
             </Reveal>
 
             <Reveal direction="left" delay={220}>
-              <p className="mt-6 max-w-2xl text-lg leading-8 text-neutral-600">
-                O Menuzi reúne atendimento, vendas, cardápio digital, delivery,
-                estoque, caixa e relatórios em uma plataforma premium para
-                restaurantes modernos.
+              <p className="mt-5 max-w-2xl text-base leading-7 text-neutral-600 sm:mt-6 sm:text-lg sm:leading-8">
+                O Menuzi reúne vendas, mesas, comandas, cardápio digital,
+                delivery, estoque, caixa e relatórios em uma experiência moderna
+                para a rotina do seu restaurante.
               </p>
             </Reveal>
 
             <Reveal direction="left" delay={320}>
-              <div className="mt-9 flex flex-col gap-3 sm:flex-row">
+              <div className="mt-7 grid gap-3 sm:mt-9 sm:flex sm:flex-row">
                 <Link
                   href="/cadastro"
-                  className="inline-flex h-13 items-center justify-center gap-2 rounded-2xl bg-orange-500 px-7 text-sm font-semibold text-white shadow-xl shadow-orange-500/25 transition hover:-translate-y-0.5 hover:bg-orange-600"
+                  className="inline-flex h-12 items-center justify-center gap-2 rounded-2xl bg-orange-500 px-6 text-sm font-semibold text-white shadow-xl shadow-orange-500/20 transition hover:-translate-y-0.5 hover:bg-orange-600 sm:px-7"
                 >
-                  Começar teste grátis
+                  Começar 10 dias grátis
                   <ArrowRight className="h-4 w-4" />
                 </Link>
 
                 <a
-                  href="#funcionalidades"
-                  className="inline-flex h-13 items-center justify-center rounded-2xl border border-neutral-300 bg-white px-7 text-sm font-semibold text-neutral-800 shadow-sm transition hover:-translate-y-0.5 hover:bg-neutral-50"
+                  href={supportWhatsappUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-12 items-center justify-center gap-2 rounded-2xl border border-neutral-300 bg-white px-6 text-sm font-semibold text-neutral-800 shadow-sm transition hover:-translate-y-0.5 hover:bg-neutral-50 sm:px-7"
                 >
-                  Ver funcionalidades
+                  <MessageCircle className="h-4 w-4" />
+                  Falar com suporte
                 </a>
               </div>
             </Reveal>
 
             <Reveal direction="left" delay={420}>
-              <div className="mt-8 grid gap-3 sm:grid-cols-3">
-                {["10 dias grátis", "Sem instalação", "Painel responsivo"].map(
-                  (item) => (
-                    <div
-                      key={item}
-                      className="menuzi-smooth-card flex items-center gap-2 rounded-2xl border border-neutral-200 bg-white/70 px-4 py-3 text-sm font-medium text-neutral-600 shadow-sm backdrop-blur"
-                    >
-                      <CheckCircle2 className="h-4 w-4 text-orange-500" />
-                      {item}
-                    </div>
-                  )
-                )}
+              <div className="mt-6 grid gap-2 sm:mt-8 sm:grid-cols-3 sm:gap-3">
+                {[
+                  "Sem cartão de crédito",
+                  "Sem instalação",
+                  "Acesso pelo navegador",
+                ].map((item) => (
+                  <div
+                    key={item}
+                    className="menuzi-smooth-card flex items-center gap-2 rounded-2xl border border-neutral-200 bg-white px-3 py-3 text-xs font-medium text-neutral-600 shadow-sm sm:px-4 sm:text-sm"
+                  >
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-orange-500" />
+                    {item}
+                  </div>
+                ))}
               </div>
             </Reveal>
           </div>
 
           <Reveal direction="right" delay={260}>
-            <DashboardMockup />
+            <BrowserDashboardMockup />
           </Reveal>
         </div>
       </section>
 
-      <section className="border-y border-neutral-200 bg-neutral-50 py-5">
+      <section className="border-y border-neutral-200 bg-neutral-50 py-4 sm:py-5">
         <div className="relative overflow-hidden">
-          <div className="menuzi-marquee flex w-max gap-3">
+          <div className="menuzi-marquee flex w-max gap-2 sm:gap-3">
             {[...segments, ...segments].map((segment, index) => (
               <div
                 key={`${segment}-${index}`}
-                className="inline-flex items-center gap-2 rounded-full border border-neutral-200 bg-white px-5 py-2 text-sm font-semibold text-neutral-700 shadow-sm"
+                className="inline-flex items-center gap-2 rounded-full border border-neutral-200 bg-white px-4 py-2 text-xs font-semibold text-neutral-700 shadow-sm sm:px-5 sm:text-sm"
               >
                 <ChefHat className="h-4 w-4 text-orange-500" />
                 {segment}
@@ -354,50 +326,120 @@ export default function HomePage() {
         </div>
       </section>
 
-      <section className="relative overflow-hidden bg-white px-4 py-24 sm:px-6 lg:px-8">
-        <div className="absolute left-0 top-1/2 h-72 w-72 -translate-y-1/2 rounded-full bg-orange-100 blur-3xl" />
-        <div className="absolute right-0 top-10 h-72 w-72 rounded-full bg-yellow-100 blur-3xl" />
-
-        <div className="relative mx-auto w-full max-w-7xl">
+      <section
+        id="servicos"
+        className="bg-white px-4 py-16 sm:px-6 sm:py-24 lg:px-8"
+      >
+        <div className="mx-auto w-full max-w-7xl">
           <Reveal>
-            <div className="mx-auto max-w-3xl text-center">
-              <span className="text-sm font-bold uppercase tracking-widest text-orange-500">
-                Experiência premium
+            <SectionHeader
+              eyebrow="Serviços e funcionalidades"
+              title="Tudo que sua operação precisa em um só painel."
+              description="Ferramentas para vender, atender, controlar caixa, acompanhar pedidos e entender melhor o desempenho da loja."
+              theme="light"
+              center
+            />
+          </Reveal>
+
+          <div className="mt-9 grid gap-4 sm:mt-12 md:grid-cols-2 xl:grid-cols-3">
+            {services.map((service, index) => {
+              const Icon = service.icon;
+
+              return (
+                <Reveal key={service.title} delay={index * 100}>
+                  <InteractiveCard theme="light">
+                    <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-orange-50 sm:h-13 sm:w-13">
+                      <Icon className="h-6 w-6 text-orange-500" />
+                    </div>
+
+                    <h3 className="mt-6 text-xl font-semibold text-neutral-950 sm:mt-7 sm:text-2xl">
+                      {service.title}
+                    </h3>
+
+                    <p className="mt-3 text-sm leading-6 text-neutral-600">
+                      {service.description}
+                    </p>
+                  </InteractiveCard>
+                </Reveal>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      <section
+        id="sistema"
+        className="relative overflow-hidden bg-neutral-950 px-4 py-16 text-white sm:px-6 sm:py-24 lg:px-8"
+      >
+        <div className="absolute -left-24 top-10 h-64 w-64 rounded-full bg-orange-500/20 blur-3xl sm:h-80 sm:w-80" />
+        <div className="absolute bottom-0 right-0 h-72 w-72 rounded-full bg-orange-300/10 blur-3xl sm:h-96 sm:w-96" />
+
+        <div className="relative mx-auto grid w-full max-w-7xl gap-10 lg:grid-cols-[0.9fr_1fr] lg:items-center">
+          <Reveal direction="left">
+            <div>
+              <span className="text-xs font-bold uppercase tracking-widest text-orange-400 sm:text-sm">
+                Veja o sistema em ação
               </span>
 
-              <h2 className="mt-4 text-4xl font-semibold tracking-tight text-neutral-950 sm:text-5xl">
-                Um sistema bonito, rápido e pronto para operação real.
+              <h2 className="mt-4 text-3xl font-semibold tracking-tight text-white sm:text-5xl">
+                Uma visão clara das principais rotinas do restaurante.
               </h2>
 
-              <p className="mt-5 text-sm leading-7 text-neutral-600">
-                O Menuzi foi pensado para parecer simples para a equipe, mas
-                poderoso para quem precisa gerenciar o restaurante com controle.
+              <p className="mt-5 text-sm leading-7 text-neutral-400">
+                O painel mostra os indicadores do dia, status do caixa, vendas,
+                pedidos, mesas, produtos e atalhos importantes para a operação.
               </p>
+
+              <div className="mt-7 grid gap-2 sm:mt-8 sm:gap-3">
+                {systemHighlights.map((item) => (
+                  <div
+                    key={item}
+                    className="flex items-center gap-3 rounded-2xl border border-neutral-800 bg-neutral-900 px-4 py-3 text-sm font-semibold text-neutral-300"
+                  >
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-orange-400" />
+                    {item}
+                  </div>
+                ))}
+              </div>
             </div>
           </Reveal>
 
-          <div className="mt-12 grid gap-5 md:grid-cols-3">
-            {premiumHighlights.map((item, index) => {
+          <Reveal direction="right" delay={180}>
+            <BrowserFeatureMockup />
+          </Reveal>
+        </div>
+      </section>
+
+      <section className="bg-neutral-50 px-4 py-16 sm:px-6 sm:py-24 lg:px-8">
+        <div className="mx-auto w-full max-w-7xl">
+          <Reveal>
+            <SectionHeader
+              eyebrow="Autoridade"
+              title="Mais controle para uma operação que não pode parar."
+              description="O Menuzi ajuda sua equipe a reduzir improvisos e acompanhar as informações mais importantes do dia."
+              theme="light"
+              center
+            />
+          </Reveal>
+
+          <div className="mt-9 grid gap-4 sm:mt-12 md:grid-cols-3">
+            {authorityItems.map((item, index) => {
               const Icon = item.icon;
 
               return (
                 <Reveal key={item.title} delay={index * 140}>
-                  <SpotlightCard className="menuzi-smooth-card rounded-4xl border border-neutral-200 bg-white p-6 shadow-sm">
-                    <div className="flex h-13 w-13 items-center justify-center rounded-2xl bg-orange-50">
+                  <SpotlightCard className="menuzi-smooth-card rounded-3xl border border-neutral-200 bg-white p-5 shadow-sm sm:rounded-4xl sm:p-6">
+                    <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-orange-50 sm:h-13 sm:w-13">
                       <Icon className="h-6 w-6 text-orange-500" />
                     </div>
 
-                    <h3 className="mt-8 text-xl font-semibold text-neutral-950">
+                    <h3 className="mt-6 text-lg font-semibold text-neutral-950 sm:mt-8 sm:text-xl">
                       {item.title}
                     </h3>
 
                     <p className="mt-3 text-sm leading-6 text-neutral-600">
                       {item.description}
                     </p>
-
-                    <div className="mt-8 h-1.5 overflow-hidden rounded-full bg-neutral-100">
-                      <div className="menuzi-soft-pulse h-full w-2/3 rounded-full bg-gradient-to-r from-orange-500 to-yellow-400" />
-                    </div>
                   </SpotlightCard>
                 </Reveal>
               );
@@ -406,356 +448,235 @@ export default function HomePage() {
         </div>
       </section>
 
-      <section
-        id="beneficios"
-        className="bg-neutral-50 px-4 py-24 sm:px-6 lg:px-8"
-      >
-        <div className="mx-auto w-full max-w-7xl">
-          <Reveal>
-            <SectionHeader
-              eyebrow="Benefícios"
-              title="Um painel pensado para deixar a operação mais leve."
-              description="Controle o restaurante com mais clareza, menos planilhas e menos improviso no dia a dia."
-              theme="light"
-            />
-          </Reveal>
-
-          <div className="mt-12 grid gap-5 md:grid-cols-2 xl:grid-cols-4">
-            {benefits.map((benefit, index) => {
-              const Icon = benefit.icon;
-
-              return (
-                <Reveal key={benefit.title} delay={index * 120}>
-                  <InteractiveCard theme="light">
-                    <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-orange-50">
-                      <Icon className="h-6 w-6 text-orange-500" />
-                    </div>
-
-                    <h3 className="mt-8 text-xl font-semibold text-neutral-950">
-                      {benefit.title}
-                    </h3>
-
-                    <p className="mt-3 text-sm leading-6 text-neutral-600">
-                      {benefit.description}
-                    </p>
-                  </InteractiveCard>
-                </Reveal>
-              );
-            })}
-          </div>
-        </div>
-      </section>
+      <HowItWorksSlider />
 
       <section
-        id="como-funciona"
-        className="relative overflow-hidden border-y border-neutral-800 bg-neutral-950 px-4 py-24 text-white sm:px-6 lg:px-8"
+        id="precos"
+        className="relative overflow-hidden bg-white px-4 py-16 sm:px-6 sm:py-24 lg:px-8"
       >
-        <div className="absolute -left-24 top-10 h-80 w-80 rounded-full bg-orange-500/20 blur-3xl" />
-        <div className="absolute bottom-0 right-0 h-96 w-96 rounded-full bg-orange-300/10 blur-3xl" />
+        <div className="absolute left-0 top-10 h-64 w-64 rounded-full bg-orange-100 blur-3xl sm:h-80 sm:w-80" />
+        <div className="absolute bottom-0 right-0 h-72 w-72 rounded-full bg-yellow-100 blur-3xl sm:h-96 sm:w-96" />
 
         <div className="relative mx-auto w-full max-w-7xl">
           <Reveal>
-            <SectionHeader
-              eyebrow="Como funciona"
-              title="Da criação da conta à primeira venda em poucos passos."
-              description="Um fluxo simples para configurar a loja, cadastrar produtos e começar a vender."
-              theme="dark"
-            />
-          </Reveal>
-
-          <div className="relative mt-14">
-            <div className="grid gap-5 lg:grid-cols-4">
-              {steps.map((step, index) => {
-                const Icon = step.icon;
-
-                return (
-                  <Reveal key={step.title} delay={index * 140}>
-                    <div className="menuzi-border-card menuzi-smooth-card rounded-3xl bg-neutral-900 p-px">
-                      <div className="h-full rounded-3xl border border-neutral-800 bg-neutral-950 p-6">
-                        <div className="flex items-center justify-between">
-                          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-orange-500 text-sm font-semibold text-white">
-                            {step.number}
-                          </div>
-
-                          <div className="menuzi-float flex h-11 w-11 items-center justify-center rounded-2xl bg-neutral-900">
-                            <Icon className="h-5 w-5 text-orange-400" />
-                          </div>
-                        </div>
-
-                        <h3 className="mt-8 text-xl font-semibold text-white">
-                          {step.title}
-                        </h3>
-
-                        <p className="mt-3 text-sm leading-6 text-neutral-400">
-                          {step.description}
-                        </p>
-
-                        <div className="mt-8 h-1.5 overflow-hidden rounded-full bg-neutral-800">
-                          <div
-                            className="h-full rounded-full bg-gradient-to-r from-orange-500 to-yellow-400"
-                            style={{ width: `${(index + 1) * 25}%` }}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  </Reveal>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section
-        id="funcionalidades"
-        className="bg-gradient-to-b from-neutral-50 to-white px-4 py-24 sm:px-6 lg:px-8"
-      >
-        <div className="mx-auto w-full max-w-7xl">
-          <Reveal>
-            <SectionHeader
-              eyebrow="Funcionalidades"
-              title="Tudo que seu restaurante precisa em um só lugar."
-              description="Módulos organizados para vendas, atendimento, gestão, delivery e acompanhamento do negócio."
-              theme="light"
-            />
-          </Reveal>
-
-          <div className="mt-12 grid gap-5 md:grid-cols-2 xl:grid-cols-3">
-            {features.map((feature, index) => {
-              const Icon = feature.icon;
-
-              return (
-                <Reveal key={feature.title} delay={index * 100}>
-                  <InteractiveCard theme="light">
-                    <div className="flex items-center justify-between">
-                      <div className="flex h-13 w-13 items-center justify-center rounded-2xl bg-orange-50">
-                        <Icon className="h-6 w-6 text-orange-500" />
-                      </div>
-
-                      <span className="rounded-full bg-neutral-100 px-3 py-1 text-xs font-semibold text-neutral-500">
-                        {feature.items.length} recursos
-                      </span>
-                    </div>
-
-                    <h3 className="mt-7 text-2xl font-semibold text-neutral-950">
-                      {feature.title}
-                    </h3>
-
-                    <p className="mt-3 text-sm leading-6 text-neutral-600">
-                      {feature.description}
-                    </p>
-
-                    <div className="mt-6 space-y-3">
-                      {feature.items.map((item) => (
-                        <div
-                          key={item}
-                          className="flex items-center gap-3 rounded-2xl border border-neutral-200 bg-neutral-50 px-4 py-3 text-sm font-medium text-neutral-700"
-                        >
-                          <CheckCircle2 className="h-4 w-4 text-orange-500" />
-                          {item}
-                        </div>
-                      ))}
-                    </div>
-                  </InteractiveCard>
-                </Reveal>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-
-      <section className="relative overflow-hidden bg-neutral-950 px-4 py-24 text-white sm:px-6 lg:px-8">
-        <div className="absolute inset-0">
-          <div className="menuzi-plasma absolute left-10 top-10 h-96 w-96 rounded-full bg-orange-500/20 blur-3xl" />
-          <div className="menuzi-plasma absolute bottom-0 right-10 h-96 w-96 rounded-full bg-yellow-400/10 blur-3xl" />
-        </div>
-
-        <div className="relative mx-auto grid w-full max-w-7xl gap-10 lg:grid-cols-[0.9fr_1fr] lg:items-center">
-          <Reveal direction="left">
-            <div>
-              <span className="text-sm font-bold uppercase tracking-widest text-orange-400">
-                Produto premium
-              </span>
-
-              <h2 className="mt-4 text-4xl font-semibold tracking-tight text-white sm:text-5xl">
-                Mais organização para vender, atender e acompanhar resultados.
-              </h2>
-
-              <p className="mt-5 text-sm leading-7 text-neutral-400">
-                O Menuzi foi criado para reunir as principais rotinas do
-                restaurante em uma experiência simples, moderna e preparada para
-                o crescimento da loja.
-              </p>
-
-              <div className="mt-8 grid gap-3 sm:grid-cols-2">
-                <MetricCard label="Atendimento" value="Mesas e comandas" />
-                <MetricCard label="Vendas" value="PDV completo" />
-                <MetricCard label="Delivery" value="Frete por raio" />
-                <MetricCard label="Gestão" value="Caixa e relatórios" />
-              </div>
-            </div>
-          </Reveal>
-
-          <Reveal direction="right" delay={180}>
-            <div className="rounded-4xl border border-neutral-800 bg-neutral-900 p-4">
-              <div className="rounded-3xl border border-neutral-800 bg-neutral-950 p-5">
-                <div className="mb-5 flex items-center justify-between">
-                  <div>
-                    <p className="text-sm text-neutral-500">
-                      Operação em tempo real
-                    </p>
-                    <h3 className="text-2xl font-semibold text-white">
-                      Controle do restaurante
-                    </h3>
-                  </div>
-
-                  <div className="rounded-full bg-orange-500 px-4 py-2 text-xs font-semibold text-white">
-                    Premium
-                  </div>
-                </div>
-
-                <div className="space-y-3">
-                  {[
-                    ["Mesa 04", "Comanda aberta", "R$ 86,50"],
-                    ["Balcão", "Venda em andamento", "R$ 42,00"],
-                    ["Delivery", "Pedido via WhatsApp", "R$ 71,90"],
-                  ].map(([name, status, value], index) => (
-                    <Reveal key={name} delay={index * 120}>
-                      <SpotlightCard className="menuzi-smooth-card rounded-2xl border border-neutral-800 bg-neutral-900 p-4">
-                        <div className="flex items-center justify-between gap-3">
-                          <div>
-                            <p className="font-semibold text-white">{name}</p>
-                            <p className="mt-1 text-xs text-neutral-500">
-                              {status}
-                            </p>
-                          </div>
-
-                          <span className="rounded-full bg-neutral-950 px-3 py-1 text-xs font-semibold text-orange-400">
-                            {value}
-                          </span>
-                        </div>
-                      </SpotlightCard>
-                    </Reveal>
-                  ))}
-                </div>
-
-                <div className="mt-5 grid gap-3 sm:grid-cols-2">
-                  <DarkFeatureCard icon={MapPin} title="Delivery por raio" />
-                  <DarkFeatureCard icon={Users} title="Clientes cadastrados" />
-                  <DarkFeatureCard icon={Boxes} title="Estoque controlado" />
-                  <DarkFeatureCard icon={Wallet} title="Caixa organizado" />
-                </div>
-              </div>
-            </div>
-          </Reveal>
-        </div>
-      </section>
-
-      <section id="precos" className="bg-white px-4 py-24 sm:px-6 lg:px-8">
-        <div className="mx-auto grid w-full max-w-7xl gap-10 lg:grid-cols-[0.9fr_1fr] lg:items-center">
-          <Reveal direction="left">
-            <div>
-              <span className="text-sm font-bold uppercase tracking-widest text-orange-500">
+            <div className="mx-auto max-w-4xl text-center">
+              <span className="text-xs font-bold uppercase tracking-widest text-orange-500 sm:text-sm">
                 Preços
               </span>
 
-              <h2 className="mt-4 text-4xl font-semibold tracking-tight text-neutral-950 sm:text-5xl">
-                Comece grátis. Assine quando fizer sentido.
+              <h2 className="mt-4 text-3xl font-semibold tracking-tight text-neutral-950 sm:text-5xl">
+                Comece grátis. Continue quando fizer sentido.
               </h2>
 
-              <p className="mt-5 max-w-xl text-sm leading-7 text-neutral-600">
-                Teste o Menuzi por 10 dias e veja como o sistema pode ajudar sua
-                loja a vender melhor, atender com mais agilidade e controlar a
-                operação.
+              <p className="mx-auto mt-5 max-w-2xl text-sm leading-7 text-neutral-600">
+                Teste o Menuzi por 10 dias, sem cartão de crédito. Configure sua
+                loja, cadastre produtos, simule pedidos e veja se o sistema
+                encaixa na sua operação.
               </p>
             </div>
           </Reveal>
 
-          <Reveal direction="right" delay={160}>
-            <div className="menuzi-border-card rounded-4xl bg-neutral-200 p-px">
-              <div className="rounded-4xl bg-neutral-50 p-5">
-                <div className="rounded-3xl border border-orange-200 bg-white p-7 shadow-xl shadow-orange-500/10">
-                  <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
+          <div className="mt-10 grid gap-8 sm:mt-14 lg:grid-cols-[1fr_0.85fr] lg:items-start">
+            <Reveal direction="left">
+              <SpotlightCard className="menuzi-glass menuzi-glass-highlight menuzi-glow-orange menuzi-smooth-card rounded-4xl p-3 sm:p-5">
+                <div className="rounded-3xl border border-white/70 bg-white/70 p-5 backdrop-blur-xl sm:p-8">
+                  <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
                     <div>
-                      <p className="text-sm font-bold uppercase tracking-widest text-orange-500">
-                        Plano Menuzi
-                      </p>
+                      <div className="inline-flex items-center gap-2 rounded-full border border-orange-200 bg-white px-3 py-2 text-[11px] font-bold uppercase tracking-wide text-orange-600 sm:px-4 sm:text-xs">
+                        <Sparkles className="h-4 w-4" />
+                        Teste gratuito
+                      </div>
 
-                      <h3 className="mt-3 text-4xl font-semibold text-neutral-950">
-                        Teste grátis
+                      <h3 className="mt-5 text-3xl font-semibold tracking-tight text-neutral-950 sm:text-5xl">
+                        10 dias grátis
                       </h3>
 
-                      <p className="mt-3 text-sm text-neutral-600">
-                        10 dias para experimentar o sistema.
+                      <p className="mt-3 max-w-xl text-sm leading-7 text-neutral-600">
+                        Comece sem compromisso. Não precisa cadastrar cartão de
+                        crédito e você pode cancelar quando quiser.
                       </p>
                     </div>
 
-                    <span className="rounded-full bg-orange-500 px-4 py-2 text-xs font-semibold text-white">
-                      Sem cartão
-                    </span>
+                    <div className="rounded-3xl border border-orange-200 bg-white p-5 text-center shadow-sm">
+                      <p className="text-xs font-bold uppercase tracking-widest text-neutral-400">
+                        Primeiro acesso
+                      </p>
+
+                      <div className="mt-3 flex items-end justify-center gap-2">
+                        <span className="text-5xl font-bold tracking-tight text-orange-500 sm:text-6xl">
+                          R$0
+                        </span>
+                        <span className="mb-2 text-sm font-semibold text-neutral-500">
+                          / teste
+                        </span>
+                      </div>
+
+                      <p className="mt-2 text-xs font-medium text-neutral-500">
+                        Sem cartão • Sem fidelidade
+                      </p>
+                    </div>
                   </div>
 
-                  <div className="mt-8 grid gap-3">
-                    {[
-                      "PDV, mesas e comandas",
-                      "Cardápio QR Code com WhatsApp",
-                      "Clientes e delivery por raio",
-                      "Estoque, caixa e relatórios",
-                      "Painel moderno e responsivo",
-                    ].map((item) => (
-                      <div
-                        key={item}
-                        className="flex items-center gap-3 rounded-2xl bg-neutral-50 px-4 py-3 text-sm font-semibold text-neutral-700"
-                      >
-                        <CheckCircle2 className="h-4 w-4 text-orange-500" />
-                        {item}
+                  <div className="mt-6 grid gap-3 sm:mt-8 sm:grid-cols-3">
+                    <PricingMiniCard
+                      icon={CheckCircle2}
+                      title="Sem cartão"
+                      description="Teste sem informar dados de pagamento."
+                    />
+
+                    <PricingMiniCard
+                      icon={LockKeyhole}
+                      title="Sem fidelidade"
+                      description="Você decide se continua depois do teste."
+                    />
+
+                    <PricingMiniCard
+                      icon={MessageCircle}
+                      title="Com suporte"
+                      description="Tire dúvidas antes de começar."
+                    />
+                  </div>
+
+                  <div className="my-7 border-t border-neutral-200 sm:my-8" />
+
+                  <p className="text-xs font-bold uppercase tracking-widest text-neutral-400 sm:text-sm">
+                    Incluído no teste
+                  </p>
+
+                  <div className="mt-5 grid gap-3 sm:mt-6 sm:grid-cols-2 sm:gap-4">
+                    {pricingFeatures.map((feature) => (
+                      <div key={feature} className="flex items-center gap-3">
+                        <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-orange-50">
+                          <CheckCircle2 className="h-4 w-4 text-orange-500" />
+                        </div>
+
+                        <span className="text-sm font-semibold text-neutral-700">
+                          {feature}
+                        </span>
                       </div>
                     ))}
                   </div>
 
-                  <Link
-                    href="/cadastro"
-                    className="mt-8 inline-flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-orange-500 px-6 text-sm font-semibold text-white transition hover:bg-orange-600"
-                  >
-                    Começar agora
-                    <ArrowRight className="h-4 w-4" />
-                  </Link>
+                  <div className="mt-7 grid gap-3 sm:mt-8 sm:grid-cols-2">
+                    <Link
+                      href="/cadastro"
+                      className="inline-flex h-12 items-center justify-center gap-2 rounded-2xl bg-orange-500 px-6 text-sm font-bold text-white transition hover:bg-orange-600"
+                    >
+                      Começar 10 dias grátis
+                      <ArrowRight className="h-4 w-4" />
+                    </Link>
+
+                    <a
+                      href={supportWhatsappUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex h-12 items-center justify-center gap-2 rounded-2xl border border-neutral-300 bg-white px-6 text-sm font-bold text-neutral-800 transition hover:bg-neutral-50"
+                    >
+                      <MessageCircle className="h-4 w-4" />
+                      Falar com suporte
+                    </a>
+                  </div>
+                </div>
+              </SpotlightCard>
+            </Reveal>
+
+            <Reveal direction="right" delay={180}>
+              <div className="space-y-5">
+                <div>
+                  <span className="text-xs font-bold uppercase tracking-widest text-orange-500 sm:text-sm">
+                    Por que testar?
+                  </span>
+
+                  <h3 className="mt-3 text-2xl font-semibold tracking-tight text-neutral-950 sm:text-3xl">
+                    Veja se o Menuzi resolve a rotina da sua loja.
+                  </h3>
+
+                  <p className="mt-3 text-sm leading-7 text-neutral-600">
+                    O teste foi pensado para você validar o sistema na prática
+                    antes de tomar qualquer decisão.
+                  </p>
+                </div>
+
+                <div className="space-y-3 sm:space-y-4">
+                  <PriceReason
+                    number="01"
+                    title="Comece sem compromisso"
+                    description="Você testa por 10 dias sem cartão de crédito, sem contrato e sem fidelidade."
+                  />
+
+                  <PriceReason
+                    number="02"
+                    title="Configure sua operação"
+                    description="Cadastre produtos, mesas, horários, cardápio e dados da loja para simular o uso real."
+                  />
+
+                  <PriceReason
+                    number="03"
+                    title="Teste as principais rotinas"
+                    description="Use PDV, mesas, pedidos, caixa, delivery, estoque e relatórios antes de contratar."
+                  />
+
+                  <PriceReason
+                    number="04"
+                    title="Decida com segurança"
+                    description="Se fizer sentido para sua loja, continue usando. Se não gostar, basta cancelar."
+                  />
+                </div>
+
+                <div className="rounded-3xl border border-orange-200 bg-orange-50 p-5">
+                  <div className="flex items-start gap-3">
+                    <ShieldCheck className="mt-1 h-5 w-5 shrink-0 text-orange-500" />
+
+                    <div>
+                      <p className="font-semibold text-orange-900">
+                        Transparente desde o primeiro acesso
+                      </p>
+
+                      <p className="mt-1 text-sm leading-6 text-orange-800/80">
+                        10 dias grátis, sem cartão de crédito e com liberdade
+                        para cancelar quando quiser.
+                      </p>
+                    </div>
+                  </div>
                 </div>
               </div>
-            </div>
-          </Reveal>
+            </Reveal>
+          </div>
         </div>
       </section>
 
-      <section id="faq" className="bg-neutral-50 px-4 py-24 sm:px-6 lg:px-8">
+      <section
+        id="faq"
+        className="bg-neutral-50 px-4 py-16 sm:px-6 sm:py-24 lg:px-8"
+      >
         <div className="mx-auto w-full max-w-4xl">
           <Reveal>
             <SectionHeader
               eyebrow="FAQ"
               title="Perguntas frequentes"
-              description="Respostas rápidas para entender como o Menuzi funciona."
+              description="Respostas rápidas para entender como o Menuzi funciona antes de começar."
               theme="light"
               center
             />
           </Reveal>
 
-          <div className="mt-12 space-y-4">
+          <div className="mt-9 space-y-3 sm:mt-12 sm:space-y-4">
             {faqs.map((faq, index) => (
               <Reveal key={faq.question} delay={index * 100}>
-                <details className="group rounded-3xl border border-neutral-200 bg-white p-6 shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg">
+                <details className="menuzi-glass-soft group rounded-3xl p-5 transition hover:-translate-y-0.5 sm:p-6">
                   <summary className="flex cursor-pointer list-none items-center justify-between gap-4">
                     <div className="flex items-center gap-3">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-orange-50">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-orange-50">
                         <HelpCircle className="h-5 w-5 text-orange-500" />
                       </div>
 
-                      <h3 className="font-semibold text-neutral-950">
+                      <h3 className="text-sm font-semibold text-neutral-950 sm:text-base">
                         {faq.question}
                       </h3>
                     </div>
 
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-neutral-100 text-xl font-semibold text-orange-500 transition group-open:rotate-45">
-                      +
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-neutral-100 text-orange-500 transition group-open:rotate-180">
+                      <ChevronDown className="h-5 w-5" />
                     </span>
                   </summary>
 
@@ -771,142 +692,221 @@ export default function HomePage() {
         </div>
       </section>
 
-      <section className="relative overflow-hidden bg-neutral-950 px-4 py-20 text-white sm:px-6 lg:px-8">
-        <div className="absolute left-1/2 top-0 h-96 w-96 -translate-x-1/2 rounded-full bg-orange-500/20 blur-3xl" />
-
-        <Reveal>
-          <div className="relative mx-auto flex w-full max-w-7xl flex-col items-center justify-between gap-8 rounded-4xl border border-neutral-800 bg-neutral-900 p-8 text-center md:flex-row md:text-left">
+      <section className="relative overflow-hidden bg-white px-4 py-14 sm:px-6 sm:py-20 lg:px-8">
+        <div className="menuzi-glass-dark menuzi-glass-highlight mx-auto max-w-7xl rounded-4xl p-6 text-white sm:p-8 lg:p-10">
+          <div className="grid gap-6 lg:grid-cols-[1fr_auto] lg:items-center">
             <div>
-              <p className="text-sm font-bold uppercase tracking-widest text-orange-400">
+              <p className="text-xs font-bold uppercase tracking-widest text-orange-400 sm:text-sm">
                 Comece agora
               </p>
 
-              <h2 className="mt-3 text-4xl font-semibold tracking-tight text-white">
-                Pronto para organizar seu restaurante?
+              <h2 className="mt-3 text-3xl font-semibold tracking-tight text-white sm:text-4xl">
+                Pronto para organizar sua operação?
               </h2>
 
-              <p className="mt-3 text-sm leading-7 text-neutral-400">
-                Crie sua conta e teste o Menuzi grátis por 10 dias.
+              <p className="mt-3 max-w-2xl text-sm leading-7 text-neutral-400">
+                Crie sua conta e teste o Menuzi por 10 dias grátis, sem cartão
+                de crédito.
               </p>
             </div>
 
-            <Link
-              href="/cadastro"
-              className="inline-flex h-13 shrink-0 items-center justify-center gap-2 rounded-2xl bg-orange-500 px-7 text-sm font-semibold text-white transition hover:-translate-y-0.5 hover:bg-orange-600"
-            >
-              Criar conta grátis
-              <ArrowRight className="h-4 w-4" />
-            </Link>
+            <div className="grid gap-3 sm:flex sm:flex-row">
+              <Link
+                href="/cadastro"
+                className="inline-flex h-12 items-center justify-center gap-2 rounded-2xl bg-orange-500 px-7 text-sm font-semibold text-white transition hover:-translate-y-0.5 hover:bg-orange-600"
+              >
+                Criar conta grátis
+                <ArrowRight className="h-4 w-4" />
+              </Link>
+
+              <a
+                href={supportWhatsappUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex h-12 items-center justify-center gap-2 rounded-2xl border border-neutral-700 bg-neutral-900 px-7 text-sm font-semibold text-white transition hover:bg-neutral-800"
+              >
+                <MessageCircle className="h-4 w-4" />
+                Falar com suporte
+              </a>
+            </div>
           </div>
-        </Reveal>
+        </div>
       </section>
+
+      <footer className="border-t border-neutral-200 bg-white px-4 py-10 sm:px-6 lg:px-8">
+        <div className="mx-auto grid max-w-7xl gap-8 md:grid-cols-3">
+          <div>
+            <MenuziLogo size="md" />
+
+            <p className="mt-4 max-w-md text-sm leading-7 text-neutral-600">
+              {companyInfo.description}
+            </p>
+
+            <div className="mt-5 flex items-center gap-3">
+              <a
+                href={companyInfo.instagram}
+                target="_blank"
+                rel="noreferrer"
+                className="flex h-10 w-10 items-center justify-center rounded-xl border border-neutral-200 text-neutral-600 transition hover:bg-neutral-50 hover:text-orange-500"
+                aria-label="Instagram"
+              >
+                <span className="text-xs font-bold">IG</span>
+              </a>
+
+              <a
+                href={companyInfo.facebook}
+                target="_blank"
+                rel="noreferrer"
+                className="flex h-10 w-10 items-center justify-center rounded-xl border border-neutral-200 text-neutral-600 transition hover:bg-neutral-50 hover:text-orange-500"
+                aria-label="Facebook"
+              >
+                <span className="text-xs font-bold">FB</span>
+              </a>
+
+              <a
+                href={companyInfo.website}
+                target="_blank"
+                rel="noreferrer"
+                className="flex h-10 w-10 items-center justify-center rounded-xl border border-neutral-200 text-neutral-600 transition hover:bg-neutral-50 hover:text-orange-500"
+                aria-label="Site"
+              >
+                <Globe2 className="h-4 w-4" />
+              </a>
+            </div>
+          </div>
+
+          <div>
+            <h3 className="font-semibold text-neutral-950">Dados da empresa</h3>
+
+            <div className="mt-4 space-y-3 text-sm text-neutral-600">
+              <p>{companyInfo.name}</p>
+              <p>{companyInfo.email}</p>
+              <p>{companyInfo.phone}</p>
+              <p>{companyInfo.address}</p>
+            </div>
+          </div>
+
+          <div>
+            <h3 className="font-semibold text-neutral-950">Links</h3>
+
+            <div className="mt-4 grid gap-3 text-sm text-neutral-600">
+              <a href="#servicos" className="transition hover:text-orange-500">
+                Serviços
+              </a>
+              <a
+                href="#como-funciona"
+                className="transition hover:text-orange-500"
+              >
+                Como funciona
+              </a>
+              <a href="#precos" className="transition hover:text-orange-500">
+                Preços
+              </a>
+              <a href="#faq" className="transition hover:text-orange-500">
+                FAQ
+              </a>
+              <a
+                href={supportWhatsappUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="transition hover:text-orange-500"
+              >
+                Falar com suporte
+              </a>
+            </div>
+          </div>
+        </div>
+
+        <div className="mx-auto mt-10 flex max-w-7xl flex-col gap-3 border-t border-neutral-200 pt-6 text-sm text-neutral-500 sm:flex-row sm:items-center sm:justify-between">
+          <p>
+            © {new Date().getFullYear()} Menuzi. Todos os direitos reservados.
+          </p>
+
+          <Link
+            href="/login"
+            className="font-semibold text-orange-500 transition hover:text-orange-600"
+          >
+            Acessar sistema
+          </Link>
+        </div>
+      </footer>
     </main>
   );
 }
 
-function DashboardMockup() {
+function BrowserDashboardMockup() {
   return (
     <div className="menuzi-float flex items-center justify-center lg:justify-end">
       <div className="relative w-full max-w-xl">
-        <div className="menuzi-orbit absolute -right-4 top-10 z-10 hidden h-14 w-14 items-center justify-center rounded-2xl border border-orange-200 bg-white shadow-xl shadow-orange-500/10 lg:flex">
-          <QrCode className="h-6 w-6 text-orange-500" />
-        </div>
+        <div className="absolute -inset-4 rounded-4xl bg-orange-500/20 blur-3xl sm:-inset-6" />
 
-        <div className="menuzi-orbit absolute -left-4 bottom-20 z-10 hidden h-14 w-14 items-center justify-center rounded-2xl border border-green-200 bg-white shadow-xl shadow-green-500/10 lg:flex">
-          <Truck className="h-6 w-6 text-green-600" />
-        </div>
+        <SpotlightCard className="menuzi-glass menuzi-glass-highlight menuzi-glow-orange relative overflow-hidden rounded-4xl">
+          <div className="flex items-center gap-2 border-b border-neutral-200 bg-neutral-50 px-3 py-3 sm:gap-3 sm:px-4">
+            <div className="flex gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-full bg-red-400 sm:h-3 sm:w-3" />
+              <span className="h-2.5 w-2.5 rounded-full bg-yellow-400 sm:h-3 sm:w-3" />
+              <span className="h-2.5 w-2.5 rounded-full bg-green-400 sm:h-3 sm:w-3" />
+            </div>
 
-        <div className="absolute -inset-6 rounded-4xl bg-orange-500/20 blur-3xl" />
+            <div className="flex min-w-0 flex-1 items-center gap-2 rounded-full border border-neutral-200 bg-white px-3 py-2 text-[10px] font-medium text-neutral-500 sm:px-4 sm:text-xs">
+              <LockKeyhole className="h-3.5 w-3.5 shrink-0 text-green-500" />
+              <span className="truncate">menuzi.vercel.app/dashboard</span>
+            </div>
+          </div>
 
-        <SpotlightCard className="relative rounded-4xl border border-neutral-200 bg-white p-4 shadow-2xl shadow-orange-500/15">
-          <div className="rounded-3xl border border-neutral-200 bg-neutral-50 p-5">
-            <div className="flex items-center justify-between border-b border-neutral-200 pb-4">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-500">
-                  <Store className="h-5 w-5 text-white" />
-                </div>
-
-                <div>
-                  <p className="font-semibold text-neutral-950">
-                    Restaurante Demo
-                  </p>
-                  <p className="text-xs text-neutral-500">
-                    Painel administrativo
-                  </p>
-                </div>
+          <div className="bg-white p-4 sm:p-5">
+            <div className="mb-4 flex items-start justify-between gap-3 sm:mb-5">
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-widest text-neutral-400 sm:text-xs">
+                  Dashboard
+                </p>
+                <h3 className="mt-1 text-xl font-semibold text-neutral-950 sm:text-2xl">
+                  Seu Restaurante
+                </h3>
               </div>
 
-              <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-600">
-                8d 14h
+              <span className="rounded-full bg-green-50 px-3 py-1 text-[10px] font-semibold text-green-600 sm:text-xs">
+                Caixa aberto
               </span>
             </div>
 
-            <div className="mt-5 grid gap-3 sm:grid-cols-2">
-              {[
-                ["Vendas hoje", "R$ 1.248,90"],
-                ["Pedidos", "32"],
-                ["Mesas ocupadas", "8"],
-                ["Ticket médio", "R$ 39,02"],
-              ].map(([label, value]) => (
-                <div
-                  key={label}
-                  className="menuzi-smooth-card rounded-2xl border border-neutral-200 bg-white p-4"
-                >
-                  <p className="text-sm text-neutral-500">{label}</p>
-                  <p className="mt-2 text-2xl font-semibold text-neutral-950">
-                    {value}
-                  </p>
-                </div>
-              ))}
+            <div className="grid grid-cols-2 gap-2 sm:gap-3">
+              <MockupStat label="Vendas hoje" value="R$ 1.248" />
+              <MockupStat label="Pedidos" value="32" />
+              <MockupStat label="Mesas" value="8/14" />
+              <MockupStat label="Ticket" value="R$ 39" />
             </div>
 
-            <div className="mt-5 rounded-2xl border border-neutral-200 bg-white p-4">
-              <div className="mb-4 flex items-center justify-between">
-                <p className="font-semibold text-neutral-950">
-                  Últimos pedidos
+            <div className="mt-4 rounded-2xl border border-neutral-200 bg-neutral-50 p-3 sm:mt-5 sm:p-4">
+              <div className="mb-3 flex items-center justify-between sm:mb-4">
+                <p className="text-sm font-semibold text-neutral-950">
+                  Rotina do dia
                 </p>
-                <p className="text-xs font-semibold text-orange-500">Ao vivo</p>
+                <p className="text-[10px] font-semibold text-orange-500 sm:text-xs">
+                  Em tempo real
+                </p>
               </div>
 
-              <div className="space-y-3">
-                {[
-                  ["Mesa 04", "R$ 86,50", "Pago"],
-                  ["Balcão", "R$ 42,00", "Aberto"],
-                  ["Delivery", "R$ 71,90", "WhatsApp"],
-                ].map(([origin, value, status]) => (
-                  <div
-                    key={origin}
-                    className="menuzi-smooth-card flex items-center justify-between rounded-xl bg-neutral-50 px-3 py-2"
-                  >
-                    <div>
-                      <p className="text-sm font-semibold text-neutral-950">
-                        {origin}
-                      </p>
-                      <p className="text-xs text-neutral-500">{status}</p>
-                    </div>
-
-                    <p className="text-sm font-semibold text-orange-500">
-                      {value}
-                    </p>
-                  </div>
-                ))}
+              <div className="grid gap-2 sm:gap-3">
+                <MockupFlowItem
+                  icon={Wallet}
+                  title="Abrir caixa"
+                  description="Valor inicial registrado"
+                  done
+                />
+                <MockupFlowItem
+                  icon={ClipboardList}
+                  title="Registrar vendas"
+                  description="PDV, mesas e delivery"
+                  done
+                />
+                <MockupFlowItem
+                  icon={ReceiptText}
+                  title="Fechar caixa"
+                  description="Conferência ao final do dia"
+                  done={false}
+                />
               </div>
-            </div>
-
-            <div className="mt-5 grid gap-3 sm:grid-cols-2">
-              <SmallMockupCard
-                icon={Wallet}
-                title="Caixa aberto"
-                description="Controle em tempo real"
-                color="orange"
-              />
-
-              <SmallMockupCard
-                icon={ClipboardList}
-                title="Pedidos ativos"
-                description="Mesas, balcão e delivery"
-                color="green"
-              />
             </div>
           </div>
         </SpotlightCard>
@@ -915,37 +915,164 @@ function DashboardMockup() {
   );
 }
 
-function SmallMockupCard({
+function BrowserFeatureMockup() {
+  return (
+    <div className="menuzi-browser-shell-glass rounded-4xl p-3 sm:p-4">
+      <div className="overflow-hidden rounded-3xl border border-neutral-800 bg-neutral-950">
+        <div className="flex items-center gap-2 border-b border-neutral-800 bg-neutral-900 px-3 py-3 sm:gap-3 sm:px-4">
+          <div className="flex gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-full bg-red-400 sm:h-3 sm:w-3" />
+            <span className="h-2.5 w-2.5 rounded-full bg-yellow-400 sm:h-3 sm:w-3" />
+            <span className="h-2.5 w-2.5 rounded-full bg-green-400 sm:h-3 sm:w-3" />
+          </div>
+
+          <div className="flex min-w-0 flex-1 items-center gap-2 rounded-full border border-neutral-800 bg-neutral-950 px-3 py-2 text-[10px] font-medium text-neutral-500 sm:px-4 sm:text-xs">
+            <LockKeyhole className="h-3.5 w-3.5 shrink-0 text-green-400" />
+            <span className="truncate">menuzi.vercel.app/dashboard</span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 p-4 sm:gap-4 sm:p-5">
+          <DarkModuleCard icon={LayoutDashboard} title="Dashboard" />
+          <DarkModuleCard icon={Table2} title="Mesas" />
+          <DarkModuleCard icon={QrCode} title="Cardápio QR" />
+          <DarkModuleCard icon={Truck} title="Delivery" />
+          <DarkModuleCard icon={Boxes} title="Estoque" />
+          <DarkModuleCard icon={BarChart3} title="Relatórios" />
+        </div>
+
+        <div className="border-t border-neutral-800 p-4 sm:p-5">
+          <div className="rounded-2xl border border-neutral-800 bg-neutral-900 p-4">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-semibold text-white">
+                  Pedido #128
+                </p>
+                <p className="mt-1 text-xs text-neutral-500">
+                  Mesa 04 • Em preparo
+                </p>
+              </div>
+
+              <span className="rounded-full bg-orange-500/10 px-3 py-1 text-xs font-semibold text-orange-400">
+                R$ 86,50
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function MockupStat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="menuzi-smooth-card rounded-2xl border border-neutral-200 bg-neutral-50 p-3 sm:p-4">
+      <p className="text-xs text-neutral-500 sm:text-sm">{label}</p>
+      <p className="mt-2 text-xl font-semibold text-neutral-950 sm:text-2xl">
+        {value}
+      </p>
+    </div>
+  );
+}
+
+function MockupFlowItem({
   icon: Icon,
   title,
   description,
-  color,
+  done,
 }: {
   icon: ElementType;
   title: string;
   description: string;
-  color: "orange" | "green";
+  done: boolean;
 }) {
-  const classes =
-    color === "orange"
-      ? "bg-orange-50 text-orange-500"
-      : "bg-green-50 text-green-600";
-
   return (
-    <SpotlightCard className="menuzi-smooth-card rounded-2xl border border-neutral-200 bg-white p-4">
+    <div className="flex items-center gap-3 rounded-2xl border border-neutral-200 bg-white px-3 py-3 sm:px-4">
+      <div
+        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl sm:h-10 sm:w-10 ${
+          done ? "bg-green-50 text-green-600" : "bg-orange-50 text-orange-500"
+        }`}
+      >
+        <Icon className="h-4 w-4 sm:h-5 sm:w-5" />
+      </div>
+
+      <div className="min-w-0">
+        <p className="truncate text-sm font-semibold text-neutral-950">
+          {title}
+        </p>
+        <p className="truncate text-xs text-neutral-500">{description}</p>
+      </div>
+    </div>
+  );
+}
+
+function DarkModuleCard({
+  icon: Icon,
+  title,
+}: {
+  icon: ElementType;
+  title: string;
+}) {
+  return (
+    <SpotlightCard className="menuzi-smooth-card rounded-2xl border border-neutral-800 bg-neutral-900 p-3 sm:p-4">
       <div className="flex items-center gap-3">
-        <div
-          className={`flex h-10 w-10 items-center justify-center rounded-xl ${classes}`}
-        >
-          <Icon className="h-5 w-5" />
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-500/10 sm:h-10 sm:w-10">
+          <Icon className="h-4 w-4 text-orange-400 sm:h-5 sm:w-5" />
+        </div>
+
+        <p className="text-sm font-semibold text-white">{title}</p>
+      </div>
+    </SpotlightCard>
+  );
+}
+
+function PricingMiniCard({
+  icon: Icon,
+  title,
+  description,
+}: {
+  icon: ElementType;
+  title: string;
+  description: string;
+}) {
+  return (
+    <div className="rounded-2xl border border-neutral-200 bg-white p-4">
+      <Icon className="h-5 w-5 text-orange-500" />
+      <p className="mt-3 text-sm font-semibold text-neutral-950">{title}</p>
+      <p className="mt-1 text-xs leading-5 text-neutral-500">{description}</p>
+    </div>
+  );
+}
+
+function PriceReason({
+  number,
+  title,
+  description,
+}: {
+  number: string;
+  title: string;
+  description: string;
+}) {
+  return (
+    <div className="relative overflow-hidden rounded-3xl border border-neutral-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-orange-200 hover:shadow-lg hover:shadow-orange-500/5">
+      <div className="absolute right-5 top-4 text-4xl font-bold text-orange-500/10">
+        {number}
+      </div>
+
+      <div className="relative flex gap-4">
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-orange-50">
+          <CheckCircle2 className="h-4 w-4 text-orange-500" />
         </div>
 
         <div>
-          <p className="text-sm font-semibold text-neutral-950">{title}</p>
-          <p className="text-xs text-neutral-500">{description}</p>
+          <h3 className="font-semibold text-neutral-950">{title}</h3>
+
+          <p className="mt-2 text-sm leading-6 text-neutral-600">
+            {description}
+          </p>
         </div>
       </div>
-    </SpotlightCard>
+    </div>
   );
 }
 
@@ -967,7 +1094,7 @@ function SectionHeader({
   return (
     <div className={center ? "mx-auto max-w-3xl text-center" : "max-w-3xl"}>
       <span
-        className={`text-sm font-bold uppercase tracking-widest ${
+        className={`text-xs font-bold uppercase tracking-widest sm:text-sm ${
           isDark ? "text-orange-400" : "text-orange-500"
         }`}
       >
@@ -975,7 +1102,7 @@ function SectionHeader({
       </span>
 
       <h2
-        className={`mt-4 text-4xl font-semibold tracking-tight sm:text-5xl ${
+        className={`mt-4 text-3xl font-semibold tracking-tight sm:text-5xl ${
           isDark ? "text-white" : "text-neutral-950"
         }`}
       >
@@ -983,7 +1110,7 @@ function SectionHeader({
       </h2>
 
       <p
-        className={`mt-5 text-sm leading-7 ${
+        className={`mt-4 text-sm leading-7 sm:mt-5 ${
           isDark ? "text-neutral-400" : "text-neutral-600"
         }`}
       >
@@ -1009,43 +1136,11 @@ function InteractiveCard({
       }`}
     >
       <div
-        className={`h-full rounded-3xl p-6 ${
+        className={`h-full rounded-3xl p-5 sm:p-6 ${
           isDark ? "bg-neutral-950" : "bg-white"
         }`}
       >
         {children}
-      </div>
-    </SpotlightCard>
-  );
-}
-
-function MetricCard({ label, value }: { label: string; value: string }) {
-  return (
-    <SpotlightCard className="menuzi-smooth-card rounded-2xl border border-neutral-800 bg-neutral-900 p-4">
-      <p className="text-xs font-semibold uppercase tracking-widest text-neutral-500">
-        {label}
-      </p>
-
-      <p className="mt-2 text-xl font-semibold text-white">{value}</p>
-    </SpotlightCard>
-  );
-}
-
-function DarkFeatureCard({
-  icon: Icon,
-  title,
-}: {
-  icon: ElementType;
-  title: string;
-}) {
-  return (
-    <SpotlightCard className="menuzi-smooth-card rounded-2xl border border-neutral-800 bg-neutral-900 p-4">
-      <div className="flex items-center gap-3">
-        <div className="menuzi-soft-pulse flex h-10 w-10 items-center justify-center rounded-xl bg-orange-500/10">
-          <Icon className="h-5 w-5 text-orange-400" />
-        </div>
-
-        <p className="text-sm font-semibold text-white">{title}</p>
       </div>
     </SpotlightCard>
   );
