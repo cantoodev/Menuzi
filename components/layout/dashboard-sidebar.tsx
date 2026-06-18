@@ -1,7 +1,6 @@
 "use client";
 
 import { SubscriptionAlert } from "@/components/layout/subscription-alert";
-import { SubscriptionCountdown } from "@/components/layout/subscription-countdown";
 
 import {
   useCallback,
@@ -55,23 +54,17 @@ const menuGroups = [
       { title: "Mesas e Comandas", href: "/mesas", icon: Table2 },
       { title: "Cozinha / KDS", href: "/cozinha", icon: ChefHat },
       { title: "Delivery", href: "/delivery", icon: Truck },
-      { title: "Clientes", href: "/clientes", icon: Users },
-      { title: "Fidelidade", href: "/fidelidade", icon: Gift },
     ],
   },
   {
     label: "Gestão",
     items: [
       { title: "Cardápio", href: "/cardapio", icon: ChefHat },
+      { title: "Clientes", href: "/clientes", icon: Users },
       { title: "Estoque", href: "/estoque", icon: Package },
       { title: "Financeiro", href: "/financeiro", icon: CreditCard },
       { title: "Relatórios", href: "/relatorios", icon: BarChart3 },
-    ],
-  },
-  {
-    label: "Sistema",
-    items: [
-      { title: "Configurações", href: "/configuracoes", icon: Settings },
+      { title: "Fidelidade", href: "/fidelidade", icon: Gift },
     ],
   },
 ];
@@ -87,6 +80,7 @@ type SubscriptionMessage = {
 
 type DashboardSidebarShellProps = {
   children: ReactNode;
+  header?: ReactNode;
   companyId: string;
   subscriptionMessage: SubscriptionMessage | null;
   planType: PlanType;
@@ -95,6 +89,7 @@ type DashboardSidebarShellProps = {
 
 export function DashboardSidebarShell({
   children,
+  header,
   companyId,
   subscriptionMessage,
   planType,
@@ -106,7 +101,7 @@ export function DashboardSidebarShell({
   useEffect(() => {
     const timeoutId = window.setTimeout(() => {
       const savedState = window.localStorage.getItem(
-        SIDEBAR_COLLAPSED_STORAGE_KEY
+        SIDEBAR_COLLAPSED_STORAGE_KEY,
       );
 
       setCollapsed(savedState === "true");
@@ -124,7 +119,7 @@ export function DashboardSidebarShell({
 
       window.localStorage.setItem(
         SIDEBAR_COLLAPSED_STORAGE_KEY,
-        String(newValue)
+        String(newValue),
       );
 
       return newValue;
@@ -146,6 +141,12 @@ export function DashboardSidebarShell({
           collapsed ? "lg:pl-20" : "lg:pl-72"
         }`}
       >
+        {header && (
+          <div className="sticky top-0 z-50 px-4 pt-3 sm:px-6 lg:px-8">
+            <div className="mx-auto w-full max-w-7xl">{header}</div>
+          </div>
+        )}
+
         <main className="mx-auto w-full max-w-7xl px-4 pb-6 pt-4 sm:px-6 lg:px-8">
           {subscriptionMessage && (
             <div data-alert>
@@ -188,6 +189,10 @@ export function SidebarContent({
   const [companyId, setCompanyId] = useState<string | null>(null);
   const [pendingOrdersCount, setPendingOrdersCount] = useState(0);
 
+  const hasProAccess = planType === "pro";
+  const settingsActive =
+    pathname === "/configuracoes" || pathname.startsWith("/configuracoes/");
+
   const loadPendingOrdersCount = useCallback(
     async (currentCompanyId: string) => {
       const { count, error } = await supabase
@@ -200,7 +205,7 @@ export function SidebarContent({
         setPendingOrdersCount(count || 0);
       }
     },
-    [supabase]
+    [supabase],
   );
 
   useEffect(() => {
@@ -261,9 +266,7 @@ export function SidebarContent({
     let active = true;
 
     const channel = supabase
-      .channel(
-        `menuzi-pending-orders-sidebar-${companyId}-${sidebarRealtimeId}`
-      )
+      .channel(`menuzi-pending-orders-sidebar-${companyId}-${sidebarRealtimeId}`)
       .on(
         "postgres_changes",
         {
@@ -276,7 +279,7 @@ export function SidebarContent({
           if (!active) return;
 
           await loadPendingOrdersCount(companyId);
-        }
+        },
       )
       .subscribe();
 
@@ -286,61 +289,45 @@ export function SidebarContent({
     };
   }, [companyId, loadPendingOrdersCount, sidebarRealtimeId, supabase]);
 
-  const hasProAccess = planType === "pro";
-
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className={collapsed ? "shrink-0 p-3" : "shrink-0 p-4"}>
         <div
-          className={`rounded-2xl border border-neutral-200 bg-neutral-50 transition-all duration-300 dark:border-neutral-800 dark:bg-neutral-900 ${
-            collapsed ? "p-2" : "p-4"
+          className={`rounded-2xl border border-neutral-200 bg-white transition-all duration-300 dark:border-neutral-800 dark:bg-neutral-900 ${
+            collapsed ? "p-2" : "p-3"
           }`}
         >
           <div
             className={`flex items-center ${
-              collapsed ? "justify-center" : "gap-3"
+              collapsed ? "flex-col gap-2" : "gap-3"
             }`}
           >
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white ring-1 ring-neutral-200 dark:bg-neutral-950 dark:ring-neutral-800">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-neutral-950 text-white ring-1 ring-neutral-950/10 dark:bg-white dark:text-neutral-950 dark:ring-white/10">
               <Store className="h-5 w-5 text-orange-500" />
             </div>
 
             {!collapsed && (
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-semibold text-neutral-950 dark:text-neutral-50">
                   {companyName}
                 </p>
-
-                <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                  Conta empresarial
-                </p>
               </div>
             )}
+
+            <Link
+              href="/configuracoes"
+              onClick={onNavigate}
+              title="Configurações"
+              aria-label="Configurações"
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition ${
+                settingsActive
+                  ? "border-orange-200 bg-orange-50 text-orange-600 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400"
+                  : "border-neutral-200 bg-neutral-50 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-950 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-50"
+              }`}
+            >
+              <Settings className="h-4 w-4" />
+            </Link>
           </div>
-
-          {!collapsed && (
-            <>
-              <div className="mt-4">
-                <SubscriptionCountdown />
-              </div>
-
-              <div
-                className={`mt-3 inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold ${
-                  hasProAccess
-                    ? "bg-orange-50 text-orange-700 ring-1 ring-orange-200 dark:bg-orange-500/10 dark:text-orange-400 dark:ring-orange-500/20"
-                    : "bg-neutral-100 text-neutral-600 ring-1 ring-neutral-200 dark:bg-neutral-800 dark:text-neutral-300 dark:ring-neutral-700"
-                }`}
-              >
-                {hasProAccess ? (
-                  <Crown className="h-3.5 w-3.5" />
-                ) : (
-                  <Lock className="h-3.5 w-3.5" />
-                )}
-
-                {planLabel}
-              </div>
-            </>
-          )}
         </div>
 
         {onToggle && (
@@ -372,7 +359,7 @@ export function SidebarContent({
         {menuGroups.map((group) => (
           <div key={group.label}>
             {!collapsed ? (
-              <p className="mb-2 px-3 text-xs font-semibold uppercase tracking-wider text-neutral-400 dark:text-neutral-600">
+              <p className="mb-2 px-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-neutral-400 dark:text-neutral-600">
                 {group.label}
               </p>
             ) : (
@@ -409,12 +396,10 @@ export function SidebarContent({
                         : undefined
                     }
                     className={`group relative flex items-center rounded-xl text-sm font-medium transition ${
-                      collapsed
-                        ? "h-11 justify-center px-0"
-                        : "gap-3 px-3 py-2"
+                      collapsed ? "h-11 justify-center px-0" : "gap-3 px-3 py-2"
                     } ${
                       isActive
-                        ? "bg-orange-500 text-white"
+                        ? "bg-neutral-950 text-white dark:bg-neutral-50 dark:text-neutral-950"
                         : locked
                           ? "text-neutral-400 hover:bg-orange-50 hover:text-orange-700 dark:text-neutral-600 dark:hover:bg-orange-500/10 dark:hover:text-orange-400"
                           : "text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-neutral-900 dark:hover:text-neutral-50"
@@ -423,7 +408,7 @@ export function SidebarContent({
                     <Icon
                       className={`h-4 w-4 shrink-0 ${
                         isActive
-                          ? "text-white"
+                          ? "text-orange-500"
                           : locked
                             ? "text-neutral-400 group-hover:text-orange-500 dark:text-neutral-600"
                             : "text-neutral-400 group-hover:text-orange-500 dark:text-neutral-500"
@@ -484,50 +469,61 @@ export function SidebarContent({
         ))}
       </nav>
 
-      <div className="shrink-0 border-t border-neutral-200 p-3 transition-all duration-300 dark:border-neutral-800">
+      <div className="shrink-0 px-3 pb-3 pt-2 transition-all duration-300">
         {collapsed ? (
           <Link
-            href={hasProAccess ? "/dashboard" : "/upgrade"}
+            href="/upgrade"
             title={hasProAccess ? planLabel : "Atualizar para Pro"}
-            className={`flex h-11 items-center justify-center rounded-xl border ${
+            className={`relative flex h-11 items-center justify-center overflow-hidden rounded-2xl border transition ${
               hasProAccess
-                ? "border-orange-200 bg-orange-50 dark:border-orange-500/20 dark:bg-orange-500/10"
-                : "border-neutral-200 bg-neutral-50 hover:border-orange-200 hover:bg-orange-50 dark:border-neutral-800 dark:bg-neutral-900 dark:hover:border-orange-500/20 dark:hover:bg-orange-500/10"
+                ? "border-orange-200 bg-orange-50 text-orange-600 hover:bg-orange-100 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400 dark:hover:bg-orange-500/15"
+                : "border-neutral-200 bg-white text-neutral-700 shadow-sm hover:border-orange-200 hover:bg-orange-50 hover:text-orange-600 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:border-orange-500/20 dark:hover:bg-orange-500/10 dark:hover:text-orange-400"
             }`}
           >
+            <span className="pointer-events-none absolute -right-4 -top-4 h-10 w-10 rounded-full bg-orange-500/20 blur-xl dark:bg-orange-500/30" />
+
             {hasProAccess ? (
-              <Crown className="h-4 w-4 text-orange-500" />
+              <Crown className="relative h-4 w-4" />
             ) : (
-              <Lock className="h-4 w-4 text-neutral-500" />
+              <Lock className="relative h-4 w-4" />
             )}
           </Link>
-        ) : hasProAccess ? (
-          <div className="rounded-xl border border-orange-200 bg-orange-50 px-3 py-2 dark:border-orange-500/20 dark:bg-orange-500/10">
-            <p className="flex items-center gap-2 text-xs font-semibold text-orange-700 dark:text-orange-400">
-              <Crown className="h-3.5 w-3.5" />
-              {planLabel}
-            </p>
-
-            <p className="mt-0.5 text-[11px] leading-4 text-neutral-500 dark:text-neutral-400">
-              Recursos Pro liberados para esta empresa.
-            </p>
-          </div>
         ) : (
-          <Link
-            href="/upgrade"
-            className="block rounded-xl border border-orange-200 bg-orange-50 px-3 py-2 transition hover:bg-orange-100 dark:border-orange-500/20 dark:bg-orange-500/10 dark:hover:bg-orange-500/15"
-          >
-            <p className="flex items-center gap-2 text-xs font-semibold text-neutral-950 dark:text-neutral-50">
-              <Crown className="h-3.5 w-3.5 text-orange-500" />
-              Atualize para Pro
-            </p>
+          <div className="relative overflow-hidden rounded-2xl border border-orange-200/80 bg-gradient-to-br from-white via-orange-50/70 to-white p-3 text-neutral-950 shadow-sm shadow-orange-500/5 dark:border-orange-500/20 dark:from-neutral-950 dark:via-neutral-900 dark:to-neutral-950 dark:text-white dark:shadow-black/20">
+            <div className="pointer-events-none absolute -right-10 -top-10 h-28 w-28 rounded-full bg-orange-500/20 blur-2xl dark:bg-orange-500/35" />
+            <div className="pointer-events-none absolute -bottom-12 left-6 h-24 w-24 rounded-full bg-orange-300/20 blur-2xl dark:bg-orange-400/15" />
 
-            <p className="mt-0.5 text-[11px] leading-4 text-neutral-500 dark:text-neutral-400">
-              Libere PDV, KDS, Delivery, Estoque e Fidelidade.
-            </p>
-          </Link>
+            <div className="relative flex items-start justify-between gap-3">
+              <div className="flex min-w-0 items-start gap-2.5">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-orange-500 text-white ring-4 ring-orange-500/15 dark:ring-orange-500/20">
+                  {hasProAccess ? (
+                    <Crown className="h-4 w-4" />
+                  ) : (
+                    <Lock className="h-4 w-4" />
+                  )}
+                </div>
+
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-bold text-neutral-950 dark:text-white">
+                    {hasProAccess ? "Plano Pro ativo" : "Upgrade Pro!"}
+                  </p>
+
+                  <p className="mt-1 line-clamp-2 text-[11px] leading-4 text-neutral-500 dark:text-neutral-400">
+                    {hasProAccess
+                      ? "Recursos avançados liberados para esta empresa."
+                      : "Libere PDV, KDS, Delivery, Estoque e Fidelidade."}
+                  </p>
+                </div>
+              </div>
+
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-orange-200 bg-white/70 text-orange-600 dark:border-white/10 dark:bg-white/5 dark:text-neutral-300">
+                <ChevronRight className="h-3.5 w-3.5" />
+              </span>
+            </div>
+          </div>
         )}
       </div>
+
     </div>
   );
 }
@@ -547,7 +543,7 @@ export function DashboardSidebar({
 }) {
   return (
     <aside
-      className={`fixed left-0 top-16 z-40 hidden h-[calc(100vh-4rem)] overflow-hidden border-r border-neutral-200 bg-white transition-all duration-300 lg:block dark:border-neutral-800 dark:bg-neutral-950 ${
+      className={`fixed left-0 top-0 z-40 hidden h-screen overflow-hidden border-r border-neutral-200 bg-white transition-all duration-300 lg:block dark:border-neutral-800 dark:bg-neutral-950 ${
         collapsed ? "w-20" : "w-72"
       } ${mounted ? "opacity-100" : "opacity-0"}`}
     >

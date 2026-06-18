@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import {
   useCallback,
   useEffect,
@@ -42,6 +43,11 @@ type NotificationItem = {
   created_at: string;
 };
 
+type CompanyHeaderData = {
+  name: string | null;
+  logo_url: string | null;
+};
+
 const ORDER_ALERT_SOUND_STORAGE_KEY = "menuzi-order-alert-sound-enabled";
 
 function formatNotificationDate(value: string) {
@@ -53,6 +59,21 @@ function formatNotificationDate(value: string) {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+function getCompanyInitials(value: string) {
+  const words = value
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2);
+
+  if (words.length === 0) return "M";
+
+  return words
+    .map((word) => word[0])
+    .join("")
+    .toUpperCase();
 }
 
 function playAlertPattern(audioContext: AudioContext) {
@@ -96,6 +117,7 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
 
   const [companyId, setCompanyId] = useState<string | null>(null);
   const [companyName, setCompanyName] = useState("Meu Restaurante");
+  const [companyLogoUrl, setCompanyLogoUrl] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
@@ -104,6 +126,10 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
   const unreadCount = useMemo(() => {
     return notifications.filter((notification) => !notification.read_at).length;
   }, [notifications]);
+
+  const companyInitials = useMemo(() => {
+    return getCompanyInitials(companyName);
+  }, [companyName]);
 
   const loadNotifications = useCallback(
     async (currentCompanyId: string) => {
@@ -122,7 +148,7 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
 
       setLoadingNotifications(false);
     },
-    [supabase]
+    [supabase],
   );
 
   const getAudioContext = useCallback(() => {
@@ -159,7 +185,7 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
 
   const playNewOrderSound = useCallback(() => {
     const soundPreference = window.localStorage.getItem(
-      ORDER_ALERT_SOUND_STORAGE_KEY
+      ORDER_ALERT_SOUND_STORAGE_KEY,
     );
 
     if (soundPreference === "false") return;
@@ -177,7 +203,7 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
 
   const unlockOrderAlertSound = useCallback(() => {
     const soundPreference = window.localStorage.getItem(
-      ORDER_ALERT_SOUND_STORAGE_KEY
+      ORDER_ALERT_SOUND_STORAGE_KEY,
     );
 
     if (soundPreference === "false" || audioUnlockedRef.current) return;
@@ -193,8 +219,8 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
         currentNotifications.map((currentNotification) =>
           currentNotification.id === notification.id
             ? { ...currentNotification, read_at: readAt }
-            : currentNotification
-        )
+            : currentNotification,
+        ),
       );
 
       await supabase
@@ -219,7 +245,7 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
       currentNotifications.map((notification) => ({
         ...notification,
         read_at: notification.read_at || readAt,
-      }))
+      })),
     );
 
     await supabase
@@ -231,7 +257,7 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
 
   useEffect(() => {
     const storedPreference = window.localStorage.getItem(
-      ORDER_ALERT_SOUND_STORAGE_KEY
+      ORDER_ALERT_SOUND_STORAGE_KEY,
     );
 
     if (storedPreference === null) {
@@ -288,17 +314,20 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
 
         const { data: companyData, error: companyError } = await supabase
           .from("companies")
-          .select("name")
+          .select("name, logo_url")
           .eq("id", currentCompanyId)
           .limit(1);
 
         if (!active || companyError) return;
 
-        const currentCompanyName = companyData?.[0]?.name;
+        const currentCompany = (companyData?.[0] ||
+          null) as CompanyHeaderData | null;
 
-        if (currentCompanyName) {
-          setCompanyName(currentCompanyName);
+        if (currentCompany?.name) {
+          setCompanyName(currentCompany.name);
         }
+
+        setCompanyLogoUrl(currentCompany?.logo_url || null);
       }
 
       void loadCompanyData();
@@ -340,7 +369,7 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
           }
 
           await loadNotifications(companyId);
-        }
+        },
       )
       .subscribe();
 
@@ -358,14 +387,14 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
   ]);
 
   return (
-    <header className="sticky top-0 z-50 border-b border-neutral-200/50 bg-neutral-50/70 px-4 py-3 backdrop-blur-md backdrop-saturate-150 supports-backdrop-filter:bg-neutral-50/60 dark:border-neutral-800/50 dark:bg-neutral-950/70 dark:supports-backdrop-filter:bg-neutral-950/60 sm:px-6 lg:px-8">
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex min-w-0 items-center gap-3">
+    <header className="mx-auto w-full max-w-5xl">
+      <div className="flex min-h-16 items-center justify-between gap-3 rounded-[1.75rem] border border-white/80 bg-white/55 px-4 py-3 shadow-xl shadow-neutral-950/10 backdrop-blur-2xl backdrop-saturate-150 transition-all duration-300 dark:border-white/10 dark:bg-neutral-950/55 dark:shadow-black/30 sm:px-5">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
           <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
             <SheetTrigger asChild>
               <button
                 type="button"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-neutral-100 text-neutral-700 transition hover:bg-neutral-200 lg:hidden dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-neutral-100 text-neutral-700 transition hover:bg-neutral-200 lg:hidden dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
                 aria-label="Abrir menu lateral"
               >
                 <Menu className="h-5 w-5" />
@@ -391,30 +420,51 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
             </SheetContent>
           </Sheet>
 
+          <div className="relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-neutral-200 bg-neutral-950 text-sm font-bold text-white shadow-sm dark:border-neutral-800 dark:bg-neutral-50 dark:text-neutral-950">
+            {companyLogoUrl ? (
+              <Image
+                src={companyLogoUrl}
+                alt={`Logo ${companyName}`}
+                fill
+                sizes="44px"
+                className="object-cover"
+                unoptimized
+              />
+            ) : (
+              <span>{companyInitials}</span>
+            )}
+          </div>
+
           <div className="min-w-0">
             <p className="truncate text-sm font-bold text-neutral-950 dark:text-neutral-50">
               {companyName}
             </p>
+
+            <p className="hidden text-xs text-neutral-500 dark:text-neutral-400 sm:block">
+              Painel administrativo
+            </p>
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+        <div className="hidden min-w-0 flex-1 justify-center md:flex">
           <SubscriptionCountdown />
+        </div>
 
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <div className="relative">
             <button
               type="button"
               onClick={() =>
                 setNotificationsOpen((currentValue) => !currentValue)
               }
-              className="relative inline-flex h-10 w-10 items-center justify-center rounded-xl border border-neutral-200 bg-white text-neutral-600 transition hover:bg-neutral-100 hover:text-neutral-950 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800 dark:hover:text-neutral-50"
+              className="relative inline-flex h-10 w-10 items-center justify-center rounded-2xl border border-neutral-200 bg-neutral-50 text-neutral-600 transition hover:bg-neutral-100 hover:text-neutral-950 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800 dark:hover:text-neutral-50"
               title="Notificações"
               aria-label="Abrir notificações"
             >
               <Bell className="h-4 w-4" />
 
               {unreadCount > 0 && (
-                <span className="absolute -right-1 -top-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-bold text-white ring-2 ring-neutral-50 dark:ring-neutral-950">
+                <span className="absolute -right-1 -top-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-bold text-white ring-2 ring-white dark:ring-neutral-950">
                   {unreadCount > 9 ? "9+" : unreadCount}
                 </span>
               )}
@@ -486,7 +536,7 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
 
                             <span className="mt-1 block text-[11px] font-medium text-neutral-400 dark:text-neutral-500">
                               {formatNotificationDate(
-                                notification.created_at
+                                notification.created_at,
                               )}
                             </span>
                           </span>

@@ -8,6 +8,7 @@ import {
   BarChart3,
   CalendarClock,
   CheckCircle2,
+  ChevronDown,
   Clock,
   DollarSign,
   LockKeyhole,
@@ -468,7 +469,7 @@ export default function DashboardPage() {
             payment_method,
             amount
           )
-        `
+        `,
         )
         .eq("company_id", companyId)
         .eq("status", "closed")
@@ -484,7 +485,7 @@ export default function DashboardPage() {
 
       return (data || []) as unknown as Order[];
     },
-    [supabase]
+    [supabase],
   );
 
   const getTables = useCallback(
@@ -502,7 +503,7 @@ export default function DashboardPage() {
 
       return (data || []) as Table[];
     },
-    [supabase]
+    [supabase],
   );
 
   const getProducts = useCallback(
@@ -520,7 +521,7 @@ export default function DashboardPage() {
 
       return (data || []) as Product[];
     },
-    [supabase]
+    [supabase],
   );
 
   const getOpenCashRegister = useCallback(
@@ -540,7 +541,7 @@ export default function DashboardPage() {
 
       return (data?.[0] || null) as CashRegister | null;
     },
-    [supabase]
+    [supabase],
   );
 
   const getBestSellingProducts = useCallback(
@@ -562,7 +563,7 @@ export default function DashboardPage() {
             id,
             name
           )
-        `
+        `,
         )
         .gte("created_at", getTodayStartDate())
         .lte("created_at", getTodayEndDate());
@@ -601,7 +602,7 @@ export default function DashboardPage() {
         .sort((a, b) => b.quantity - a.quantity)
         .slice(0, 5);
     },
-    [supabase]
+    [supabase],
   );
 
   const loadDashboard = useCallback(async () => {
@@ -741,46 +742,40 @@ export default function DashboardPage() {
   ];
 
   return (
-    <div>
-      <div className="mb-6 flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
+    <div className="space-y-6">
+      <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
         <PageHeader
           title="Dashboard"
-          description="Acompanhe os indicadores, caixa diário e atalhos principais da operação."
+          description="Resumo limpo da operação de hoje, com caixa, vendas, pedidos e desempenho."
         />
 
         <button
           type="button"
           onClick={loadDashboard}
-          className="inline-flex h-10 w-fit items-center justify-center gap-2 rounded-xl border border-neutral-200 bg-white px-4 text-sm font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
+          disabled={loading}
+          className="inline-flex h-10 w-fit shrink-0 items-center justify-center gap-2 rounded-xl border border-neutral-200 bg-white px-4 text-sm font-medium text-neutral-700 transition hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
         >
-          <RefreshCw className="h-4 w-4" />
-          Atualizar dados
+          <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+          Atualizar
         </button>
       </div>
 
       <section
-        className={`mb-6 overflow-hidden rounded-3xl border p-5 ${cashStatusContent.cardClass}`}
+        className={`overflow-hidden rounded-3xl border p-5 ${cashStatusContent.cardClass}`}
       >
-        <div className="flex flex-col gap-6 xl:flex-row xl:items-center xl:justify-between">
-          <div className="flex items-start gap-4">
+        <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex min-w-0 items-start gap-4">
             <div
               className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${cashStatusContent.iconClass}`}
             >
               <CashStatusIcon className="h-6 w-6" />
             </div>
 
-            <div>
+            <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="rounded-full bg-white/70 px-3 py-1 text-xs font-bold uppercase tracking-wide dark:bg-neutral-950/40">
                   {cashStatusContent.badge}
                 </span>
-
-                {company?.opening_time && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-white/70 px-3 py-1 text-xs font-semibold dark:bg-neutral-950/40">
-                    <Clock className="h-3.5 w-3.5" />
-                    Abre às {formatTime(company.opening_time)}
-                  </span>
-                )}
 
                 {company?.closing_time && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-white/70 px-3 py-1 text-xs font-semibold dark:bg-neutral-950/40">
@@ -797,38 +792,10 @@ export default function DashboardPage() {
               <p className="mt-2 max-w-3xl text-sm leading-6 opacity-85">
                 {cashStatusContent.description}
               </p>
-
-              <div className="mt-4 grid gap-3 sm:grid-cols-3">
-                <CashMiniInfo
-                  icon={CalendarClock}
-                  label="Abertura"
-                  value={
-                    cashRegister
-                      ? formatDateTime(cashRegister.opened_at)
-                      : "Não aberto"
-                  }
-                />
-
-                <CashMiniInfo
-                  icon={Wallet}
-                  label="Valor inicial"
-                  value={
-                    cashRegister
-                      ? formatMoney(cashRegister.opening_balance)
-                      : "Pendente"
-                  }
-                />
-
-                <CashMiniInfo
-                  icon={Clock}
-                  label="Fechamento previsto"
-                  value={formatTime(company?.closing_time)}
-                />
-              </div>
             </div>
           </div>
 
-          <div className="flex flex-col gap-2 sm:flex-row xl:flex-col">
+          <div className="flex flex-col gap-2 sm:flex-row lg:flex-col">
             <Link
               href="/financeiro"
               className={`inline-flex h-11 items-center justify-center gap-2 rounded-xl px-5 text-sm font-bold transition ${cashStatusContent.buttonClass}`}
@@ -845,30 +812,63 @@ export default function DashboardPage() {
             </Link>
           </div>
         </div>
+
+        <details className="group mt-4">
+          <summary className="flex cursor-pointer list-none items-center justify-between rounded-2xl bg-white/45 px-4 py-3 text-sm font-semibold transition hover:bg-white/60 dark:bg-neutral-950/20 dark:hover:bg-neutral-950/30">
+            <span>Detalhes do caixa</span>
+            <ChevronDown className="h-4 w-4 transition group-open:rotate-180" />
+          </summary>
+
+          <div className="mt-3 grid gap-3 sm:grid-cols-3">
+            <CashMiniInfo
+              icon={CalendarClock}
+              label="Abertura"
+              value={
+                cashRegister ? formatDateTime(cashRegister.opened_at) : "Não aberto"
+              }
+            />
+
+            <CashMiniInfo
+              icon={Wallet}
+              label="Valor inicial"
+              value={
+                cashRegister
+                  ? formatMoney(cashRegister.opening_balance)
+                  : "Pendente"
+              }
+            />
+
+            <CashMiniInfo
+              icon={Clock}
+              label="Fechamento previsto"
+              value={formatTime(company?.closing_time)}
+            />
+          </div>
+        </details>
       </section>
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {stats.map((stat) => {
           const Icon = stat.icon;
 
           return (
             <div
               key={stat.title}
-              className="rounded-2xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900"
+              className="rounded-3xl border border-neutral-200/80 bg-white/80 p-4 shadow-sm shadow-neutral-950/[0.03] dark:border-neutral-800/80 dark:bg-neutral-950/60"
             >
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <p className="text-sm font-medium text-neutral-500 dark:text-neutral-400">
+              <div className="flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold uppercase tracking-wide text-neutral-400 dark:text-neutral-500">
                     {stat.title}
                   </p>
 
-                  <h2 className="mt-3 text-2xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50 sm:text-3xl">
+                  <h2 className="mt-2 truncate text-2xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
                     {loading ? "..." : stat.value}
                   </h2>
                 </div>
 
                 <div
-                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${stat.bg}`}
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl ${stat.bg}`}
                 >
                   <Icon className={`h-5 w-5 ${stat.color}`} />
                 </div>
@@ -878,45 +878,11 @@ export default function DashboardPage() {
         })}
       </div>
 
-      <div className="mt-6 grid gap-6 xl:grid-cols-[1fr_360px]">
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
         <div className="space-y-6">
           <ContentCard
-            title="Rotina operacional"
-            description="Siga a sequência recomendada para manter o caixa e as vendas organizados."
-          >
-            <div className="grid gap-4 md:grid-cols-3">
-              <OperationStep
-                number="1"
-                title="Abrir caixa"
-                description="Informe o valor inicial antes de iniciar vendas e comandas."
-                active={!cashRegister}
-                done={!!cashRegister}
-              />
-
-              <OperationStep
-                number="2"
-                title="Registrar vendas"
-                description="Use PDV, mesas, pedidos e delivery durante o expediente."
-                active={!!cashRegister}
-                done={ordersToday.length > 0}
-              />
-
-              <OperationStep
-                number="3"
-                title="Fechar caixa"
-                description="Após o horário de fechamento, confira pagamentos e encerre o dia."
-                active={
-                  cashOperationStatus === "closing_time_passed" ||
-                  cashOperationStatus === "previous_day"
-                }
-                done={false}
-              />
-            </div>
-          </ContentCard>
-
-          <ContentCard
-            title="Atalhos rápidos"
-            description="Acesse as principais áreas do sistema com um clique."
+            title="Ações rápidas"
+            description="Atalhos principais para operar o restaurante."
           >
             <div className="grid gap-3 sm:grid-cols-2">
               {quickActions.map((action) => {
@@ -943,7 +909,7 @@ export default function DashboardPage() {
                         <Icon className="h-5 w-5" />
                       </div>
 
-                      <div>
+                      <div className="min-w-0">
                         <p className="font-semibold text-neutral-950 dark:text-neutral-50">
                           {action.title}
                         </p>
@@ -980,7 +946,7 @@ export default function DashboardPage() {
                       key={order.id}
                       className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
                     >
-                      <div>
+                      <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="rounded-full bg-green-50 px-3 py-1 text-xs font-medium text-green-700 dark:bg-green-500/10 dark:text-green-400">
                             Fechado
@@ -1000,7 +966,7 @@ export default function DashboardPage() {
                               year: "numeric",
                               hour: "2-digit",
                               minute: "2-digit",
-                            }
+                            },
                           )}{" "}
                           • {getPaymentSummaryLabel(order)}
                         </p>
@@ -1009,14 +975,14 @@ export default function DashboardPage() {
                           <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
                             {payments
                               .map((payment) =>
-                                getPaymentMethodLabel(payment.payment_method)
+                                getPaymentMethodLabel(payment.payment_method),
                               )
                               .join(" + ")}
                           </p>
                         )}
                       </div>
 
-                      <div className="sm:text-right">
+                      <div className="shrink-0 sm:text-right">
                         <p className="font-semibold text-orange-600 dark:text-orange-400">
                           {formatMoney(order.total)}
                         </p>
@@ -1033,8 +999,47 @@ export default function DashboardPage() {
           </ContentCard>
         </div>
 
-        <div className="space-y-6 xl:sticky xl:top-24 xl:self-start">
-          <ContentCard
+        <aside className="space-y-3 xl:sticky xl:top-28 xl:self-start">
+          <DashboardDropdown
+            title="Rotina operacional"
+            description="Sequência recomendada do dia."
+            defaultOpen={
+              cashOperationStatus === "closed" ||
+              cashOperationStatus === "previous_day" ||
+              cashOperationStatus === "closing_time_passed"
+            }
+          >
+            <div className="space-y-3">
+              <OperationStep
+                number="1"
+                title="Abrir caixa"
+                description="Informe o valor inicial antes de iniciar vendas e comandas."
+                active={!cashRegister}
+                done={!!cashRegister}
+              />
+
+              <OperationStep
+                number="2"
+                title="Registrar vendas"
+                description="Use PDV, mesas, pedidos e delivery durante o expediente."
+                active={!!cashRegister}
+                done={ordersToday.length > 0}
+              />
+
+              <OperationStep
+                number="3"
+                title="Fechar caixa"
+                description="Após o horário de fechamento, confira pagamentos e encerre o dia."
+                active={
+                  cashOperationStatus === "closing_time_passed" ||
+                  cashOperationStatus === "previous_day"
+                }
+                done={false}
+              />
+            </div>
+          </DashboardDropdown>
+
+          <DashboardDropdown
             title="Visão geral"
             description="Resumo operacional do estabelecimento."
           >
@@ -1067,9 +1072,9 @@ export default function DashboardPage() {
                 tone="purple"
               />
             </div>
-          </ContentCard>
+          </DashboardDropdown>
 
-          <ContentCard
+          <DashboardDropdown
             title="Produtos mais vendidos"
             description="Ranking dos produtos vendidos hoje."
           >
@@ -1086,13 +1091,13 @@ export default function DashboardPage() {
                     key={product.id}
                     className="flex items-center justify-between gap-4 rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950"
                   >
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-50 text-sm font-bold text-orange-600 dark:bg-orange-500/10 dark:text-orange-400">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-sm font-bold text-orange-600 dark:bg-orange-500/10 dark:text-orange-400">
                         {index + 1}
                       </div>
 
-                      <div>
-                        <p className="text-sm font-semibold text-neutral-950 dark:text-neutral-50">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-neutral-950 dark:text-neutral-50">
                           {product.name}
                         </p>
 
@@ -1102,19 +1107,16 @@ export default function DashboardPage() {
                       </div>
                     </div>
 
-                    <p className="text-sm font-semibold text-orange-600 dark:text-orange-400">
+                    <p className="shrink-0 text-sm font-semibold text-orange-600 dark:text-orange-400">
                       {formatMoney(product.total)}
                     </p>
                   </div>
                 ))}
               </div>
             )}
-          </ContentCard>
+          </DashboardDropdown>
 
-          <ContentCard
-            title="Atividade recente"
-            description="Status geral do dia."
-          >
+          <DashboardDropdown title="Atividade recente" description="Status geral do dia.">
             <div className="space-y-4">
               <ActivityItem
                 active
@@ -1141,10 +1143,49 @@ export default function DashboardPage() {
                 tone="blue"
               />
             </div>
-          </ContentCard>
-        </div>
+          </DashboardDropdown>
+        </aside>
       </div>
     </div>
+  );
+}
+
+function DashboardDropdown({
+  title,
+  description,
+  children,
+  defaultOpen = false,
+}: {
+  title: string;
+  description: string;
+  children: React.ReactNode;
+  defaultOpen?: boolean;
+}) {
+  return (
+    <details
+      open={defaultOpen}
+      className="group overflow-hidden rounded-3xl border border-neutral-200/80 bg-white/80 shadow-sm shadow-neutral-950/[0.03] backdrop-blur-sm dark:border-neutral-800/80 dark:bg-neutral-950/60 dark:shadow-black/20"
+    >
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-4 px-5 py-4">
+        <div className="min-w-0">
+          <p className="font-space-grotesk text-base font-semibold tracking-tight text-neutral-950 dark:text-neutral-50">
+            {title}
+          </p>
+
+          <p className="mt-1 text-sm leading-5 text-neutral-500 dark:text-neutral-400">
+            {description}
+          </p>
+        </div>
+
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-neutral-100 text-neutral-500 transition group-hover:bg-neutral-200 group-hover:text-neutral-950 dark:bg-neutral-900 dark:text-neutral-400 dark:group-hover:bg-neutral-800 dark:group-hover:text-neutral-50">
+          <ChevronDown className="h-4 w-4 transition group-open:rotate-180" />
+        </div>
+      </summary>
+
+      <div className="border-t border-neutral-200/70 p-5 dark:border-neutral-800/80">
+        {children}
+      </div>
+    </details>
   );
 }
 
@@ -1241,7 +1282,7 @@ function OverviewItem({
 
   return (
     <div className="flex items-center justify-between gap-4 rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
-      <div>
+      <div className="min-w-0">
         <p className="text-sm text-neutral-500 dark:text-neutral-400">
           {label}
         </p>
@@ -1285,7 +1326,7 @@ function ActivityItem({
         }`}
       />
 
-      <div>
+      <div className="min-w-0">
         <p className="text-sm font-medium text-neutral-950 dark:text-neutral-50">
           {title}
         </p>

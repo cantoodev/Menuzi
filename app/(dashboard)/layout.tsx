@@ -176,7 +176,7 @@ export default async function DashboardLayout({
       blocked_at,
       blocked_reason,
       onboarding_completed
-    `
+    `,
     )
     .eq("id", companyId)
     .limit(1);
@@ -200,13 +200,17 @@ export default async function DashboardLayout({
     <div className="min-h-screen bg-neutral-50 text-neutral-950 dark:bg-neutral-950 dark:text-neutral-50">
       <SessionTimeoutProvider />
 
-      <DashboardHeader planType={effectivePlanType} planLabel={planLabel} />
-
       <DashboardSidebarShell
         companyId={companyId}
         subscriptionMessage={subscriptionMessage}
         planType={effectivePlanType}
         planLabel={planLabel}
+        header={
+          <DashboardHeader
+            planType={effectivePlanType}
+            planLabel={planLabel}
+          />
+        }
       >
         <PlanGuard planType={effectivePlanType} companyPlan={company}>
           {children}
