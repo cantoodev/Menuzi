@@ -1,9 +1,11 @@
 import { redirect } from "next/navigation";
+import type { ReactNode } from "react";
 
 import { createClient } from "@/lib/supabase/server";
 import { DashboardHeader } from "@/components/layout/dashboard-header";
 import { DashboardSidebarShell } from "@/components/layout/dashboard-sidebar";
 import { PlanGuard } from "@/components/layout/plan-guard";
+import { SessionTimeoutProvider } from "@/components/auth/session-timeout-provider";
 import { getCompanyPlanAccess, type CompanyPlanData } from "@/lib/plan";
 import { getPlanAccessLabel, type PlanType } from "@/lib/plans";
 
@@ -137,7 +139,7 @@ function getSubscriptionMessage(company: CompanySubscription | null) {
 export default async function DashboardLayout({
   children,
 }: {
-  children: React.ReactNode;
+  children: ReactNode;
 }) {
   const supabase = await createClient();
 
@@ -196,6 +198,8 @@ export default async function DashboardLayout({
 
   return (
     <div className="min-h-screen bg-neutral-50 text-neutral-950 dark:bg-neutral-950 dark:text-neutral-50">
+      <SessionTimeoutProvider />
+
       <DashboardHeader planType={effectivePlanType} planLabel={planLabel} />
 
       <DashboardSidebarShell
