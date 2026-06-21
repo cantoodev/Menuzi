@@ -16,9 +16,23 @@ type CompanyContext = {
 
 type WhatsAppInstanceRow = {
   id: string;
+  company_id: string;
   instance_name: string;
+  phone: string | null;
   status: string;
   last_qr_code: string | null;
+  connected_at: string | null;
+  disconnected_at: string | null;
+  last_error: string | null;
+  warmup_status: string | null;
+  warmup_started_at: string | null;
+  warmup_completed_at: string | null;
+  warmup_completed_by: string | null;
+  warmup_checklist: Record<string, unknown> | null;
+  daily_message_limit: number | null;
+  last_test_sent_at: string | null;
+  created_at: string;
+  updated_at: string;
 };
 
 async function getCompanyContext(): Promise<CompanyContext | null> {
@@ -56,6 +70,37 @@ function getErrorMessage(error: unknown) {
     : "Erro ao verificar status do WhatsApp.";
 }
 
+function getConnectedAt(params: {
+  previousStatus: string;
+  nextStatus: string;
+  currentConnectedAt: string | null;
+}) {
+  if (params.nextStatus !== "connected") return null;
+
+  if (params.previousStatus === "connected" && params.currentConnectedAt) {
+    return params.currentConnectedAt;
+  }
+
+  return new Date().toISOString();
+}
+
+function getDisconnectedAt(params: {
+  previousStatus: string;
+  nextStatus: string;
+  currentDisconnectedAt: string | null;
+}) {
+  if (params.nextStatus !== "disconnected") return null;
+
+  if (
+    params.previousStatus === "disconnected" &&
+    params.currentDisconnectedAt
+  ) {
+    return params.currentDisconnectedAt;
+  }
+
+  return new Date().toISOString();
+}
+
 export async function GET() {
   try {
     if (!isWhatsAppIntegrationEnabled()) {
@@ -78,7 +123,28 @@ export async function GET() {
 
     const { data: instanceData, error: instanceError } = await supabaseAdmin
       .from("whatsapp_instances")
-      .select("id, instance_name, status, last_qr_code")
+      .select(
+        `
+        id,
+        company_id,
+        instance_name,
+        phone,
+        status,
+        last_qr_code,
+        connected_at,
+        disconnected_at,
+        last_error,
+        warmup_status,
+        warmup_started_at,
+        warmup_completed_at,
+        warmup_completed_by,
+        warmup_checklist,
+        daily_message_limit,
+        last_test_sent_at,
+        created_at,
+        updated_at
+      `,
+      )
       .eq("company_id", context.companyId)
       .limit(1);
 
@@ -89,8 +155,7 @@ export async function GET() {
       );
     }
 
-    const instance = (instanceData?.[0] ||
-      null) as WhatsAppInstanceRow | null;
+    const instance = (instanceData?.[0] || null) as WhatsAppInstanceRow | null;
 
     if (!instance) {
       return NextResponse.json(
@@ -106,23 +171,51 @@ export async function GET() {
     const providerState = getEvolutionStateLabel(evolutionState);
     const status = mapEvolutionStateToMenuziStatus(providerState);
 
-    const updatePayload = {
-      status,
-      connected_at: status === "connected" ? new Date().toISOString() : null,
-      disconnected_at:
-        status === "disconnected" ? new Date().toISOString() : null,
-      last_qr_code: status === "connected" ? null : instance.last_qr_code,
-      last_error: status === "error" ? providerState : null,
-    };
-
-    const { data: updatedInstance } = await supabaseAdmin
+    const { data: updatedInstance, error: updateError } = await supabaseAdmin
       .from("whatsapp_instances")
-      .update(updatePayload)
+      .update({
+        status,
+        connected_at: getConnectedAt({
+          previousStatus: instance.status,
+          nextStatus: status,
+          currentConnectedAt: instance.connected_at,
+        }),
+        disconnected_at: getDisconnectedAt({
+          previousStatus: instance.status,
+          nextStatus: status,
+          currentDisconnectedAt: instance.disconnected_at,
+        }),
+        last_qr_code: status === "connected" ? null : instance.last_qr_code,
+        last_error: status === "error" ? providerState : null,
+      })
       .eq("id", instance.id)
       .select(
-        "id, company_id, instance_name, phone, status, last_qr_code, connected_at, disconnected_at, last_error, created_at, updated_at",
+        `
+        id,
+        company_id,
+        instance_name,
+        phone,
+        status,
+        last_qr_code,
+        connected_at,
+        disconnected_at,
+        last_error,
+        warmup_status,
+        warmup_started_at,
+        warmup_completed_at,
+        warmup_completed_by,
+        warmup_checklist,
+        daily_message_limit,
+        last_test_sent_at,
+        created_at,
+        updated_at
+      `,
       )
       .single();
+
+    if (updateError) {
+      return NextResponse.json({ error: updateError.message }, { status: 400 });
+    }
 
     return NextResponse.json({
       success: true,

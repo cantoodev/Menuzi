@@ -413,6 +413,23 @@ export default function WhatsAppSettingsPage() {
   );
   const usagePercentage = getUsagePercentage(usage);
 
+  const mergeInstance = useCallback(
+    (nextInstance: WhatsAppInstance | null | undefined) => {
+      if (nextInstance === undefined) return;
+
+      setInstance((currentInstance) => {
+        if (!nextInstance) return null;
+        if (!currentInstance) return nextInstance;
+
+        return {
+          ...currentInstance,
+          ...nextInstance,
+        };
+      });
+    },
+    [],
+  );
+
   const loadOverview = useCallback(async () => {
     setLoading(true);
 
@@ -442,7 +459,7 @@ export default function WhatsAppSettingsPage() {
           }
         : defaultSettings;
 
-      setInstance(result.instance);
+      mergeInstance(result.instance);
       setSettings(normalizedSettings);
       setUsage(result.usage || null);
       setLogs(result.logs || []);
@@ -462,7 +479,7 @@ export default function WhatsAppSettingsPage() {
       toast.error("Erro ao carregar WhatsApp.");
       setLoading(false);
     }
-  }, []);
+  }, [mergeInstance]);
 
   const refreshStatus = useCallback(
     async (options?: { silent?: boolean }) => {
@@ -489,7 +506,7 @@ export default function WhatsAppSettingsPage() {
         }
 
         if (result.instance) {
-          setInstance(result.instance);
+          mergeInstance(result.instance);
 
           if (result.instance.status === "connected") {
             setQrCode(null);
@@ -515,7 +532,7 @@ export default function WhatsAppSettingsPage() {
         setCheckingStatus(false);
       }
     },
-    [instance, qrCode],
+    [instance, mergeInstance, qrCode],
   );
 
   async function handleCreateConnection() {
@@ -545,7 +562,7 @@ export default function WhatsAppSettingsPage() {
     }
 
     if (result.instance) {
-      setInstance(result.instance);
+      mergeInstance(result.instance);
       setPhone(result.instance.phone || phone);
     }
 
@@ -596,7 +613,7 @@ export default function WhatsAppSettingsPage() {
     }
 
     if (result.instance) {
-      setInstance(result.instance);
+      mergeInstance(result.instance);
     }
 
     setQrCode(result.qrCode || result.instance?.last_qr_code || null);
@@ -636,7 +653,7 @@ export default function WhatsAppSettingsPage() {
     }
 
     if (result.instance) {
-      setInstance(result.instance);
+      mergeInstance(result.instance);
     }
 
     setQrCode(result.qrCode || result.instance?.last_qr_code || null);
@@ -668,7 +685,7 @@ export default function WhatsAppSettingsPage() {
     }
 
     if (result.instance) {
-      setInstance(result.instance);
+      mergeInstance(result.instance);
     }
 
     setQrCode(null);
@@ -835,7 +852,7 @@ export default function WhatsAppSettingsPage() {
     }
 
     if (result.instance) {
-      setInstance(result.instance);
+      mergeInstance(result.instance);
       setWarmupChecklist(
         normalizeWarmupChecklist(result.instance.warmup_checklist),
       );
