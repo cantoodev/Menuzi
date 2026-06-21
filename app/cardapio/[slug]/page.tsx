@@ -224,6 +224,7 @@ export default function PublicMenuPage() {
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   const [orderNotes, setOrderNotes] = useState("");
+  const [whatsappOptIn, setWhatsappOptIn] = useState(true);
 
   const [orderType, setOrderType] = useState<OrderType>("pickup");
   const [deliveryZipCode, setDeliveryZipCode] = useState("");
@@ -845,6 +846,7 @@ export default function PublicMenuPage() {
     setCustomerName("");
     setCustomerPhone("");
     setOrderNotes("");
+    setWhatsappOptIn(true);
     setOrderType("pickup");
     setDeliveryZipCode("");
     setDeliveryAddress("");
@@ -1010,6 +1012,7 @@ export default function PublicMenuPage() {
         customerName,
         customerPhone,
         orderNotes,
+        whatsappOptIn,
         orderType,
         deliveryZipCode,
         deliveryAddress,
@@ -2067,6 +2070,25 @@ export default function PublicMenuPage() {
                   className="h-11 w-full rounded-xl border border-neutral-300 bg-white px-3 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
                 />
               </div>
+
+              <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-green-200 bg-green-50 p-4 transition hover:bg-green-100 dark:border-green-500/20 dark:bg-green-500/10 dark:hover:bg-green-500/15">
+                <input
+                  type="checkbox"
+                  checked={whatsappOptIn}
+                  onChange={(e) => setWhatsappOptIn(e.target.checked)}
+                  className="mt-1 h-5 w-5 rounded border-green-300 accent-green-600"
+                />
+
+                <span>
+                  <span className="block text-sm font-semibold text-green-800 dark:text-green-300">
+                    Quero receber atualizações deste pedido pelo WhatsApp.
+                  </span>
+
+                  <span className="mt-1 block text-xs leading-5 text-green-700/80 dark:text-green-300/80">
+                    O restaurante poderá enviar avisos como pedido aceito, em preparo, pronto e saiu para entrega.
+                  </span>
+                </span>
+              </label>
 
               <div>
                 <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">

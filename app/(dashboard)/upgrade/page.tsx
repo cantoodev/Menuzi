@@ -6,17 +6,18 @@ import {
   Crown,
   Gift,
   Lock,
+  MessageCircle,
   Package,
   ReceiptText,
   Rocket,
   ShieldCheck,
+  ShoppingCart,
+  Sparkles,
   Truck,
-  Zap,
   type LucideIcon,
 } from "lucide-react";
 
 import { PageHeader } from "@/components/layout/page-header";
-import { ContentCard } from "@/components/layout/content-card";
 import { createClient } from "@/lib/supabase/server";
 import { getCompanyPlanAccess, type CompanyPlanData } from "@/lib/plan";
 import { MENUZI_BILLING_PLANS } from "@/lib/asaas";
@@ -28,26 +29,40 @@ type Company = CompanyPlanData & {
   whatsapp: string | null;
 };
 
-const basicFeatures = [
-  "Mesas e comandas",
-  "Clientes",
-  "Cardápio e QR Code",
-  "Pedidos no painel",
-  "Financeiro básico",
-  "Relatórios básicos",
-  "Configurações da loja",
+type PlanFeature = {
+  label: string;
+  highlight?: boolean;
+};
+
+const basicFeatures: PlanFeature[] = [
+  { label: "Mesas e comandas" },
+  { label: "Clientes" },
+  { label: "Cardápio e QR Code" },
+  { label: "Pedidos no painel" },
+  { label: "Financeiro básico" },
+  { label: "Relatórios básicos" },
+  { label: "Configurações da loja" },
 ];
 
-const proFeatures = [
-  "Tudo do plano Básico",
-  "Pedidos online pelo cardápio digital",
-  "Cozinha / KDS",
-  "Delivery com cálculo automático",
-  "Estoque e ficha técnica",
-  "Baixa automática de estoque",
-  "Garçom mobile",
-  "Programa de fidelidade futuramente",
-  "WhatsApp integrado futuramente",
+const proFeatures: PlanFeature[] = [
+  { label: "Tudo do plano Básico" },
+  { label: "Pedidos online pelo cardápio digital" },
+  { label: "Cozinha / KDS" },
+  { label: "Delivery com cálculo automático" },
+  { label: "Estoque e ficha técnica" },
+  { label: "Baixa automática de estoque" },
+  { label: "Garçom mobile" },
+  { label: "WhatsApp integrado para notificações de pedidos", highlight: true },
+  { label: "Programa de fidelidade" },
+];
+
+const proHighlights = [
+  { icon: ShoppingCart, label: "PDV completo" },
+  { icon: Rocket, label: "Pedidos online" },
+  { icon: Truck, label: "Delivery" },
+  { icon: MessageCircle, label: "WhatsApp integrado" },
+  { icon: Package, label: "Estoque" },
+  { icon: ReceiptText, label: "KDS e recibos" },
 ];
 
 function formatDate(value: string | null) {
@@ -101,7 +116,7 @@ async function getCurrentCompany() {
       subscription_ends_at,
       blocked_at,
       blocked_reason
-    `
+    `,
     )
     .eq("id", companyId)
     .limit(1);
@@ -114,27 +129,25 @@ function getStatusTitle(company: Company | null) {
 
   const access = getCompanyPlanAccess(company);
 
-  if (access.isBlocked) return "Sua empresa está bloqueada";
-  if (access.isTrialExpired) return "Seu teste grátis terminou";
-  if (access.isSubscriptionExpired) return "Sua assinatura expirou";
-  if (access.subscriptionStatus === "canceled") {
-    return "Sua assinatura foi cancelada";
-  }
+  if (access.isBlocked) return "Empresa bloqueada";
+  if (access.isTrialExpired) return "Teste grátis encerrado";
+  if (access.isSubscriptionExpired) return "Assinatura expirada";
+  if (access.subscriptionStatus === "canceled") return "Assinatura cancelada";
 
   if (access.isTrialActive) {
     return access.daysRemaining === 0
-      ? "Seu teste grátis expira hoje"
-      : `Seu teste grátis tem ${access.daysRemaining} dia(s) restante(s)`;
+      ? "Teste grátis expira hoje"
+      : `Teste grátis · ${access.daysRemaining} dia(s) restante(s)`;
   }
 
-  if (access.isSubscriptionActive) return "Sua assinatura está ativa";
+  if (access.isSubscriptionActive) return "Assinatura ativa";
 
   return "Ative um plano para continuar";
 }
 
 function getStatusDescription(company: Company | null) {
   if (!company) {
-    return "Compare os recursos do Menuzi e escolha o plano ideal para continuar.";
+    return "Compare os planos e escolha o melhor caminho para continuar usando o Menuzi.";
   }
 
   const access = getCompanyPlanAccess(company);
@@ -142,19 +155,19 @@ function getStatusDescription(company: Company | null) {
   if (access.isBlocked) {
     return (
       access.blockedReason ||
-      "O acesso desta empresa foi bloqueado. Regularize a assinatura para voltar a usar o Menuzi."
+      "Regularize a assinatura para voltar a usar os recursos do Menuzi."
     );
   }
 
   if (access.isTrialActive) {
-    return "Durante o teste grátis, os recursos Pro ficam liberados. Após o prazo, será necessário ativar um plano para continuar usando os recursos avançados.";
+    return "Durante o teste grátis, os recursos Pro ficam liberados para a empresa.";
   }
 
   if (access.isSubscriptionActive) {
-    return "Sua empresa está liberada para continuar usando o Menuzi. Você pode manter o plano atual ou escolher outro plano abaixo.";
+    return "Sua empresa está liberada para continuar usando o Menuzi.";
   }
 
-  return "Para continuar usando os recursos do Menuzi, escolha um plano e finalize a assinatura pelo checkout seguro do Asaas.";
+  return "Escolha um plano e finalize a assinatura pelo checkout seguro do Asaas.";
 }
 
 function getBillingMessage(type: string | string[] | undefined) {
@@ -164,7 +177,7 @@ function getBillingMessage(type: string | string[] | undefined) {
     return {
       title: "Checkout iniciado",
       description:
-        "Finalize o pagamento no Asaas. Assim que o pagamento for confirmado, o Menuzi libera automaticamente o acesso da sua empresa.",
+        "Finalize o pagamento no Asaas. Assim que confirmado, o Menuzi libera automaticamente o acesso da empresa.",
       className:
         "border-green-200 bg-green-50 text-green-800 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-300",
     };
@@ -211,7 +224,7 @@ function getBillingMessage(type: string | string[] | undefined) {
     return {
       title: "Não foi possível iniciar a assinatura",
       description:
-        "Revise a configuração da API do Asaas e tente novamente. Se estiver em desenvolvimento, confirme as variáveis de ambiente.",
+        "Revise a configuração da API do Asaas e tente novamente.",
       className:
         "border-red-200 bg-red-50 text-red-800 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-300",
     };
@@ -234,7 +247,7 @@ export default async function UpgradePage({
     <div>
       <PageHeader
         title="Planos e assinatura"
-        description="Controle seu acesso ao Menuzi, acompanhe o teste grátis e assine o plano ideal para sua loja."
+        description="Escolha o plano ideal para sua operação no Menuzi."
       />
 
       {billingMessage && (
@@ -248,291 +261,306 @@ export default async function UpgradePage({
         </div>
       )}
 
-      <div className="mb-6 overflow-hidden rounded-3xl border border-orange-200 bg-orange-50 dark:border-orange-500/20 dark:bg-orange-500/10">
-        <div className="relative p-6">
-          <div className="absolute -right-10 -top-10 h-40 w-40 rounded-full bg-orange-500/20 blur-3xl" />
+      <section className="relative overflow-hidden rounded-[2rem] border border-neutral-200 bg-white p-6 shadow-sm dark:border-neutral-800 dark:bg-neutral-950 sm:p-8">
+        <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,rgba(120,120,120,0.08)_1px,transparent_1px),linear-gradient(to_bottom,rgba(120,120,120,0.08)_1px,transparent_1px)] bg-[size:56px_56px] opacity-60" />
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-56 bg-gradient-to-t from-orange-100/70 via-orange-50/30 to-transparent dark:from-orange-500/10 dark:via-orange-500/5" />
+        <div className="pointer-events-none absolute -left-20 top-20 h-72 w-72 rounded-full bg-blue-500/10 blur-3xl" />
+        <div className="pointer-events-none absolute -right-20 top-10 h-72 w-72 rounded-full bg-orange-500/10 blur-3xl" />
 
-          <div className="relative flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex items-start gap-4">
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white text-orange-600 ring-1 ring-orange-200 dark:bg-neutral-950 dark:text-orange-400 dark:ring-orange-500/20">
-                {access?.isSubscriptionActive ? (
-                  <CheckCircle2 className="h-6 w-6" />
-                ) : (
-                  <AlertTriangle className="h-6 w-6" />
-                )}
-              </div>
+        <div className="relative mx-auto max-w-5xl">
+          <div className="mx-auto max-w-2xl text-center">
+            <span className="inline-flex items-center gap-2 rounded-full border border-orange-200 bg-orange-50 px-3 py-1 text-xs font-bold uppercase tracking-wide text-orange-700 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400">
+              <Sparkles className="h-3.5 w-3.5" />
+              Menuzi Pro com WhatsApp integrado
+            </span>
 
-              <div>
-                <h2 className="text-lg font-bold text-orange-900 dark:text-orange-200">
-                  {getStatusTitle(company)}
-                </h2>
+            <h1 className="mt-5 text-3xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50 sm:text-4xl">
+              Escolha seu plano
+            </h1>
 
-                <p className="mt-1 max-w-3xl text-sm leading-6 text-orange-900/75 dark:text-orange-300">
-                  {getStatusDescription(company)}
-                </p>
+            <p className="mt-3 text-sm leading-6 text-neutral-500 dark:text-neutral-400">
+              Comece com o essencial ou libere automações avançadas para pedidos,
+              cozinha, delivery, estoque e atendimento pelo WhatsApp.
+            </p>
 
-                {company && (
-                  <div className="mt-4 flex flex-wrap gap-2 text-xs">
-                    <span className="rounded-full bg-white px-3 py-1 font-semibold text-orange-700 ring-1 ring-orange-200 dark:bg-neutral-950 dark:text-orange-400 dark:ring-orange-500/20">
-                      Loja: {company.name || "Sem nome"}
-                    </span>
+            <div className="mt-6 inline-flex rounded-2xl border border-neutral-200 bg-neutral-50 p-1 dark:border-neutral-800 dark:bg-neutral-900">
+              <span className="rounded-xl bg-neutral-950 px-4 py-2 text-xs font-semibold text-white dark:bg-neutral-50 dark:text-neutral-950">
+                Mensal
+              </span>
 
-                    <span className="rounded-full bg-white px-3 py-1 font-semibold text-orange-700 ring-1 ring-orange-200 dark:bg-neutral-950 dark:text-orange-400 dark:ring-orange-500/20">
-                      Plano atual:{" "}
-                      {access?.planType === "pro" ? "Pro" : "Básico"}
-                    </span>
-
-                    <span className="rounded-full bg-white px-3 py-1 font-semibold text-orange-700 ring-1 ring-orange-200 dark:bg-neutral-950 dark:text-orange-400 dark:ring-orange-500/20">
-                      Status: {access?.subscriptionStatus || "-"}
-                    </span>
-                  </div>
-                )}
-              </div>
+              <span className="px-4 py-2 text-xs font-semibold text-neutral-500 dark:text-neutral-400">
+                Anual futuramente
+              </span>
             </div>
+          </div>
 
-            <Link
-              href="/configuracoes"
-              className="inline-flex h-10 items-center justify-center rounded-xl border border-orange-200 bg-white px-4 text-sm font-semibold text-orange-700 transition hover:bg-orange-100 dark:border-orange-500/20 dark:bg-neutral-950 dark:text-orange-400 dark:hover:bg-orange-500/10"
-            >
-              Ver dados da loja
-            </Link>
+          {company && (
+            <StatusCard
+              title={getStatusTitle(company)}
+              description={getStatusDescription(company)}
+              storeName={company.name || "Sem nome"}
+              planLabel={access?.planType === "pro" ? "Pro" : "Básico"}
+              statusLabel={access?.subscriptionStatus || "-"}
+              trialEndsAt={company.trial_ends_at}
+              subscriptionEndsAt={company.subscription_ends_at}
+              active={Boolean(access?.hasProAccess)}
+            />
+          )}
+
+          <div className="mt-8 grid gap-5 lg:grid-cols-2 lg:items-stretch">
+            <PlanCard
+              name="Básico"
+              description="Para restaurantes que precisam organizar a operação principal."
+              price={MENUZI_BILLING_PLANS.basic.value}
+              icon={ChefHat}
+              features={basicFeatures}
+              plan="basic"
+              buttonLabel="Assinar Básico"
+              current={access?.planType === "basic" && !access?.hasProAccess}
+            />
+
+            <PlanCard
+              name="Pro"
+              description="Para restaurantes que querem automação, delivery, estoque e WhatsApp."
+              price={MENUZI_BILLING_PLANS.pro.value}
+              icon={Crown}
+              features={proFeatures}
+              plan="pro"
+              buttonLabel="Assinar Pro"
+              recommended
+              current={Boolean(access?.hasProAccess)}
+            />
+          </div>
+
+          <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+            {proHighlights.map((item) => (
+              <MiniFeatureCard
+                key={item.label}
+                icon={item.icon}
+                label={item.label}
+              />
+            ))}
           </div>
         </div>
-      </div>
+      </section>
+    </div>
+  );
+}
 
-      {company && (
-        <div className="mb-6 grid gap-4 md:grid-cols-3">
-          <div className="rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900">
-            <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
-              Início do teste
-            </p>
-
-            <p className="mt-2 font-semibold text-neutral-950 dark:text-neutral-50">
-              {formatDate(company.trial_starts_at)}
-            </p>
+function StatusCard({
+  title,
+  description,
+  storeName,
+  planLabel,
+  statusLabel,
+  trialEndsAt,
+  subscriptionEndsAt,
+  active,
+}: {
+  title: string;
+  description: string;
+  storeName: string;
+  planLabel: string;
+  statusLabel: string;
+  trialEndsAt: string | null;
+  subscriptionEndsAt: string | null;
+  active: boolean;
+}) {
+  return (
+    <div className="mt-8 rounded-3xl border border-neutral-200 bg-white/85 p-4 shadow-sm backdrop-blur dark:border-neutral-800 dark:bg-neutral-950/80">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex items-start gap-3">
+          <div
+            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ring-1 ${
+              active
+                ? "bg-green-50 text-green-600 ring-green-200 dark:bg-green-500/10 dark:text-green-400 dark:ring-green-500/20"
+                : "bg-orange-50 text-orange-600 ring-orange-200 dark:bg-orange-500/10 dark:text-orange-400 dark:ring-orange-500/20"
+            }`}
+          >
+            {active ? (
+              <CheckCircle2 className="h-5 w-5" />
+            ) : (
+              <AlertTriangle className="h-5 w-5" />
+            )}
           </div>
 
-          <div className="rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900">
-            <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
-              Fim do teste
+          <div>
+            <p className="text-sm font-bold text-neutral-950 dark:text-neutral-50">
+              {title}
             </p>
 
-            <p className="mt-2 font-semibold text-neutral-950 dark:text-neutral-50">
-              {formatDate(company.trial_ends_at)}
-            </p>
-          </div>
-
-          <div className="rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900">
-            <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
-              Fim da assinatura
-            </p>
-
-            <p className="mt-2 font-semibold text-neutral-950 dark:text-neutral-50">
-              {formatDate(company.subscription_ends_at)}
+            <p className="mt-1 max-w-2xl text-sm leading-6 text-neutral-500 dark:text-neutral-400">
+              {description}
             </p>
           </div>
         </div>
-      )}
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        <ContentCard
-          title="Plano Básico"
-          description="Ideal para restaurantes que precisam controlar a operação principal sem automações avançadas."
-        >
-          <div className="space-y-6">
-            <div className="rounded-3xl border border-neutral-200 bg-neutral-50 p-5 dark:border-neutral-800 dark:bg-neutral-950">
-              <div className="flex items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-neutral-950 dark:bg-neutral-800">
-                    <ChefHat className="h-6 w-6 text-white" />
-                  </div>
-
-                  <div>
-                    <p className="text-sm text-neutral-500 dark:text-neutral-400">
-                      Plano
-                    </p>
-
-                    <h2 className="text-2xl font-bold text-neutral-950 dark:text-neutral-50">
-                      Básico
-                    </h2>
-                  </div>
-                </div>
-
-                <div className="text-right">
-                  <p className="text-3xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
-                    {formatMoney(MENUZI_BILLING_PLANS.basic.value)}
-                  </p>
-
-                  <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
-                    por mês
-                  </p>
-                </div>
-              </div>
-
-              <p className="mt-4 text-sm leading-6 text-neutral-500 dark:text-neutral-400">
-                Recursos essenciais para organizar atendimento, clientes,
-                cardápio, pedidos no painel, financeiro e relatórios.
-              </p>
-            </div>
-
-            <div className="space-y-3">
-              {basicFeatures.map((feature) => (
-                <div key={feature} className="flex items-center gap-3">
-                  <CheckCircle2 className="h-5 w-5 text-green-500" />
-
-                  <span className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
-                    {feature}
-                  </span>
-                </div>
-              ))}
-            </div>
-
-            <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
-              <div className="flex items-start gap-3">
-                <ShieldCheck className="mt-0.5 h-5 w-5 text-neutral-500 dark:text-neutral-400" />
-
-                <div>
-                  <p className="text-sm font-semibold text-neutral-950 dark:text-neutral-50">
-                    Melhor para operação simples
-                  </p>
-
-                  <p className="mt-1 text-sm leading-6 text-neutral-500 dark:text-neutral-400">
-                    Recomendado para quem quer controlar a loja sem usar módulos
-                    avançados como delivery automático, estoque, KDS e garçom
-                    mobile.
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <form action="/api/billing/asaas/create-subscription" method="POST">
-              <input type="hidden" name="plan" value="basic" />
-
-              <button
-                type="submit"
-                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-4 text-sm font-semibold text-neutral-800 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-200 dark:hover:bg-neutral-900"
-              >
-                <Lock className="h-4 w-4" />
-                Assinar Básico
-              </button>
-            </form>
-          </div>
-        </ContentCard>
-
-        <ContentCard
-          title="Plano Pro"
-          description="Para operações que precisam de automação, cozinha, delivery, estoque e pedidos online."
-          className="border-orange-200 dark:border-orange-500/20"
-        >
-          <div className="space-y-6">
-            <div className="relative overflow-hidden rounded-3xl border border-orange-200 bg-orange-50 p-5 dark:border-orange-500/20 dark:bg-orange-500/10">
-              <div className="absolute -right-10 -top-10 h-32 w-32 rounded-full bg-orange-500/20 blur-3xl" />
-
-              <div className="relative flex items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-orange-500">
-                    <Crown className="h-6 w-6 text-white" />
-                  </div>
-
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <p className="text-sm text-orange-700 dark:text-orange-400">
-                        Plano
-                      </p>
-
-                      <span className="rounded-full bg-orange-500 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-white">
-                        Recomendado
-                      </span>
-                    </div>
-
-                    <h2 className="text-2xl font-bold text-orange-700 dark:text-orange-400">
-                      Pro
-                    </h2>
-                  </div>
-                </div>
-
-                <div className="text-right">
-                  <p className="text-3xl font-bold tracking-tight text-orange-700 dark:text-orange-400">
-                    {formatMoney(MENUZI_BILLING_PLANS.pro.value)}
-                  </p>
-
-                  <p className="text-xs font-medium text-orange-700/70 dark:text-orange-300">
-                    por mês
-                  </p>
-                </div>
-              </div>
-
-              <p className="relative mt-4 text-sm leading-6 text-orange-800/80 dark:text-orange-300">
-                Libera todos os módulos do Menuzi e prepara o restaurante para
-                operar cardápio digital, pedidos, cozinha, estoque e delivery em
-                um fluxo mais automatizado.
-              </p>
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <FeatureCard icon={Zap} label="PDV completo" />
-              <FeatureCard icon={Rocket} label="Pedidos automáticos" />
-              <FeatureCard icon={Truck} label="Delivery" />
-              <FeatureCard icon={Gift} label="Fidelidade" />
-              <FeatureCard icon={Package} label="Estoque e ficha técnica" />
-              <FeatureCard icon={ReceiptText} label="Recibo e KDS" />
-            </div>
-
-            <div className="space-y-3">
-              {proFeatures.map((feature) => (
-                <div key={feature} className="flex items-center gap-3">
-                  <CheckCircle2 className="h-5 w-5 text-green-500" />
-
-                  <span className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
-                    {feature}
-                  </span>
-                </div>
-              ))}
-            </div>
-
-            <form action="/api/billing/asaas/create-subscription" method="POST">
-              <input type="hidden" name="plan" value="pro" />
-
-              <button
-                type="submit"
-                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600"
-              >
-                <Crown className="h-4 w-4" />
-                Assinar Pro
-              </button>
-            </form>
-          </div>
-        </ContentCard>
-      </div>
-
-      <div className="mt-6">
-        <ContentCard
-          title="Como a ativação funciona?"
-          description="A assinatura é iniciada pelo checkout seguro do Asaas. Depois da confirmação do pagamento, o Menuzi libera automaticamente o acesso da empresa."
-        >
-          <div className="grid gap-4 md:grid-cols-3">
-            <StepCard
-              title="1. Escolha o plano"
-              description="O restaurante escolhe se quer seguir no Básico ou no Pro."
-            />
-
-            <StepCard
-              title="2. Finalize no Asaas"
-              description="O cliente é redirecionado para o checkout do Asaas e conclui a assinatura."
-            />
-
-            <StepCard
-              title="3. Liberação automática"
-              description="Quando o webhook confirmar o pagamento, o sistema libera mais 30 dias de acesso."
-            />
-          </div>
-        </ContentCard>
+        <div className="flex flex-wrap gap-2 text-xs">
+          <StatusPill label={`Loja: ${storeName}`} />
+          <StatusPill label={`Plano: ${planLabel}`} />
+          <StatusPill label={`Assinatura: ${formatDate(subscriptionEndsAt)}`} />
+        </div>
       </div>
     </div>
   );
 }
 
-function FeatureCard({
+function StatusPill({ label }: { label: string }) {
+  return (
+    <span className="rounded-full border border-neutral-200 bg-neutral-50 px-3 py-1 font-semibold text-neutral-600 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300">
+      {label}
+    </span>
+  );
+}
+
+function PlanCard({
+  name,
+  description,
+  price,
+  icon: Icon,
+  features,
+  plan,
+  buttonLabel,
+  recommended = false,
+  current = false,
+}: {
+  name: string;
+  description: string;
+  price: number;
+  icon: LucideIcon;
+  features: PlanFeature[];
+  plan: "basic" | "pro";
+  buttonLabel: string;
+  recommended?: boolean;
+  current?: boolean;
+}) {
+  return (
+    <div
+      className={`relative flex h-full flex-col overflow-hidden rounded-3xl border bg-white p-5 shadow-sm transition hover:-translate-y-1 hover:shadow-xl dark:bg-neutral-950 ${
+        recommended
+          ? "border-orange-300 shadow-orange-500/10 ring-4 ring-orange-500/10 dark:border-orange-500/30 dark:ring-orange-500/10"
+          : "border-neutral-200 dark:border-neutral-800"
+      }`}
+    >
+      {recommended && (
+        <div className="absolute inset-x-0 top-0 bg-orange-500 py-1 text-center text-[11px] font-bold uppercase tracking-wide text-white">
+          Recomendado para você
+        </div>
+      )}
+
+      <div className={recommended ? "pt-5" : ""}>
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${
+                recommended
+                  ? "bg-orange-500 text-white"
+                  : "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300"
+              }`}
+            >
+              <Icon className="h-5 w-5" />
+            </div>
+
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-xl font-bold text-neutral-950 dark:text-neutral-50">
+                  {name}
+                </h2>
+
+                {current && (
+                  <span className="rounded-full bg-green-50 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-green-700 dark:bg-green-500/10 dark:text-green-400">
+                    Atual
+                  </span>
+                )}
+              </div>
+
+              <p className="mt-1 text-sm leading-5 text-neutral-500 dark:text-neutral-400">
+                {description}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {recommended && (
+          <div className="mt-5 rounded-2xl border border-green-200 bg-green-50 p-3 dark:border-green-500/20 dark:bg-green-500/10">
+            <div className="flex items-center gap-2">
+              <MessageCircle className="h-4 w-4 text-green-600 dark:text-green-400" />
+
+              <p className="text-sm font-bold text-green-700 dark:text-green-400">
+                WhatsApp integrado incluso
+              </p>
+            </div>
+
+            <p className="mt-1 text-xs leading-5 text-green-700/80 dark:text-green-300">
+              Notificações automáticas de pedidos direto pelo Menuzi.
+            </p>
+          </div>
+        )}
+
+        <div className="mt-6 border-t border-neutral-200 pt-5 dark:border-neutral-800">
+          <p className="text-4xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
+            {formatMoney(price)}
+            <span className="ml-1 text-sm font-medium text-neutral-500 dark:text-neutral-400">
+              /mês
+            </span>
+          </p>
+        </div>
+
+        <div className="mt-6">
+          <p className="mb-3 text-xs font-bold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+            Incluso
+          </p>
+
+          <div className="space-y-3">
+            {features.map((feature) => (
+              <div key={feature.label} className="flex items-start gap-3">
+                <CheckCircle2
+                  className={`mt-0.5 h-4 w-4 shrink-0 ${
+                    feature.highlight
+                      ? "text-green-500"
+                      : "text-blue-500 dark:text-blue-400"
+                  }`}
+                />
+
+                <span
+                  className={`text-sm leading-5 ${
+                    feature.highlight
+                      ? "font-bold text-green-700 dark:text-green-400"
+                      : "font-medium text-neutral-700 dark:text-neutral-300"
+                  }`}
+                >
+                  {feature.label}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <form
+        action="/api/billing/asaas/create-subscription"
+        method="POST"
+        className="mt-auto pt-6"
+      >
+        <input type="hidden" name="plan" value={plan} />
+
+        <button
+          type="submit"
+          className={`inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition ${
+            recommended
+              ? "bg-neutral-950 text-white hover:bg-neutral-800 dark:bg-orange-500 dark:hover:bg-orange-600"
+              : "border border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-200 dark:hover:bg-neutral-900"
+          }`}
+        >
+          {recommended ? <Crown className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
+          {buttonLabel}
+        </button>
+      </form>
+    </div>
+  );
+}
+
+function MiniFeatureCard({
   icon: Icon,
   label,
 }: {
@@ -540,31 +568,13 @@ function FeatureCard({
   label: string;
 }) {
   return (
-    <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
-      <Icon className="h-5 w-5 text-orange-500" />
+    <div className="rounded-2xl border border-neutral-200 bg-white/85 p-3 text-center shadow-sm backdrop-blur dark:border-neutral-800 dark:bg-neutral-950/80">
+      <div className="mx-auto flex h-9 w-9 items-center justify-center rounded-xl bg-orange-50 text-orange-600 dark:bg-orange-500/10 dark:text-orange-400">
+        <Icon className="h-4 w-4" />
+      </div>
 
-      <p className="mt-2 text-sm font-semibold text-neutral-950 dark:text-neutral-50">
+      <p className="mt-2 text-xs font-semibold text-neutral-700 dark:text-neutral-300">
         {label}
-      </p>
-    </div>
-  );
-}
-
-function StepCard({
-  title,
-  description,
-}: {
-  title: string;
-  description: string;
-}) {
-  return (
-    <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
-      <p className="text-sm font-semibold text-neutral-950 dark:text-neutral-50">
-        {title}
-      </p>
-
-      <p className="mt-1 text-sm leading-6 text-neutral-500 dark:text-neutral-400">
-        {description}
       </p>
     </div>
   );

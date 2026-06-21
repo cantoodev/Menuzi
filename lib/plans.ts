@@ -1,3 +1,5 @@
+import type { PlanAccess } from "@/lib/plan";
+
 export type PlanType = "basic" | "pro";
 
 export const BASIC_PLAN_ROUTES = [
@@ -22,9 +24,17 @@ export const PRO_ONLY_ROUTES = [
   "/garcom",
 ];
 
+export const WHATSAPP_MONTHLY_MESSAGE_LIMITS: Record<PlanType, number> = {
+  basic: 0,
+  pro: 1000,
+};
+
+export const WHATSAPP_PRO_REQUIRED_MESSAGE =
+  "WhatsApp integrado disponível apenas para empresas com plano Pro ativo. Durante o teste grátis, os demais recursos Pro ficam liberados, mas o WhatsApp exige assinatura ativa.";
+
 export function canAccessRoute(
   plan: PlanType | null | undefined,
-  pathname: string
+  pathname: string,
 ) {
   if (plan === "pro") return true;
 
@@ -49,4 +59,24 @@ export function getPlanAccessLabel(plan: PlanType | null | undefined) {
   if (plan === "pro") return "Acesso Pro";
 
   return "Acesso Básico";
+}
+
+export function canUseWhatsAppAutomation(
+  access: Pick<PlanAccess, "planType" | "isSubscriptionActive" | "isBlocked">,
+) {
+  return (
+    !access.isBlocked &&
+    access.planType === "pro" &&
+    access.isSubscriptionActive
+  );
+}
+
+export function getWhatsAppMonthlyMessageLimit(
+  access: Pick<PlanAccess, "planType" | "isSubscriptionActive" | "isBlocked">,
+) {
+  if (!canUseWhatsAppAutomation(access)) {
+    return WHATSAPP_MONTHLY_MESSAGE_LIMITS.basic;
+  }
+
+  return WHATSAPP_MONTHLY_MESSAGE_LIMITS.pro;
 }

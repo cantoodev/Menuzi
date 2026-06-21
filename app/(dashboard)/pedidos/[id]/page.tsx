@@ -46,6 +46,7 @@ type OrderStatus =
   | "confirmed"
   | "in_progress"
   | "ready"
+  | "out_for_delivery"
   | "delivered"
   | "finished"
   | "canceled"
@@ -55,12 +56,29 @@ type KitchenStatus =
   | "pending"
   | "preparing"
   | "ready"
+  | "out_for_delivery"
   | "delivered"
   | "canceled";
 
 type PaymentStatus = "pending" | "paid" | "partial" | "canceled" | "refunded";
 
 type OrderType = "pickup" | "delivery";
+
+type WhatsAppOrderEventType =
+  | "order_accepted"
+  | "order_preparing"
+  | "order_ready"
+  | "order_out_for_delivery"
+  | "order_finished"
+  | "payment_confirmed";
+
+type WhatsAppNotificationResponse = {
+  success?: boolean;
+  sent?: boolean;
+  skipped?: boolean;
+  reason?: string;
+  error?: string;
+};
 
 type Payment = {
   payment_method: string;
@@ -195,7 +213,7 @@ function getCanceledItems(order: Order | null) {
 
 function getKitchenItems(order: Order | null) {
   return getActiveItems(order).filter(
-    (item) => item.send_to_kitchen && item.kitchen_status !== "canceled"
+    (item) => item.send_to_kitchen && item.kitchen_status !== "canceled",
   );
 }
 
@@ -262,12 +280,12 @@ function getOptionsNotesSummary(item: OrderItem) {
           Number(option.price_delta || 0) > 0
             ? ` + ${formatMoney(option.price_delta)}`
             : ""
-        }`
+        }`,
       );
 
       return acc;
     },
-    {}
+    {},
   );
 
   return Object.entries(groupedOptions)
@@ -417,6 +435,7 @@ function getStatusLabel(status: OrderStatus | null | undefined) {
   if (status === "confirmed") return "Confirmado";
   if (status === "in_progress") return "Em andamento";
   if (status === "ready") return "Pronto";
+  if (status === "out_for_delivery") return "Saiu para entrega";
   if (status === "delivered") return "Entregue";
   if (status === "finished") return "Finalizado";
   if (status === "closed") return "Fechado";
@@ -442,6 +461,10 @@ function getStatusClass(status: OrderStatus | null | undefined) {
     return "bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-400";
   }
 
+  if (status === "out_for_delivery") {
+    return "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-400";
+  }
+
   if (status === "finished" || status === "closed" || status === "delivered") {
     return "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300";
   }
@@ -457,6 +480,7 @@ function getKitchenStatusLabel(status: KitchenStatus | null | undefined) {
   if (status === "pending") return "Recebido";
   if (status === "preparing") return "Em preparo";
   if (status === "ready") return "Pronto";
+  if (status === "out_for_delivery") return "Saiu para entrega";
   if (status === "delivered") return "Entregue";
   if (status === "canceled") return "Cancelado";
 
@@ -516,6 +540,7 @@ function getItemKitchenStatusLabel(status: KitchenStatus) {
   if (status === "pending") return "Enviado para cozinha";
   if (status === "preparing") return "Em preparo";
   if (status === "ready") return "Pronto";
+  if (status === "out_for_delivery") return "Saiu para entrega";
   if (status === "delivered") return "Entregue";
   if (status === "canceled") return "Cancelado";
 
@@ -529,6 +554,10 @@ function getMainIcon(order: Order | null) {
 
   if (order?.payment_status === "paid") {
     return <CheckCircle2 className="h-5 w-5 text-green-500" />;
+  }
+
+  if (order?.status === "out_for_delivery") {
+    return <Truck className="h-5 w-5 text-blue-500" />;
   }
 
   if (order?.kitchen_status === "ready") {
@@ -680,6 +709,112 @@ function getCustomerWhatsAppUrl(order: Order | null, message: string) {
   return `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(message)}`;
 }
 
+function prepareKitchenPrintWindow() {
+  const printWindow = window.open("", "_blank");
+
+  if (!printWindow) return null;
+
+  printWindow.document.write(`<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <title>Preparando via da cozinha...</title>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        background: #fafafa;
+        color: #171717;
+        font-family: Arial, sans-serif;
+      }
+      div {
+        text-align: center;
+        padding: 24px;
+      }
+      strong {
+        display: block;
+        margin-bottom: 8px;
+        font-size: 16px;
+      }
+      span {
+        color: #737373;
+        font-size: 13px;
+      }
+    </style>
+  </head>
+  <body>
+    <div>
+      <strong>Preparando via da cozinha...</strong>
+      <span>Aguarde enquanto o pedido é confirmado.</span>
+    </div>
+  </body>
+</html>`);
+
+  printWindow.document.close();
+
+  return printWindow;
+}
+
+function openKitchenOrderPrintPage(
+  printWindow: Window | null,
+  orderId: string,
+) {
+  const printUrl = `/pedidos/${orderId}/via-cozinha?print=1&paper=80mm`;
+
+  if (printWindow && !printWindow.closed) {
+    printWindow.location.href = printUrl;
+    return;
+  }
+
+  toast.info(
+    "Pedido aceito. Permita pop-ups no navegador para abrir a via da cozinha automaticamente.",
+  );
+}
+
+function getWhatsAppEventFromOrderStatus({
+  previousStatus,
+  previousKitchenStatus,
+  nextStatus,
+  nextKitchenStatus,
+}: {
+  previousStatus: OrderStatus;
+  previousKitchenStatus: KitchenStatus | null;
+  nextStatus: OrderStatus;
+  nextKitchenStatus?: KitchenStatus | null;
+}): WhatsAppOrderEventType | null {
+  const orderStatusChanged = previousStatus !== nextStatus;
+  const kitchenStatusChanged =
+    nextKitchenStatus !== undefined && previousKitchenStatus !== nextKitchenStatus;
+
+  if (!orderStatusChanged && !kitchenStatusChanged) {
+    return null;
+  }
+
+  if (nextStatus === "confirmed") {
+    return "order_accepted";
+  }
+
+  if (nextStatus === "in_progress" || nextKitchenStatus === "preparing") {
+    return "order_preparing";
+  }
+
+  if (nextStatus === "ready" || nextKitchenStatus === "ready") {
+    return "order_ready";
+  }
+
+  if (nextStatus === "out_for_delivery") {
+    return "order_out_for_delivery";
+  }
+
+  if (nextStatus === "delivered" || nextStatus === "finished") {
+    return "order_finished";
+  }
+
+  return null;
+}
+
 export default function PedidoDetalhesPage() {
   const supabase = useMemo(() => createClient(), []);
   const params = useParams<{ id: string }>();
@@ -759,7 +894,7 @@ export default function PedidoDetalhesPage() {
             description
           )
         )
-      `
+      `,
       )
       .eq("id", orderId)
       .limit(1);
@@ -787,6 +922,58 @@ export default function PedidoDetalhesPage() {
   const fullDeliveryAddress = getFullDeliveryAddress(order);
   const deliveryDistanceLabel = getDeliveryDistanceLabel(order);
   const deliveryEstimatedTimeLabel = getDeliveryEstimatedTimeLabel(order);
+
+  async function sendOrderWhatsAppNotification(
+    eventType: WhatsAppOrderEventType,
+    currentOrderId?: string,
+  ) {
+    const targetOrderId = currentOrderId || order?.id;
+
+    if (!targetOrderId) return;
+
+    try {
+      const response = await fetch("/api/whatsapp/send-order-notification", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          orderId: targetOrderId,
+          eventType,
+        }),
+      });
+
+      const result = (await response.json()) as WhatsAppNotificationResponse;
+
+      if (!response.ok) {
+        toast.warning(
+          result.error ||
+            "Pedido atualizado, mas o WhatsApp automático não foi enviado.",
+        );
+        return;
+      }
+
+      if (result.sent) {
+        toast.success("WhatsApp automático enviado.");
+        return;
+      }
+
+      if (result.skipped && result.reason) {
+        const normalizedReason = result.reason.toLowerCase();
+
+        if (
+          !normalizedReason.includes("automação desativada") &&
+          !normalizedReason.includes("automacao desativada")
+        ) {
+          toast.info(`WhatsApp não enviado: ${result.reason}`);
+        }
+      }
+    } catch {
+      toast.warning(
+        "Pedido atualizado, mas ocorreu um erro ao enviar WhatsApp automático.",
+      );
+    }
+  }
 
   function handleOpenPaymentModal() {
     if (!order) return;
@@ -897,8 +1084,12 @@ export default function PedidoDetalhesPage() {
     toast.success(
       isFullyPaid
         ? "Pagamento registrado e pedido fechado!"
-        : "Pagamento parcial registrado!"
+        : "Pagamento parcial registrado!",
     );
+
+    if (isFullyPaid) {
+      void sendOrderWhatsAppNotification("payment_confirmed", order.id);
+    }
 
     setRegisteringPayment(false);
   }
@@ -935,7 +1126,7 @@ export default function PedidoDetalhesPage() {
 
           toast.warning(
             firstItem?.message ||
-              "Pedido aceito, mas não foi possível baixar o estoque por falta de insumo."
+              "Pedido aceito, mas não foi possível baixar o estoque por falta de insumo.",
           );
 
           return;
@@ -943,7 +1134,7 @@ export default function PedidoDetalhesPage() {
 
         toast.warning(
           result?.error ||
-            "Pedido aceito, mas não foi possível baixar o estoque automaticamente."
+            "Pedido aceito, mas não foi possível baixar o estoque automaticamente.",
         );
 
         return;
@@ -956,13 +1147,15 @@ export default function PedidoDetalhesPage() {
       }
     } catch {
       toast.warning(
-        "Pedido aceito, mas ocorreu um erro ao baixar o estoque automaticamente."
+        "Pedido aceito, mas ocorreu um erro ao baixar o estoque automaticamente.",
       );
     }
   }
 
   async function handleAcceptOrder() {
     if (!order) return;
+
+    const kitchenPrintWindow = prepareKitchenPrintWindow();
 
     setActionLoading("accept");
 
@@ -976,6 +1169,10 @@ export default function PedidoDetalhesPage() {
       .eq("id", order.id);
 
     if (orderError) {
+      if (kitchenPrintWindow && !kitchenPrintWindow.closed) {
+        kitchenPrintWindow.close();
+      }
+
       toast.error(orderError.message);
       setActionLoading(null);
       return;
@@ -991,6 +1188,10 @@ export default function PedidoDetalhesPage() {
       .eq("canceled", false);
 
     if (itemsError) {
+      if (kitchenPrintWindow && !kitchenPrintWindow.closed) {
+        kitchenPrintWindow.close();
+      }
+
       toast.error(itemsError.message);
       setActionLoading(null);
       return;
@@ -1000,6 +1201,11 @@ export default function PedidoDetalhesPage() {
     await getOrder();
 
     toast.success(`Pedido #${order.order_number || ""} aceito com sucesso!`);
+
+    openKitchenOrderPrintPage(kitchenPrintWindow, order.id);
+
+    void sendOrderWhatsAppNotification("order_accepted", order.id);
+
     setActionLoading(null);
   }
 
@@ -1008,7 +1214,7 @@ export default function PedidoDetalhesPage() {
 
     const label = mode === "reject" ? "recusar" : "cancelar";
     const confirmed = window.confirm(
-      `Tem certeza que deseja ${label} este pedido?`
+      `Tem certeza que deseja ${label} este pedido?`,
     );
 
     if (!confirmed) return;
@@ -1069,11 +1275,18 @@ export default function PedidoDetalhesPage() {
 
   async function handleChangeOrderStatus(
     nextStatus: OrderStatus,
-    nextKitchenStatus?: KitchenStatus | null
+    nextKitchenStatus?: KitchenStatus | null,
   ) {
     if (!order) return;
 
     setActionLoading(`status-${nextStatus}`);
+
+    const notificationEvent = getWhatsAppEventFromOrderStatus({
+      previousStatus: order.status,
+      previousKitchenStatus: order.kitchen_status,
+      nextStatus,
+      nextKitchenStatus,
+    });
 
     const payload: {
       status: OrderStatus;
@@ -1117,24 +1330,28 @@ export default function PedidoDetalhesPage() {
     await getOrder();
 
     toast.success("Status do pedido atualizado.");
+
+    if (notificationEvent) {
+      void sendOrderWhatsAppNotification(notificationEvent, order.id);
+    }
+
     setActionLoading(null);
   }
 
   async function handleChangePaymentStatus(nextStatus: PaymentStatus) {
     if (!order) return;
 
-    setActionLoading(`payment-${nextStatus}`);
+    if (nextStatus === "paid") {
+      handleOpenPaymentModal();
+      return;
+    }
 
-    const nextOrderStatus =
-      nextStatus === "paid" && order.status !== "canceled"
-        ? "closed"
-        : order.status;
+    setActionLoading(`payment-${nextStatus}`);
 
     const { error } = await supabase
       .from("orders")
       .update({
         payment_status: nextStatus,
-        status: nextOrderStatus,
         updated_at: new Date().toISOString(),
       })
       .eq("id", order.id);
@@ -1181,6 +1398,16 @@ export default function PedidoDetalhesPage() {
           >
             <ReceiptText className="h-4 w-4" />
             Ver recibo
+          </Link>
+        )}
+
+        {order && (
+          <Link
+            href={`/pedidos/${order.id}/via-cozinha`}
+            className="inline-flex h-10 items-center gap-2 rounded-xl border border-orange-200 bg-orange-50 px-4 text-sm font-semibold text-orange-700 transition hover:bg-orange-100 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400 dark:hover:bg-orange-500/20"
+          >
+            <ChefHat className="h-4 w-4" />
+            Via cozinha
           </Link>
         )}
 
@@ -1384,7 +1611,7 @@ export default function PedidoDetalhesPage() {
                             ) : item.send_to_kitchen ? (
                               <span
                                 className={`rounded-full px-3 py-1 text-xs font-medium ${getKitchenStatusClass(
-                                  item.kitchen_status
+                                  item.kitchen_status,
                                 )}`}
                               >
                                 {getItemKitchenStatusLabel(item.kitchen_status)}
@@ -1562,6 +1789,26 @@ export default function PedidoDetalhesPage() {
                         Pronto
                       </button>
 
+                      {order.order_type === "delivery" && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleChangeOrderStatus(
+                              "out_for_delivery",
+                              order.kitchen_status || undefined,
+                            )
+                          }
+                          disabled={
+                            !!actionLoading ||
+                            order.status === "canceled" ||
+                            order.status !== "ready"
+                          }
+                          className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-700 transition hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-400 dark:hover:bg-blue-500/20"
+                        >
+                          Saiu para entrega
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         onClick={() =>
@@ -1569,10 +1816,15 @@ export default function PedidoDetalhesPage() {
                             order.order_type === "delivery"
                               ? "delivered"
                               : "finished",
-                            "delivered"
+                            "delivered",
                           )
                         }
-                        disabled={!!actionLoading || order.status === "canceled"}
+                        disabled={
+                          !!actionLoading ||
+                          order.status === "canceled" ||
+                          (order.order_type === "delivery" &&
+                            order.status !== "out_for_delivery")
+                        }
                         className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-700 transition hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
                       >
                         {order.order_type === "delivery"
@@ -1592,7 +1844,10 @@ export default function PedidoDetalhesPage() {
                         type="button"
                         onClick={() => handleChangePaymentStatus("paid")}
                         disabled={
-                          !!actionLoading || order.payment_status === "paid"
+                          !!actionLoading ||
+                          registeringPayment ||
+                          order.payment_status === "paid" ||
+                          remainingAmount <= 0
                         }
                         className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-green-600 px-3 text-xs font-semibold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50"
                       >
@@ -1687,7 +1942,7 @@ export default function PedidoDetalhesPage() {
 
                     <span
                       className={`mt-2 inline-flex rounded-full px-3 py-1 text-xs font-medium ${getOrderTypeClass(
-                        order?.order_type
+                        order?.order_type,
                       )}`}
                     >
                       {getOrderTypeLabel(order?.order_type)}
@@ -1707,7 +1962,7 @@ export default function PedidoDetalhesPage() {
 
                     <span
                       className={`mt-2 inline-flex rounded-full px-3 py-1 text-xs font-medium ${getStatusClass(
-                        order?.status
+                        order?.status,
                       )}`}
                     >
                       {getStatusLabel(order?.status)}
@@ -1725,7 +1980,7 @@ export default function PedidoDetalhesPage() {
 
                     <span
                       className={`mt-2 inline-flex rounded-full px-3 py-1 text-xs font-medium ${getKitchenStatusClass(
-                        order?.kitchen_status
+                        order?.kitchen_status,
                       )}`}
                     >
                       {getKitchenStatusLabel(order?.kitchen_status)}
@@ -1744,7 +1999,7 @@ export default function PedidoDetalhesPage() {
 
                   <span
                     className={`mt-2 inline-flex rounded-full px-3 py-1 text-xs font-medium ${getPaymentStatusClass(
-                      order?.payment_status
+                      order?.payment_status,
                     )}`}
                   >
                     {getPaymentStatusLabel(order?.payment_status)}

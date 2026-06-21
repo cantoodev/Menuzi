@@ -23,6 +23,7 @@ import {
   Gift,
   Home,
   Lock,
+  MessageCircle,
   Package,
   Settings,
   ShoppingCart,
@@ -37,6 +38,8 @@ import { createClient } from "@/lib/supabase/client";
 import { isProOnlyRoute, type PlanType } from "@/lib/plans";
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = "menuzi-sidebar-collapsed";
+
+const WHATSAPP_SETTINGS_ROUTE = "/configuracoes/whatsapp";
 
 const menuGroups = [
   {
@@ -188,10 +191,20 @@ export function SidebarContent({
   const [companyName, setCompanyName] = useState("Meu Restaurante");
   const [companyId, setCompanyId] = useState<string | null>(null);
   const [pendingOrdersCount, setPendingOrdersCount] = useState(0);
+  const [whatsappStatus, setWhatsappStatus] = useState<string | null>(null);
 
   const hasProAccess = planType === "pro";
   const settingsActive =
     pathname === "/configuracoes" || pathname.startsWith("/configuracoes/");
+  const whatsappActive =
+    pathname === WHATSAPP_SETTINGS_ROUTE ||
+    pathname.startsWith(`${WHATSAPP_SETTINGS_ROUTE}/`);
+
+  const whatsappHref = hasProAccess
+    ? WHATSAPP_SETTINGS_ROUTE
+    : `/upgrade?from=${encodeURIComponent(WHATSAPP_SETTINGS_ROUTE)}`;
+
+  const whatsappConnected = whatsappStatus === "connected";
 
   const loadPendingOrdersCount = useCallback(
     async (currentCompanyId: string) => {
@@ -203,6 +216,21 @@ export function SidebarContent({
 
       if (!error) {
         setPendingOrdersCount(count || 0);
+      }
+    },
+    [supabase],
+  );
+
+  const loadWhatsAppStatus = useCallback(
+    async (currentCompanyId: string) => {
+      const { data, error } = await supabase
+        .from("whatsapp_instances")
+        .select("status")
+        .eq("company_id", currentCompanyId)
+        .limit(1);
+
+      if (!error) {
+        setWhatsappStatus(data?.[0]?.status || null);
       }
     },
     [supabase],
@@ -232,7 +260,10 @@ export function SidebarContent({
         if (!currentCompanyId) return;
 
         setCompanyId(currentCompanyId);
-        await loadPendingOrdersCount(currentCompanyId);
+        await Promise.all([
+          loadPendingOrdersCount(currentCompanyId),
+          loadWhatsAppStatus(currentCompanyId),
+        ]);
 
         if (!active) return;
 
@@ -258,7 +289,7 @@ export function SidebarContent({
       active = false;
       window.clearTimeout(timeoutId);
     };
-  }, [loadPendingOrdersCount, supabase]);
+  }, [loadPendingOrdersCount, loadWhatsAppStatus, supabase]);
 
   useEffect(() => {
     if (!companyId) return;
@@ -288,6 +319,35 @@ export function SidebarContent({
       supabase.removeChannel(channel);
     };
   }, [companyId, loadPendingOrdersCount, sidebarRealtimeId, supabase]);
+
+  useEffect(() => {
+    if (!companyId) return;
+
+    let active = true;
+
+    const channel = supabase
+      .channel(`menuzi-whatsapp-sidebar-${companyId}-${sidebarRealtimeId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "whatsapp_instances",
+          filter: `company_id=eq.${companyId}`,
+        },
+        async () => {
+          if (!active) return;
+
+          await loadWhatsAppStatus(companyId);
+        },
+      )
+      .subscribe();
+
+    return () => {
+      active = false;
+      supabase.removeChannel(channel);
+    };
+  }, [companyId, loadWhatsAppStatus, sidebarRealtimeId, supabase]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -320,7 +380,7 @@ export function SidebarContent({
               title="Configurações"
               aria-label="Configurações"
               className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition ${
-                settingsActive
+                settingsActive && !whatsappActive
                   ? "border-orange-200 bg-orange-50 text-orange-600 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400"
                   : "border-neutral-200 bg-neutral-50 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-950 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-50"
               }`}
@@ -469,6 +529,119 @@ export function SidebarContent({
         ))}
       </nav>
 
+      <div className="shrink-0 px-3 pb-2 pt-2 transition-all duration-300">
+        {collapsed ? (
+          <Link
+            href={whatsappHref}
+            onClick={onNavigate}
+            title={
+              hasProAccess
+                ? "WhatsApp · Automação de pedidos"
+                : "WhatsApp Pro · Atualizar plano"
+            }
+            className={`group relative flex h-11 items-center justify-center overflow-hidden rounded-2xl border transition ${
+              whatsappActive
+                ? "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-400"
+                : hasProAccess
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-400 dark:hover:bg-emerald-500/15"
+                  : "border-neutral-200 bg-white text-neutral-500 hover:border-emerald-200 hover:bg-emerald-50 hover:text-emerald-700 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-400 dark:hover:border-emerald-500/20 dark:hover:bg-emerald-500/10 dark:hover:text-emerald-400"
+            }`}
+          >
+            <span className="pointer-events-none absolute -right-4 -top-4 h-10 w-10 rounded-full bg-emerald-500/20 blur-xl dark:bg-emerald-500/30" />
+
+            <MessageCircle className="relative h-4 w-4" />
+
+            {!hasProAccess && (
+              <span className="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full bg-orange-500 text-white">
+                <Lock className="h-2.5 w-2.5" />
+              </span>
+            )}
+
+            {hasProAccess && whatsappConnected && (
+              <span className="absolute right-1 top-1 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-neutral-950" />
+            )}
+
+            <span className="pointer-events-none absolute left-full top-1/2 z-50 ml-3 hidden -translate-y-1/2 whitespace-nowrap rounded-xl border border-neutral-200 bg-white px-3 py-2 text-xs font-semibold text-neutral-700 shadow-lg group-hover:block dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-200">
+              WhatsApp
+
+              {!hasProAccess && (
+                <span className="ml-2 rounded-full bg-orange-500 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
+                  Pro
+                </span>
+              )}
+            </span>
+          </Link>
+        ) : (
+          <Link
+            href={whatsappHref}
+            onClick={onNavigate}
+            className={`group relative block overflow-hidden rounded-2xl border p-3 transition hover:-translate-y-0.5 ${
+              whatsappActive
+                ? "border-emerald-300 bg-gradient-to-br from-emerald-50 via-white to-emerald-50 shadow-sm shadow-emerald-500/10 dark:border-emerald-500/30 dark:from-emerald-500/10 dark:via-neutral-950 dark:to-neutral-950"
+                : hasProAccess
+                  ? "border-emerald-200 bg-gradient-to-br from-white via-emerald-50/70 to-white shadow-sm shadow-emerald-500/5 hover:border-emerald-300 hover:shadow-md hover:shadow-emerald-500/10 dark:border-emerald-500/20 dark:from-neutral-950 dark:via-emerald-500/10 dark:to-neutral-950"
+                  : "border-neutral-200 bg-gradient-to-br from-white via-neutral-50 to-white shadow-sm hover:border-emerald-200 hover:bg-emerald-50 dark:border-neutral-800 dark:from-neutral-950 dark:via-neutral-900 dark:to-neutral-950 dark:hover:border-emerald-500/20"
+            }`}
+          >
+            <div className="pointer-events-none absolute -right-10 -top-10 h-28 w-28 rounded-full bg-emerald-500/20 blur-2xl dark:bg-emerald-500/30" />
+            <div className="pointer-events-none absolute -bottom-12 left-6 h-24 w-24 rounded-full bg-emerald-300/20 blur-2xl dark:bg-emerald-400/15" />
+
+            <div className="relative flex items-start justify-between gap-3">
+              <div className="flex min-w-0 items-start gap-2.5">
+                <div
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white ring-4 ${
+                    hasProAccess
+                      ? "bg-emerald-500 ring-emerald-500/15 dark:ring-emerald-500/20"
+                      : "bg-neutral-900 ring-neutral-900/10 dark:bg-neutral-700 dark:ring-white/10"
+                  }`}
+                >
+                  {hasProAccess ? (
+                    <MessageCircle className="h-4 w-4" />
+                  ) : (
+                    <Lock className="h-4 w-4" />
+                  )}
+                </div>
+
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <p className="truncate text-sm font-bold text-neutral-950 dark:text-white">
+                      WhatsApp Pro
+                    </p>
+
+                    <span
+                      className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                        hasProAccess
+                          ? whatsappConnected
+                            ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400"
+                            : "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400"
+                          : "bg-orange-100 text-orange-700 dark:bg-orange-500/10 dark:text-orange-400"
+                      }`}
+                    >
+                      {hasProAccess
+                        ? whatsappConnected
+                          ? "Online"
+                          : "Novo"
+                        : "Pro"}
+                    </span>
+                  </div>
+
+                  <p className="mt-1 line-clamp-2 text-[11px] leading-4 text-neutral-500 dark:text-neutral-400">
+                    {hasProAccess
+                      ? "Automatize avisos de pedidos pelo WhatsApp."
+                      : "Atualize para liberar automações por WhatsApp."}
+                  </p>
+
+                  <div className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white shadow-sm shadow-emerald-500/20 transition group-hover:bg-emerald-700">
+                    {hasProAccess ? "Configurar" : "Atualizar plano"}
+                    <ChevronRight className="h-3 w-3" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </Link>
+        )}
+      </div>
+
       <div className="shrink-0 px-3 pb-3 pt-2 transition-all duration-300">
         {collapsed ? (
           <Link
@@ -523,7 +696,6 @@ export function SidebarContent({
           </div>
         )}
       </div>
-
     </div>
   );
 }

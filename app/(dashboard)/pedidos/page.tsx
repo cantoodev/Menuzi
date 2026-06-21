@@ -18,9 +18,9 @@ import {
   ChefHat,
   ClipboardList,
   Clock,
-  MessageCircle,
   CreditCard,
   PackageCheck,
+  Printer,
   ReceiptText,
   Search,
   Table2,
@@ -32,6 +32,11 @@ import { createClient } from "@/lib/supabase/client";
 import { ContentCard } from "@/components/layout/content-card";
 import { EmptyState } from "@/components/layout/empty-state";
 import { PageHeader } from "@/components/layout/page-header";
+import {
+  openKitchenOrderPrintWindow,
+  printKitchenOrderTicket,
+  writeKitchenOrderPrintError,
+} from "@/lib/print-kitchen-ticket";
 
 type OrderOrigin = "counter" | "table" | "delivery" | "whatsapp" | "qr_code";
 
@@ -41,6 +46,7 @@ type OrderStatus =
   | "confirmed"
   | "in_progress"
   | "ready"
+  | "out_for_delivery"
   | "delivered"
   | "finished"
   | "canceled"
@@ -50,6 +56,7 @@ type KitchenStatus =
   | "pending"
   | "preparing"
   | "ready"
+  | "out_for_delivery"
   | "delivered"
   | "canceled";
 
@@ -57,9 +64,25 @@ type PaymentStatus = "pending" | "paid" | "partial" | "canceled" | "refunded";
 
 type OrderType = "pickup" | "delivery";
 
+type WhatsAppNotificationResponse = {
+  success?: boolean;
+  sent?: boolean;
+  skipped?: boolean;
+  reason?: string;
+  error?: string;
+};
+
 type Payment = {
   payment_method: string;
   amount: number;
+};
+
+type OrderItemOption = {
+  id: string;
+  group_name: string | null;
+  option_name: string;
+  price_delta: number | null;
+  quantity: number | null;
 };
 
 type OrderItem = {
@@ -74,6 +97,7 @@ type OrderItem = {
   send_to_kitchen: boolean;
   kitchen_status: KitchenStatus;
   canceled?: boolean | null;
+  order_item_options: OrderItemOption[] | null;
 };
 
 type Order = {
@@ -149,7 +173,7 @@ function getActiveItems(order: Order) {
 
 function getKitchenItems(order: Order) {
   return getActiveItems(order).filter(
-    (item) => item.send_to_kitchen && item.kitchen_status !== "canceled"
+    (item) => item.send_to_kitchen && item.kitchen_status !== "canceled",
   );
 }
 
@@ -276,6 +300,7 @@ function getStatusLabel(status: OrderStatus) {
   if (status === "confirmed") return "Confirmado";
   if (status === "in_progress") return "Em andamento";
   if (status === "ready") return "Pronto";
+  if (status === "out_for_delivery") return "Saiu para entrega";
   if (status === "delivered") return "Entregue";
   if (status === "finished") return "Finalizado";
   if (status === "closed") return "Fechado";
@@ -301,6 +326,10 @@ function getStatusClass(status: OrderStatus) {
     return "bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-400";
   }
 
+  if (status === "out_for_delivery") {
+    return "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-400";
+  }
+
   if (status === "finished" || status === "closed" || status === "delivered") {
     return "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300";
   }
@@ -316,6 +345,7 @@ function getKitchenStatusLabel(status: KitchenStatus | null) {
   if (status === "pending") return "Recebido";
   if (status === "preparing") return "Em preparo";
   if (status === "ready") return "Pronto";
+  if (status === "out_for_delivery") return "Saiu para entrega";
   if (status === "delivered") return "Entregue";
   if (status === "canceled") return "Cancelado";
 
@@ -333,6 +363,10 @@ function getKitchenStatusClass(status: KitchenStatus | null) {
 
   if (status === "ready") {
     return "bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-400";
+  }
+
+  if (status === "out_for_delivery") {
+    return "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-400";
   }
 
   if (status === "delivered") {
@@ -371,6 +405,10 @@ function getMainIcon(order: Order) {
     return <XCircle className="h-5 w-5 text-red-500" />;
   }
 
+  if (order.status === "out_for_delivery") {
+    return <Truck className="h-5 w-5 text-blue-500" />;
+  }
+
   if (order.payment_status === "paid") {
     return <CheckCircle2 className="h-5 w-5 text-green-500" />;
   }
@@ -392,127 +430,6 @@ function getMainIcon(order: Order) {
   }
 
   return <Clock className="h-5 w-5 text-orange-500" />;
-}
-
-function getNormalizedWhatsAppPhone(order: Order) {
-  if (!order.customer_phone) return null;
-
-  const phone = order.customer_phone.replace(/\D/g, "");
-
-  if (!phone) return null;
-
-  return phone.startsWith("55") ? phone : `55${phone}`;
-}
-
-function getCustomerFirstName(order: Order) {
-  const name = order.customer_name?.trim();
-
-  if (!name) return "";
-
-  return name.split(" ")[0];
-}
-
-function getWhatsAppGreeting(order: Order) {
-  const firstName = getCustomerFirstName(order);
-
-  return firstName ? `Olá, ${firstName}!` : "Olá!";
-}
-
-function getWhatsAppOrderLabel(order: Order) {
-  return order.order_number ? `#${order.order_number}` : "";
-}
-
-function getWhatsAppDeliverySummary(order: Order) {
-  if (order.order_type !== "delivery") return "";
-
-  const address = getDeliveryAddressSummary(order);
-  const deliveryInfo = getDeliveryInfoText(order);
-
-  const details = [
-    address ? `Endereço: ${address}` : null,
-    deliveryInfo || null,
-  ].filter(Boolean);
-
-  if (details.length === 0) return "";
-
-  return `\n\n${details.join("\n")}`;
-}
-
-function getWhatsAppMessage(order: Order, type: string) {
-  const greeting = getWhatsAppGreeting(order);
-  const orderLabel = getWhatsAppOrderLabel(order);
-  const total = formatMoney(order.total);
-  const deliverySummary = getWhatsAppDeliverySummary(order);
-
-  if (type === "received") {
-    return `${greeting} ✅
-
-Recebemos seu pedido ${orderLabel}. Nossa equipe já vai conferir as informações e te avisaremos sobre o andamento.
-
-Total do pedido: ${total}${deliverySummary}`;
-  }
-
-  if (type === "accepted") {
-    return `${greeting} ✅
-
-Seu pedido ${orderLabel} foi aceito e já entrou no fluxo de atendimento.
-
-Obrigado pela preferência!`;
-  }
-
-  if (type === "preparing") {
-    return `${greeting} 👨‍🍳
-
-Seu pedido ${orderLabel} já está sendo preparado pela nossa cozinha.`;
-  }
-
-  if (type === "ready") {
-    return `${greeting} ✅
-
-Seu pedido ${orderLabel} está pronto!${
-      order.order_type === "delivery"
-        ? " Em breve ele seguirá para entrega."
-        : " Você já pode retirar no balcão."
-    }`;
-  }
-
-  if (type === "out_for_delivery") {
-    return `${greeting} 🛵
-
-Seu pedido ${orderLabel} saiu para entrega e está indo até você.${deliverySummary}`;
-  }
-
-  if (type === "finished") {
-    return `${greeting} ✅
-
-Seu pedido ${orderLabel} foi finalizado. Muito obrigado pela preferência!`;
-  }
-
-  if (type === "payment_pending") {
-    return `${greeting} 💳
-
-Seu pedido ${orderLabel} ainda está com pagamento pendente.
-
-Valor: ${total}
-
-Qualquer dúvida, estamos à disposição.`;
-  }
-
-  return `${greeting}! Estamos falando sobre seu pedido ${orderLabel}.`;
-}
-
-function getWhatsAppMessageOptions(order: Order) {
-  return [
-    { label: "Pedido recebido", type: "received" },
-    { label: "Pedido aceito", type: "accepted" },
-    { label: "Em preparo", type: "preparing" },
-    { label: "Pedido pronto", type: "ready" },
-    ...(order.order_type === "delivery"
-      ? [{ label: "Saiu para entrega", type: "out_for_delivery" }]
-      : []),
-    { label: "Pedido finalizado", type: "finished" },
-    { label: "Pagamento pendente", type: "payment_pending" },
-  ];
 }
 
 function playAlertPattern(audioContext: AudioContext) {
@@ -575,9 +492,7 @@ export default function PedidosPage() {
   } | null>(null);
 
   const [soundEnabled, setSoundEnabled] = useState(true);
-  const [openWhatsAppOrderId, setOpenWhatsAppOrderId] = useState<string | null>(
-    null
-  );
+  const [acceptingOrderId, setAcceptingOrderId] = useState<string | null>(null);
   const [filter, setFilter] = useState<FilterType>("all");
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
@@ -646,13 +561,20 @@ export default function PedidosPage() {
             notes,
             send_to_kitchen,
             kitchen_status,
-            canceled
+            canceled,
+            order_item_options (
+              id,
+              group_name,
+              option_name,
+              price_delta,
+              quantity
+            )
           ),
           payments (
             payment_method,
             amount
           )
-        `
+        `,
         )
         .eq("company_id", currentCompanyId)
         .order("created_at", { ascending: false });
@@ -664,7 +586,7 @@ export default function PedidosPage() {
 
       return (data || []) as unknown as Order[];
     },
-    [supabase]
+    [supabase],
   );
 
   const loadOrders = useCallback(
@@ -685,7 +607,7 @@ export default function PedidosPage() {
       setOrders(ordersData);
       setLoading(false);
     },
-    [companyId, fetchCompanyId, fetchOrders]
+    [companyId, fetchCompanyId, fetchOrders],
   );
 
   const loadInitialData = useCallback(async () => {
@@ -726,7 +648,7 @@ export default function PedidosPage() {
 
           toast.warning(
             firstItem?.message ||
-              "Pedido aceito, mas não foi possível baixar o estoque por falta de insumo."
+              "Pedido aceito, mas não foi possível baixar o estoque por falta de insumo.",
           );
 
           return;
@@ -734,7 +656,7 @@ export default function PedidosPage() {
 
         toast.warning(
           result?.error ||
-            "Pedido aceito, mas não foi possível baixar o estoque automaticamente."
+            "Pedido aceito, mas não foi possível baixar o estoque automaticamente.",
         );
 
         return;
@@ -749,12 +671,77 @@ export default function PedidosPage() {
       }
     } catch {
       toast.warning(
-        "Pedido aceito, mas ocorreu um erro ao baixar o estoque automaticamente."
+        "Pedido aceito, mas ocorreu um erro ao baixar o estoque automaticamente.",
       );
     }
   }, []);
 
+  async function sendOrderWhatsAppNotification(orderId: string) {
+    try {
+      const response = await fetch("/api/whatsapp/send-order-notification", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          orderId,
+          eventType: "order_accepted",
+        }),
+      });
+
+      const result = (await response.json()) as WhatsAppNotificationResponse;
+
+      if (!response.ok) {
+        toast.warning(
+          result.error ||
+            "Pedido aceito, mas o WhatsApp automático não foi enviado.",
+        );
+        return;
+      }
+
+      if (result.sent) {
+        toast.success("WhatsApp automático enviado.");
+        return;
+      }
+
+      if (result.skipped && result.reason) {
+        const normalizedReason = result.reason.toLowerCase();
+
+        if (
+          !normalizedReason.includes("automação desativada") &&
+          !normalizedReason.includes("automacao desativada")
+        ) {
+          toast.info(`WhatsApp não enviado: ${result.reason}`);
+        }
+      }
+    } catch {
+      toast.warning(
+        "Pedido aceito, mas ocorreu um erro ao enviar WhatsApp automático.",
+      );
+    }
+  }
+
+  function handlePrintKitchenTicket(order: Order) {
+    const printed = printKitchenOrderTicket(order, {
+      includeAllActiveItems: true,
+    });
+
+    if (!printed) {
+      toast.error("Não foi possível abrir a via da cozinha.");
+    }
+  }
+
   async function handleAcceptOrder(order: Order) {
+    const printWindow = openKitchenOrderPrintWindow(order.order_number);
+
+    if (!printWindow) {
+      toast.warning(
+        "O navegador bloqueou a guia de impressão. O pedido será aceito normalmente.",
+      );
+    }
+
+    setAcceptingOrderId(order.id);
+
     const { error: orderError } = await supabase
       .from("orders")
       .update({
@@ -766,6 +753,8 @@ export default function PedidosPage() {
 
     if (orderError) {
       toast.error(orderError.message);
+      writeKitchenOrderPrintError(printWindow, orderError.message);
+      setAcceptingOrderId(null);
       return;
     }
 
@@ -780,123 +769,25 @@ export default function PedidosPage() {
 
     if (itemsError) {
       toast.error(itemsError.message);
+      writeKitchenOrderPrintError(printWindow, itemsError.message);
+      setAcceptingOrderId(null);
       return;
     }
 
     await deductOrderStock(order);
 
+    printKitchenOrderTicket(order, {
+      targetWindow: printWindow,
+      includeAllActiveItems: true,
+    });
+
+    await loadOrders();
+
     toast.success(`Pedido #${order.order_number || ""} aceito com sucesso!`);
 
-    await loadOrders();
-  }
+    void sendOrderWhatsAppNotification(order.id);
 
-  async function handleRejectOrder(order: Order) {
-    const { error: orderError } = await supabase
-      .from("orders")
-      .update({
-        status: "canceled",
-        kitchen_status: "canceled",
-        payment_status: "canceled",
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", order.id);
-
-    if (orderError) {
-      toast.error(orderError.message);
-      return;
-    }
-
-    const { error: itemsError } = await supabase
-      .from("order_items")
-      .update({
-        canceled: true,
-        kitchen_status: "canceled",
-      })
-      .eq("order_id", order.id);
-
-    if (itemsError) {
-      toast.error(itemsError.message);
-      return;
-    }
-
-    toast.success(`Pedido #${order.order_number || ""} recusado.`);
-
-    await loadOrders();
-  }
-
-  async function handleQuickStatusChange(
-    order: Order,
-    nextStatus: OrderStatus,
-    nextKitchenStatus: KitchenStatus
-  ) {
-    const { error: orderError } = await supabase
-      .from("orders")
-      .update({
-        status: nextStatus,
-        kitchen_status: nextKitchenStatus,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", order.id);
-
-    if (orderError) {
-      toast.error(orderError.message);
-      return;
-    }
-
-    const { error: itemsError } = await supabase
-      .from("order_items")
-      .update({
-        kitchen_status: nextKitchenStatus,
-      })
-      .eq("order_id", order.id)
-      .eq("canceled", false)
-      .eq("send_to_kitchen", true);
-
-    if (itemsError) {
-      toast.error(itemsError.message);
-      return;
-    }
-
-    toast.success(`Pedido #${order.order_number || ""} atualizado.`);
-
-    await loadOrders();
-  }
-
-  async function handleMarkOrderAsPaid(order: Order) {
-    const { error } = await supabase
-      .from("orders")
-      .update({
-        payment_status: "paid",
-        status: order.status === "canceled" ? order.status : "closed",
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", order.id);
-
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
-
-    toast.success(`Pedido #${order.order_number || ""} marcado como pago.`);
-
-    await loadOrders();
-  }
-
-  function handleOpenOrderWhatsApp(order: Order, messageType: string) {
-    const normalizedPhone = getNormalizedWhatsAppPhone(order);
-
-    if (!normalizedPhone) {
-      toast.warning("Telefone do cliente não informado neste pedido.");
-      return;
-    }
-
-    const message = getWhatsAppMessage(order, messageType);
-    const url = `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(
-      message
-    )}`;
-
-    window.open(url, "_blank", "noopener,noreferrer");
-    setOpenWhatsAppOrderId(null);
+    setAcceptingOrderId(null);
   }
 
   const getAudioContext = useCallback(() => {
@@ -953,7 +844,7 @@ export default function PedidosPage() {
 
     window.localStorage.setItem(
       ORDER_ALERT_SOUND_STORAGE_KEY,
-      nextValue ? "true" : "false"
+      nextValue ? "true" : "false",
     );
 
     if (!nextValue) {
@@ -981,7 +872,7 @@ export default function PedidosPage() {
   useEffect(() => {
     const timeoutId = window.setTimeout(() => {
       const storedPreference = window.localStorage.getItem(
-        ORDER_ALERT_SOUND_STORAGE_KEY
+        ORDER_ALERT_SOUND_STORAGE_KEY,
       );
       const shouldEnable = storedPreference !== "false";
 
@@ -1062,14 +953,14 @@ export default function PedidosPage() {
             toast.success(
               newOrder.order_number
                 ? `Novo pedido #${newOrder.order_number} recebido!`
-                : "Novo pedido recebido!"
+                : "Novo pedido recebido!",
             );
 
             setFilter("pending");
           }
 
           await loadOrders(companyId);
-        }
+        },
       )
       .subscribe();
 
@@ -1120,7 +1011,7 @@ export default function PedidosPage() {
       const deliveryInfo = getDeliveryInfoText(order)?.toLowerCase() || "";
 
       const itemMatch = getOrderItems(order).some((item) =>
-        item.product_name?.toLowerCase().includes(normalizedSearch)
+        item.product_name?.toLowerCase().includes(normalizedSearch),
       );
 
       return (
@@ -1142,22 +1033,22 @@ export default function PedidosPage() {
       (order) =>
         order.status !== "finished" &&
         order.status !== "closed" &&
-        order.status !== "canceled"
+        order.status !== "canceled",
     ).length;
 
     const inKitchen = orders.filter(
       (order) =>
         order.kitchen_status !== "delivered" &&
         order.kitchen_status !== "canceled" &&
-        getKitchenItems(order).length > 0
+        getKitchenItems(order).length > 0,
     ).length;
 
     const paid = orders.filter(
-      (order) => order.payment_status === "paid"
+      (order) => order.payment_status === "paid",
     ).length;
 
     const pendingPayment = orders.filter(
-      (order) => order.payment_status !== "paid" && order.status !== "canceled"
+      (order) => order.payment_status !== "paid" && order.status !== "canceled",
     ).length;
 
     return {
@@ -1395,14 +1286,9 @@ export default function PedidosPage() {
               const items = getOrderItems(order);
               const kitchenItems = getKitchenItems(order);
               const isPendingOrder = order.status === "pending";
-              const canUseQuickActions =
-                order.status !== "pending" &&
-                order.status !== "canceled" &&
-                order.status !== "closed" &&
-                order.status !== "finished" &&
-                order.status !== "delivered";
               const deliveryAddressSummary = getDeliveryAddressSummary(order);
               const deliveryInfoText = getDeliveryInfoText(order);
+              const isAcceptingCurrentOrder = acceptingOrderId === order.id;
 
               return (
                 <div
@@ -1444,7 +1330,7 @@ export default function PedidosPage() {
 
                           <span
                             className={`rounded-full px-3 py-1 text-xs font-medium ${getStatusClass(
-                              order.status
+                              order.status,
                             )}`}
                           >
                             {getStatusLabel(order.status)}
@@ -1452,7 +1338,7 @@ export default function PedidosPage() {
 
                           <span
                             className={`rounded-full px-3 py-1 text-xs font-medium ${getOrderTypeClass(
-                              order.order_type
+                              order.order_type,
                             )}`}
                           >
                             {getOrderTypeLabel(order.order_type)}
@@ -1460,7 +1346,7 @@ export default function PedidosPage() {
 
                           <span
                             className={`rounded-full px-3 py-1 text-xs font-medium ${getKitchenStatusClass(
-                              order.kitchen_status
+                              order.kitchen_status,
                             )}`}
                           >
                             Cozinha:{" "}
@@ -1469,7 +1355,7 @@ export default function PedidosPage() {
 
                           <span
                             className={`rounded-full px-3 py-1 text-xs font-medium ${getPaymentStatusClass(
-                              order.payment_status
+                              order.payment_status,
                             )}`}
                           >
                             Pagamento: {getPaymentSummary(order)}
@@ -1505,7 +1391,7 @@ export default function PedidosPage() {
                               year: "numeric",
                               hour: "2-digit",
                               minute: "2-digit",
-                            }
+                            },
                           )}
                         </p>
 
@@ -1547,143 +1433,38 @@ export default function PedidosPage() {
                         </p>
                       </div>
 
-                      {isPendingOrder && (
-                        <div className="w-full rounded-2xl border border-orange-200 bg-white p-3 dark:border-orange-500/20 dark:bg-neutral-950 xl:w-72">
-                          <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-orange-600 dark:text-orange-400">
-                            Aguardando ação do restaurante
-                          </p>
-
-                          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-1">
-                            <button
-                              type="button"
-                              onClick={() => handleAcceptOrder(order)}
-                              className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-green-600 px-4 text-sm font-semibold text-white transition hover:bg-green-700"
-                            >
-                              Aceitar pedido
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => handleRejectOrder(order)}
-                              className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 text-sm font-semibold text-red-700 transition hover:bg-red-100 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400 dark:hover:bg-red-500/20"
-                            >
-                              Recusar
-                            </button>
-                          </div>
-                        </div>
-                      )}
-
-                      {canUseQuickActions && (
-                        <div className="grid w-full gap-2 sm:grid-cols-2 xl:w-72 xl:grid-cols-1">
-                          {(order.status === "confirmed" ||
-                            order.status === "open") && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleQuickStatusChange(
-                                  order,
-                                  "in_progress",
-                                  "preparing"
-                                )
-                              }
-                              className="inline-flex h-9 items-center justify-center gap-2 rounded-xl border border-orange-200 bg-orange-50 px-3 text-xs font-semibold text-orange-700 transition hover:bg-orange-100 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400 dark:hover:bg-orange-500/20"
-                            >
-                              Preparar
-                            </button>
-                          )}
-
-                          {order.status === "in_progress" && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleQuickStatusChange(order, "ready", "ready")
-                              }
-                              className="inline-flex h-9 items-center justify-center gap-2 rounded-xl border border-green-200 bg-green-50 px-3 text-xs font-semibold text-green-700 transition hover:bg-green-100 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-400 dark:hover:bg-green-500/20"
-                            >
-                              Marcar pronto
-                            </button>
-                          )}
-
-                          {order.status === "ready" && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleQuickStatusChange(
-                                  order,
-                                  order.order_type === "delivery"
-                                    ? "delivered"
-                                    : "finished",
-                                  "delivered"
-                                )
-                              }
-                              className="inline-flex h-9 items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
-                            >
-                              {order.order_type === "delivery"
-                                ? "Marcar entregue"
-                                : "Finalizar"}
-                            </button>
-                          )}
-
-                          {order.payment_status !== "paid" && (
-                            <button
-                              type="button"
-                              onClick={() => handleMarkOrderAsPaid(order)}
-                              className="inline-flex h-9 items-center justify-center gap-2 rounded-xl bg-green-600 px-3 text-xs font-semibold text-white transition hover:bg-green-700"
-                            >
-                              Marcar pago
-                            </button>
-                          )}
-                        </div>
-                      )}
-
-                      {order.customer_phone && (
-                        <div className="relative w-full xl:w-72">
+                      <div className="grid w-full gap-2 xl:w-72">
+                        {isPendingOrder && (
                           <button
                             type="button"
-                            onClick={() =>
-                              setOpenWhatsAppOrderId((currentOrderId) =>
-                                currentOrderId === order.id ? null : order.id
-                              )
-                            }
-                            className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-green-200 bg-green-50 px-4 text-sm font-semibold text-green-700 transition hover:bg-green-100 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-400 dark:hover:bg-green-500/20"
+                            onClick={() => handleAcceptOrder(order)}
+                            disabled={!!acceptingOrderId}
+                            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-green-600 px-4 text-sm font-semibold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
                           >
-                            <MessageCircle className="h-4 w-4" />
-                            WhatsApp
-                            <span className="text-xs">▾</span>
+                            <CheckCircle2 className="h-4 w-4" />
+                            {isAcceptingCurrentOrder
+                              ? "Aceitando..."
+                              : "Aceitar pedido"}
                           </button>
+                        )}
 
-                          {openWhatsAppOrderId === order.id && (
-                            <div className="mt-2 overflow-hidden rounded-2xl border border-green-200 bg-white p-2 shadow-lg shadow-green-950/5 dark:border-green-500/20 dark:bg-neutral-950 dark:shadow-black/20">
-                              {getWhatsAppMessageOptions(order).map(
-                                (option) => (
-                                  <button
-                                    key={option.type}
-                                    type="button"
-                                    onClick={() =>
-                                      handleOpenOrderWhatsApp(
-                                        order,
-                                        option.type
-                                      )
-                                    }
-                                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold text-neutral-700 transition hover:bg-green-50 hover:text-green-700 dark:text-neutral-300 dark:hover:bg-green-500/10 dark:hover:text-green-400"
-                                  >
-                                    <MessageCircle className="h-3.5 w-3.5 text-green-600 dark:text-green-400" />
-                                    {option.label}
-                                  </button>
-                                )
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      )}
+                        <button
+                          type="button"
+                          onClick={() => handlePrintKitchenTicket(order)}
+                          className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-orange-200 bg-orange-50 px-4 text-sm font-semibold text-orange-700 transition hover:bg-orange-100 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400 dark:hover:bg-orange-500/20"
+                        >
+                          <Printer className="h-4 w-4" />
+                          Via cozinha
+                        </button>
 
-                      <Link
-                        href={`/pedidos/${order.id}`}
-                        className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-4 text-sm font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
-                      >
-                        <ReceiptText className="h-4 w-4" />
-                        Ver detalhes
-                      </Link>
+                        <Link
+                          href={`/pedidos/${order.id}`}
+                          className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-4 text-sm font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                        >
+                          <ReceiptText className="h-4 w-4" />
+                          Ver detalhes
+                        </Link>
+                      </div>
                     </div>
                   </div>
                 </div>

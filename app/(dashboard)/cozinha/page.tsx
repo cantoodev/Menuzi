@@ -76,6 +76,19 @@ type KitchenStatus =
 
 type OrderOrigin = "counter" | "table" | "delivery" | "whatsapp" | "qr_code";
 
+type WhatsAppOrderEventType =
+  | "order_preparing"
+  | "order_ready"
+  | "order_finished";
+
+type WhatsAppNotificationResponse = {
+  success?: boolean;
+  sent?: boolean;
+  skipped?: boolean;
+  reason?: string;
+  error?: string;
+};
+
 type Product = {
   id: string;
   company_id: string;
@@ -218,7 +231,7 @@ function getElapsedMinutes(createdAt: string) {
 
   return Math.max(
     Math.floor((now.getTime() - createdDate.getTime()) / (1000 * 60)),
-    0
+    0,
   );
 }
 
@@ -282,6 +295,64 @@ function formatMoney(value: number) {
     style: "currency",
     currency: "BRL",
   });
+}
+
+function getWhatsAppEventFromKitchenStatus(
+  status: KitchenStatus,
+): WhatsAppOrderEventType | null {
+  if (status === "preparing") return "order_preparing";
+  if (status === "ready") return "order_ready";
+  if (status === "delivered") return "order_finished";
+
+  return null;
+}
+
+async function sendOrderWhatsAppNotification(params: {
+  orderId: string;
+  eventType: WhatsAppOrderEventType;
+}) {
+  try {
+    const response = await fetch("/api/whatsapp/send-order-notification", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        orderId: params.orderId,
+        eventType: params.eventType,
+      }),
+    });
+
+    const result = (await response.json()) as WhatsAppNotificationResponse;
+
+    if (!response.ok) {
+      toast.warning(
+        result.error ||
+          "Status atualizado, mas o WhatsApp automático não foi enviado.",
+      );
+      return;
+    }
+
+    if (result.sent) {
+      toast.success("WhatsApp automático enviado.");
+      return;
+    }
+
+    if (result.skipped && result.reason) {
+      const normalizedReason = result.reason.toLowerCase();
+
+      if (
+        !normalizedReason.includes("automação desativada") &&
+        !normalizedReason.includes("automacao desativada")
+      ) {
+        toast.info(`WhatsApp não enviado: ${result.reason}`);
+      }
+    }
+  } catch {
+    toast.warning(
+      "Status atualizado, mas ocorreu um erro ao enviar WhatsApp automático.",
+    );
+  }
 }
 
 function playAlertPattern(audioContext: AudioContext) {
@@ -359,7 +430,7 @@ export default function CozinhaPage() {
       activationConstraint: {
         distance: 8,
       },
-    })
+    }),
   );
 
   const fetchOrders = useCallback(
@@ -407,7 +478,7 @@ export default function CozinhaPage() {
               quantity
             )
           )
-        `
+        `,
         )
         .eq("company_id", currentCompanyId)
         .in("kitchen_status", ["pending", "preparing", "ready"])
@@ -421,7 +492,7 @@ export default function CozinhaPage() {
 
       return (data || []) as unknown as Order[];
     },
-    [supabase]
+    [supabase],
   );
 
   const fetchProducts = useCallback(
@@ -440,7 +511,7 @@ export default function CozinhaPage() {
 
       return (data || []) as Product[];
     },
-    [supabase]
+    [supabase],
   );
 
   const refreshOrders = useCallback(
@@ -450,7 +521,7 @@ export default function CozinhaPage() {
       setOrders(nextOrders);
       lastOrderIdsRef.current = new Set(nextOrders.map((order) => order.id));
     },
-    [fetchOrders]
+    [fetchOrders],
   );
 
   const loadPageData = useCallback(async () => {
@@ -557,7 +628,7 @@ export default function CozinhaPage() {
 
     window.localStorage.setItem(
       ORDER_ALERT_SOUND_STORAGE_KEY,
-      nextValue ? "true" : "false"
+      nextValue ? "true" : "false",
     );
 
     if (!nextValue) {
@@ -601,7 +672,7 @@ export default function CozinhaPage() {
 
     const itemsHtml = order.order_items
       .filter(
-        (item) => item.send_to_kitchen && item.kitchen_status !== "canceled"
+        (item) => item.send_to_kitchen && item.kitchen_status !== "canceled",
       )
       .map((item) => {
         const optionsHtml = (item.order_item_options || [])
@@ -711,7 +782,7 @@ export default function CozinhaPage() {
               <div><strong>Origem:</strong> ${getOriginLabel(order.origin)}</div>
               <div><strong>Cliente/Mesa:</strong> ${getOrderTitle(order)}</div>
               <div><strong>Entrada:</strong> ${new Date(
-                order.created_at
+                order.created_at,
               ).toLocaleString("pt-BR")}</div>
             </div>
 
@@ -761,7 +832,7 @@ export default function CozinhaPage() {
 
       return lastOrderNumber + 1;
     },
-    [supabase]
+    [supabase],
   );
 
   function clearForm() {
@@ -811,7 +882,7 @@ export default function CozinhaPage() {
           ...item,
           [field]: value,
         };
-      })
+      }),
     );
   }
 
@@ -828,7 +899,7 @@ export default function CozinhaPage() {
           product_name: selectedProduct?.name || "",
           unit_price: Number(selectedProduct?.price || 0),
         };
-      })
+      }),
     );
   }
 
@@ -867,7 +938,7 @@ export default function CozinhaPage() {
     }
 
     const hasInvalidQuantity = validItems.some(
-      (item) => Number.isNaN(item.quantity) || item.quantity <= 0
+      (item) => Number.isNaN(item.quantity) || item.quantity <= 0,
     );
 
     if (hasInvalidQuantity) {
@@ -995,9 +1066,18 @@ export default function CozinhaPage() {
 
       await refreshOrders(companyId);
 
+      const whatsAppEvent = getWhatsAppEventFromKitchenStatus(status);
+
+      if (whatsAppEvent) {
+        void sendOrderWhatsAppNotification({
+          orderId,
+          eventType: whatsAppEvent,
+        });
+      }
+
       setUpdatingOrderId(null);
     },
-    [companyId, refreshOrders, supabase]
+    [companyId, refreshOrders, supabase],
   );
 
   function handleDragStart(event: DragStartEvent) {
@@ -1035,7 +1115,7 @@ export default function CozinhaPage() {
   useEffect(() => {
     const timeoutId = window.setTimeout(() => {
       const storedPreference = window.localStorage.getItem(
-        ORDER_ALERT_SOUND_STORAGE_KEY
+        ORDER_ALERT_SOUND_STORAGE_KEY,
       );
       const shouldEnable = storedPreference !== "false";
 
@@ -1134,7 +1214,7 @@ export default function CozinhaPage() {
           }
 
           await refreshOrders(companyId);
-        }
+        },
       )
       .on(
         "postgres_changes",
@@ -1148,7 +1228,7 @@ export default function CozinhaPage() {
           if (!active) return;
 
           await refreshOrders(companyId);
-        }
+        },
       )
       .subscribe();
 
@@ -1208,7 +1288,7 @@ export default function CozinhaPage() {
 
   const preparingOrders = useMemo(() => {
     return filteredOrders.filter(
-      (order) => order.kitchen_status === "preparing"
+      (order) => order.kitchen_status === "preparing",
     );
   }, [filteredOrders]);
 
@@ -1639,7 +1719,7 @@ export default function CozinhaPage() {
                       Number(item.quantity || 0) *
                         Number(item.unit_price || 0)
                     );
-                  }, 0)
+                  }, 0),
                 )}
               </p>
             </div>
@@ -1920,7 +2000,7 @@ function KitchenOrderCard({
       <div className="mt-4 space-y-2">
         {order.order_items
           .filter(
-            (item) => item.send_to_kitchen && item.kitchen_status !== "canceled"
+            (item) => item.send_to_kitchen && item.kitchen_status !== "canceled",
           )
           .map((item) => {
             const itemOptions = item.order_item_options || [];

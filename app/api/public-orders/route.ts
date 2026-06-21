@@ -168,7 +168,7 @@ async function getDeliveryRuleByDistance(params: {
   const { data, error } = await params.supabase
     .from("delivery_radius_rules")
     .select(
-      "id, company_id, name, min_distance_km, max_distance_km, delivery_fee, minimum_order, estimated_time, active"
+      "id, company_id, name, min_distance_km, max_distance_km, delivery_fee, minimum_order, estimated_time, active",
     )
     .eq("company_id", params.companyId)
     .eq("active", true)
@@ -218,12 +218,12 @@ function buildOptionsNotes(options: NormalizedOption[]) {
       acc[option.groupName].push(
         `${option.optionName}${
           option.priceDelta > 0 ? ` + ${formatMoney(option.priceDelta)}` : ""
-        }`
+        }`,
       );
 
       return acc;
     },
-    {}
+    {},
   );
 
   return Object.entries(groupedOptions)
@@ -284,7 +284,7 @@ async function loadOptionGroupsAndItems(params: {
   const { data: groupsData, error: groupsError } = await params.supabase
     .from("product_option_groups")
     .select(
-      "id, company_id, product_id, name, description, min_select, max_select, required, active, sort_order"
+      "id, company_id, product_id, name, description, min_select, max_select, required, active, sort_order",
     )
     .eq("company_id", params.companyId)
     .in("product_id", uniqueProductIds)
@@ -308,7 +308,7 @@ async function loadOptionGroupsAndItems(params: {
   const { data: itemsData, error: itemsError } = await params.supabase
     .from("product_option_items")
     .select(
-      "id, company_id, group_id, name, description, price_delta, active, sort_order"
+      "id, company_id, group_id, name, description, price_delta, active, sort_order",
     )
     .eq("company_id", params.companyId)
     .in("group_id", groupIds)
@@ -343,7 +343,7 @@ function validateAndNormalizeItemOptions(params: {
 
   const groupMap = new Map(productGroups.map((group) => [group.id, group]));
   const optionItemMap = new Map(
-    productOptionItems.map((optionItem) => [optionItem.id, optionItem])
+    productOptionItems.map((optionItem) => [optionItem.id, optionItem]),
   );
 
   const payloadOptions = getPayloadOptions(params.payloadItem);
@@ -363,14 +363,12 @@ function validateAndNormalizeItemOptions(params: {
 
     if (!group || !optionItem) {
       throw new Error(
-        `Acréscimo inválido para o produto ${params.product.name}.`
+        `Acréscimo inválido para o produto ${params.product.name}.`,
       );
     }
 
     if (optionItem.group_id !== group.id) {
-      throw new Error(
-        `Acréscimo inválido para o grupo ${group.name}.`
-      );
+      throw new Error(`Acréscimo inválido para o grupo ${group.name}.`);
     }
 
     const quantity = Math.max(Number(payloadOption.quantity || 1), 1);
@@ -396,19 +394,20 @@ function validateAndNormalizeItemOptions(params: {
 
     if (requiredMinimum > 0 && selectedCount < requiredMinimum) {
       throw new Error(
-        `Selecione pelo menos ${requiredMinimum} opção(ões) em "${group.name}" para ${params.product.name}.`
+        `Selecione pelo menos ${requiredMinimum} opção(ões) em "${group.name}" para ${params.product.name}.`,
       );
     }
 
     if (maxSelect > 0 && selectedCount > maxSelect) {
       throw new Error(
-        `Selecione no máximo ${maxSelect} opção(ões) em "${group.name}" para ${params.product.name}.`
+        `Selecione no máximo ${maxSelect} opção(ões) em "${group.name}" para ${params.product.name}.`,
       );
     }
   }
 
   return selectedOptions;
 }
+
 export async function POST(request: Request) {
   try {
     const supabase = getSupabaseAdmin();
@@ -419,16 +418,18 @@ export async function POST(request: Request) {
     const customerName = String(body.customerName || "").trim();
     const customerPhone = normalizePhone(String(body.customerPhone || ""));
     const orderNotes = String(body.orderNotes || "").trim();
+    const whatsappOptIn = body.whatsappOptIn === true;
+    const whatsappOptInText = "Quero receber atualizações deste pedido pelo WhatsApp.";
 
     const orderType = String(body.orderType || "pickup") as OrderType;
 
     const deliveryZipCode = normalizeZipCode(
-      String(body.deliveryZipCode || "")
+      String(body.deliveryZipCode || ""),
     );
     const deliveryAddress = String(body.deliveryAddress || "").trim();
     const deliveryNumber = String(body.deliveryNumber || "").trim();
     const deliveryNeighborhood = String(
-      body.deliveryNeighborhood || ""
+      body.deliveryNeighborhood || "",
     ).trim();
     const deliveryComplement = String(body.deliveryComplement || "").trim();
     const deliveryReference = String(body.deliveryReference || "").trim();
@@ -439,35 +440,35 @@ export async function POST(request: Request) {
     if (!companyId) {
       return NextResponse.json(
         { error: "Empresa não encontrada." },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
     if (!customerName) {
       return NextResponse.json(
         { error: "Informe seu nome." },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
     if (!customerPhone || customerPhone.length < 10) {
       return NextResponse.json(
         { error: "Informe um telefone válido com DDD." },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
     if (!items.length) {
       return NextResponse.json(
         { error: "Adicione pelo menos um produto ao carrinho." },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
     if (orderType !== "pickup" && orderType !== "delivery") {
       return NextResponse.json(
         { error: "Tipo de pedido inválido." },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -475,14 +476,14 @@ export async function POST(request: Request) {
       if (!deliveryAddress || !deliveryNumber || !deliveryNeighborhood) {
         return NextResponse.json(
           { error: "Informe endereço, número e bairro para entrega." },
-          { status: 400 }
+          { status: 400 },
         );
       }
 
       if (deliveryDistanceKm === null) {
         return NextResponse.json(
           { error: "Informe uma distância de entrega válida." },
-          { status: 400 }
+          { status: 400 },
         );
       }
     }
@@ -496,7 +497,7 @@ export async function POST(request: Request) {
     if (companyError || !company) {
       return NextResponse.json(
         { error: "Empresa não encontrada." },
-        { status: 404 }
+        { status: 404 },
       );
     }
 
@@ -512,7 +513,7 @@ export async function POST(request: Request) {
           error:
             "Pedidos automáticos pelo cardápio digital estão disponíveis apenas no plano Pro.",
         },
-        { status: 403 }
+        { status: 403 },
       );
     }
 
@@ -551,7 +552,9 @@ export async function POST(request: Request) {
         });
 
         const optionsUnitTotal = selectedOptions.reduce((acc, option) => {
-          return acc + Number(option.priceDelta || 0) * Number(option.quantity || 1);
+          return (
+            acc + Number(option.priceDelta || 0) * Number(option.quantity || 1)
+          );
         }, 0);
 
         const finalUnitPrice = baseUnitPrice + optionsUnitTotal;
@@ -568,7 +571,7 @@ export async function POST(request: Request) {
           notes: item.notes?.trim() || null,
           options: selectedOptions,
         };
-      }
+      },
     );
 
     const subtotal = normalizedItems.reduce((acc, item) => {
@@ -576,7 +579,7 @@ export async function POST(request: Request) {
     }, 0);
 
     let deliveryFee = 0;
-    let deliveryRuleId: string | null = null;
+    let deliveryRadiusRuleId: string | null = null;
     let deliveryEstimatedTime: string | null = null;
 
     if (orderType === "delivery") {
@@ -591,7 +594,7 @@ export async function POST(request: Request) {
           {
             error: "Endereço fora da área de entrega.",
           },
-          { status: 400 }
+          { status: 400 },
         );
       }
 
@@ -601,15 +604,15 @@ export async function POST(request: Request) {
         return NextResponse.json(
           {
             error: `Pedido mínimo para esta região é ${formatMoney(
-              minimumOrder
+              minimumOrder,
             )}.`,
           },
-          { status: 400 }
+          { status: 400 },
         );
       }
 
       deliveryFee = Number(matchedRule.delivery_fee || 0);
-      deliveryRuleId = matchedRule.id;
+      deliveryRadiusRuleId = matchedRule.id;
       deliveryEstimatedTime = matchedRule.estimated_time;
     }
 
@@ -628,7 +631,7 @@ export async function POST(request: Request) {
     if (customerSearchError) {
       return NextResponse.json(
         { error: customerSearchError.message },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -651,7 +654,7 @@ export async function POST(request: Request) {
       if (customerUpdateError) {
         return NextResponse.json(
           { error: customerUpdateError.message },
-          { status: 400 }
+          { status: 400 },
         );
       }
     } else {
@@ -670,7 +673,7 @@ export async function POST(request: Request) {
       if (customerCreateError) {
         return NextResponse.json(
           { error: customerCreateError.message },
-          { status: 400 }
+          { status: 400 },
         );
       }
 
@@ -706,7 +709,13 @@ export async function POST(request: Request) {
           orderType === "delivery" ? deliveryDistanceKm : null,
         delivery_estimated_time:
           orderType === "delivery" ? deliveryEstimatedTime : null,
-        delivery_rule_id: orderType === "delivery" ? deliveryRuleId : null,
+
+        /*
+          Não salvamos o ID da delivery_radius_rules em orders.delivery_rule_id.
+          Esse campo possui uma foreign key legada/incompatível no banco.
+          A taxa, distância e tempo continuam salvos normalmente no pedido.
+        */
+        delivery_rule_id: null,
 
         table_id: null,
         table_name: null,
@@ -717,6 +726,10 @@ export async function POST(request: Request) {
         discount,
         total,
         notes: orderNotes || null,
+        whatsapp_opt_in: whatsappOptIn,
+        whatsapp_opt_in_at: whatsappOptIn ? new Date().toISOString() : null,
+        whatsapp_opt_in_source: whatsappOptIn ? "public_menu_checkout" : null,
+        whatsapp_opt_in_text: whatsappOptIn ? whatsappOptInText : null,
         updated_at: new Date().toISOString(),
       })
       .select("id, order_number")
@@ -755,7 +768,7 @@ export async function POST(request: Request) {
     if (orderItemsError) {
       return NextResponse.json(
         { error: orderItemsError.message },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -764,7 +777,7 @@ export async function POST(request: Request) {
     if (createdOrderItems.length !== normalizedItems.length) {
       return NextResponse.json(
         { error: "Não foi possível criar todos os itens do pedido." },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -794,7 +807,7 @@ export async function POST(request: Request) {
       if (orderItemOptionsError) {
         return NextResponse.json(
           { error: orderItemOptionsError.message },
-          { status: 400 }
+          { status: 400 },
         );
       }
     }
@@ -806,7 +819,7 @@ export async function POST(request: Request) {
         p_order_id: order.id,
         p_order_number: order.order_number,
         p_customer_name: customerName,
-      }
+      },
     );
 
     if (notificationError) {
@@ -823,7 +836,9 @@ export async function POST(request: Request) {
         orderType === "delivery" ? deliveryDistanceKm : null,
       delivery_estimated_time:
         orderType === "delivery" ? deliveryEstimatedTime : null,
-      delivery_rule_id: orderType === "delivery" ? deliveryRuleId : null,
+      delivery_rule_id: null,
+      delivery_radius_rule_id:
+        orderType === "delivery" ? deliveryRadiusRuleId : null,
       subtotal,
       total,
     });
