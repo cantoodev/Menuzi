@@ -336,7 +336,7 @@ async function getAlreadySentGreeting(params: {
     .eq("company_id", params.companyId)
     .eq("contact_phone", params.contactPhone)
     .eq("reply_type", "daily_greeting")
-    .eq("status", "sent")
+    .in("status", ["sent", "pending", "processing"])
     .gte("created_at", start)
     .lt("created_at", end)
     .limit(1);
@@ -354,7 +354,7 @@ async function createAutoReplyLog(params: {
   contactPhone: string;
   inboundMessage: string;
   message: string;
-  status: "sent" | "failed" | "skipped";
+  status: "sent" | "failed" | "skipped" | "pending" | "processing";
   providerResponse?: unknown;
   errorMessage?: string | null;
 }) {
@@ -388,6 +388,72 @@ async function createAutoReplyLog(params: {
   return data as { id: string };
 }
 
+async function cleanupStaleProcessingGreeting(params: {
+  companyId: string;
+  contactPhone: string;
+}) {
+  const supabaseAdmin = createAdminClient();
+  const staleDate = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+
+  const { error } = await supabaseAdmin
+    .from("whatsapp_auto_reply_logs")
+    .update({
+      status: "failed",
+      error_message:
+        "Processamento antigo liberado automaticamente para permitir novo teste.",
+    })
+    .eq("company_id", params.companyId)
+    .eq("contact_phone", params.contactPhone)
+    .eq("reply_type", "daily_greeting")
+    .eq("status", "processing")
+    .lt("created_at", staleDate);
+
+  if (error) {
+    throw new Error(error.message);
+  }
+}
+
+async function createAutoReplyReservation(params: {
+  companyId: string;
+  instanceId: string;
+  contactPhone: string;
+  inboundMessage: string;
+  message: string;
+}) {
+  return createAutoReplyLog({
+    companyId: params.companyId,
+    instanceId: params.instanceId,
+    contactPhone: params.contactPhone,
+    inboundMessage: params.inboundMessage,
+    message: params.message,
+    status: "processing",
+    errorMessage: "Saudação em processamento.",
+  });
+}
+
+async function updateAutoReplyLog(params: {
+  logId: string;
+  status: "sent" | "failed" | "skipped" | "pending";
+  providerResponse?: unknown;
+  errorMessage?: string | null;
+}) {
+  const supabaseAdmin = createAdminClient();
+
+  const { error } = await supabaseAdmin
+    .from("whatsapp_auto_reply_logs")
+    .update({
+      status: params.status,
+      provider_response: params.providerResponse || null,
+      error_message: params.errorMessage || null,
+      sent_at: params.status === "sent" ? new Date().toISOString() : null,
+    })
+    .eq("id", params.logId);
+
+  if (error) {
+    throw new Error(error.message);
+  }
+}
+
 function getProviderStatus(providerResponse: unknown) {
   const status =
     getNestedString(providerResponse, ["status"]) ||
@@ -396,6 +462,14 @@ function getProviderStatus(providerResponse: unknown) {
     getNestedString(providerResponse, ["message", "status"]);
 
   return status.trim().toUpperCase();
+}
+
+function getProviderMessageId(providerResponse: unknown) {
+  return (
+    getNestedString(providerResponse, ["key", "id"]) ||
+    getNestedString(providerResponse, ["response", "key", "id"]) ||
+    getNestedString(providerResponse, ["data", "key", "id"])
+  );
 }
 
 function isProviderConfirmedSent(providerResponse: unknown) {
@@ -546,6 +620,27 @@ export async function POST(request: Request) {
       customerName: getPushName(payload),
     });
 
+    await cleanupStaleProcessingGreeting({
+      companyId: instance.company_id,
+      contactPhone,
+    });
+
+    const reservation = await createAutoReplyReservation({
+      companyId: instance.company_id,
+      instanceId: instance.id,
+      contactPhone,
+      inboundMessage,
+      message,
+    });
+
+    if (!reservation) {
+      return NextResponse.json({
+        success: true,
+        skipped: true,
+        reason: "Saudação já enviada ou em processamento hoje.",
+      });
+    }
+
     try {
       const providerResponse = await sendEvolutionTextMessage({
         instanceName: instance.instance_name,
@@ -553,85 +648,66 @@ export async function POST(request: Request) {
         text: message,
       });
 
-      if (isProviderPending(providerResponse)) {
-        const providerStatus = getProviderStatus(providerResponse);
+      if (isProviderConfirmedSent(providerResponse)) {
+        await updateAutoReplyLog({
+          logId: reservation.id,
+          status: "sent",
+          providerResponse,
+        });
+
+        return NextResponse.json({
+          success: true,
+          sent: true,
+          provider_status: getProviderStatus(providerResponse),
+          reply_type: "daily_greeting",
+          to_phone: contactPhone,
+        });
+      }
+
+      if (isProviderPending(providerResponse) || getProviderMessageId(providerResponse)) {
+        const providerStatus = getProviderStatus(providerResponse) || "PENDING";
         const errorMessage =
-          "Evolution retornou PENDING. A mensagem foi enfileirada, mas a entrega não foi confirmada.";
+          "Evolution retornou PENDING. A mensagem foi aceita pela API, mas a entrega não foi confirmada.";
 
-        await createAutoReplyLog({
-          companyId: instance.company_id,
-          instanceId: instance.id,
-          contactPhone,
-          inboundMessage,
-          message,
-          status: "failed",
+        await updateAutoReplyLog({
+          logId: reservation.id,
+          status: "pending",
           providerResponse,
           errorMessage,
         });
 
         return NextResponse.json({
           success: true,
-          failed: true,
+          pending: true,
           provider_status: providerStatus,
           reason: errorMessage,
+          reply_type: "daily_greeting",
           to_phone: contactPhone,
         });
       }
 
-      if (!isProviderConfirmedSent(providerResponse)) {
-        const providerStatus = getProviderStatus(providerResponse) || "UNKNOWN";
-        const errorMessage = `Evolution retornou status ${providerStatus}. A entrega não foi confirmada.`;
+      const providerStatus = getProviderStatus(providerResponse) || "UNKNOWN";
+      const errorMessage = `Evolution retornou status ${providerStatus}. A entrega não foi confirmada.`;
 
-        await createAutoReplyLog({
-          companyId: instance.company_id,
-          instanceId: instance.id,
-          contactPhone,
-          inboundMessage,
-          message,
-          status: "failed",
-          providerResponse,
-          errorMessage,
-        });
-
-        return NextResponse.json({
-          success: true,
-          failed: true,
-          provider_status: providerStatus,
-          reason: errorMessage,
-          to_phone: contactPhone,
-        });
-      }
-
-      const log = await createAutoReplyLog({
-        companyId: instance.company_id,
-        instanceId: instance.id,
-        contactPhone,
-        inboundMessage,
-        message,
-        status: "sent",
+      await updateAutoReplyLog({
+        logId: reservation.id,
+        status: "failed",
         providerResponse,
+        errorMessage,
       });
-
-      if (!log) {
-        return NextResponse.json({ success: true, skipped: true, reason: "Saudação já enviada hoje." });
-      }
 
       return NextResponse.json({
         success: true,
-        sent: true,
-        provider_status: getProviderStatus(providerResponse),
-        reply_type: "daily_greeting",
+        failed: true,
+        provider_status: providerStatus,
+        reason: errorMessage,
         to_phone: contactPhone,
       });
     } catch (sendError) {
       const errorMessage = getErrorMessage(sendError);
 
-      await createAutoReplyLog({
-        companyId: instance.company_id,
-        instanceId: instance.id,
-        contactPhone,
-        inboundMessage,
-        message,
+      await updateAutoReplyLog({
+        logId: reservation.id,
         status: "failed",
         errorMessage,
       });
