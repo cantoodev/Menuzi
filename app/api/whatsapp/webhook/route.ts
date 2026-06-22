@@ -215,11 +215,38 @@ function isGroupOrBroadcast(remoteJid: string) {
   );
 }
 
+function normalizeBrazilianMobileNumberForSending(value: string) {
+  const digits = normalizeWhatsAppNumber(value).replace(/\D/g, "");
+
+  /*
+    Em alguns eventos recebidos pelo WhatsApp/Evolution, números brasileiros
+    podem chegar no JID sem o nono dígito após o DDD.
+    Exemplo recebido: 553175433150
+    Número usado para envio: 5531975433150
+
+    Aplicamos a correção somente para Brasil com 12 dígitos totais
+    e quando o número local parece celular. Assim evitamos alterar
+    telefone fixo ou números internacionais.
+  */
+  if (digits.startsWith("55") && digits.length === 12) {
+    const countryCode = digits.slice(0, 2);
+    const areaCode = digits.slice(2, 4);
+    const localNumber = digits.slice(4);
+    const firstLocalDigit = localNumber[0] || "";
+
+    if (["6", "7", "8", "9"].includes(firstLocalDigit)) {
+      return `${countryCode}${areaCode}9${localNumber}`;
+    }
+  }
+
+  return digits;
+}
+
 function getPhoneFromRemoteJid(remoteJid: string) {
   const jidStart = remoteJid.split("@")[0] || remoteJid;
   const digits = jidStart.replace(/\D/g, "");
 
-  return normalizeWhatsAppNumber(digits);
+  return normalizeBrazilianMobileNumberForSending(digits);
 }
 
 function getDayRangeSaoPaulo() {
