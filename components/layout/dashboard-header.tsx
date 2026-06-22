@@ -17,6 +17,7 @@ import { createClient } from "@/lib/supabase/client";
 import { LogoutButton } from "@/components/logout-button";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { SidebarContent } from "@/components/layout/dashboard-sidebar";
+import { CashStatusHeader } from "@/components/layout/cash-status-header";
 import type { PlanType } from "@/lib/plans";
 
 import {
@@ -450,7 +451,8 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
           <SubscriptionCountdown />
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        <CashStatusHeader />
           <div className="relative">
             <button
               type="button"

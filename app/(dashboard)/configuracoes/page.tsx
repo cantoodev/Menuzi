@@ -550,28 +550,6 @@ export default function ConfiguracoesPage() {
                       Será usado no link público do cardápio.
                     </p>
                   </div>
-
-                  <div>
-                    <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
-                      Cor principal da marca
-                    </label>
-
-                    <div className="flex items-center gap-3">
-                      <input
-                        type="color"
-                        value={brandColor}
-                        onChange={(e) => setBrandColor(e.target.value)}
-                        className="h-10 w-14 cursor-pointer rounded-xl border border-neutral-300 bg-white p-1 dark:border-neutral-700 dark:bg-neutral-950"
-                      />
-
-                      <input
-                        type="text"
-                        value={brandColor}
-                        onChange={(e) => setBrandColor(e.target.value)}
-                        className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-rose-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
-                      />
-                    </div>
-                  </div>
                 </div>
 
                 <div className="border-t border-neutral-200 pt-6 dark:border-neutral-800">

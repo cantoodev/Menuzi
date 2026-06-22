@@ -21,6 +21,7 @@ import {
   CreditCard,
   Crown,
   Gift,
+  Headset,
   Home,
   Lock,
   MessageCircle,
@@ -28,7 +29,6 @@ import {
   Settings,
   ShoppingCart,
   Smartphone,
-  Store,
   Table2,
   Truck,
   Users,
@@ -40,6 +40,15 @@ import { isProOnlyRoute, type PlanType } from "@/lib/plans";
 const SIDEBAR_COLLAPSED_STORAGE_KEY = "menuzi-sidebar-collapsed";
 
 const WHATSAPP_SETTINGS_ROUTE = "/configuracoes/whatsapp";
+const SUPPORT_WHATSAPP_NUMBER = "5531971554059";
+
+function getSupportWhatsAppHref(companyName: string) {
+  const message = `Olá, suporte Menuzi! Preciso de ajuda com o restaurante ${companyName}.`;
+
+  return `https://wa.me/${SUPPORT_WHATSAPP_NUMBER}?text=${encodeURIComponent(
+    message,
+  )}`;
+}
 
 const menuGroups = [
   {
@@ -194,8 +203,10 @@ export function SidebarContent({
   const [whatsappStatus, setWhatsappStatus] = useState<string | null>(null);
 
   const hasProAccess = planType === "pro";
+
   const settingsActive =
     pathname === "/configuracoes" || pathname.startsWith("/configuracoes/");
+
   const whatsappActive =
     pathname === WHATSAPP_SETTINGS_ROUTE ||
     pathname.startsWith(`${WHATSAPP_SETTINGS_ROUTE}/`);
@@ -205,6 +216,10 @@ export function SidebarContent({
     : `/upgrade?from=${encodeURIComponent(WHATSAPP_SETTINGS_ROUTE)}`;
 
   const whatsappConnected = whatsappStatus === "connected";
+
+  const supportWhatsappHref = useMemo(() => {
+    return getSupportWhatsAppHref(companyName);
+  }, [companyName]);
 
   const loadPendingOrdersCount = useCallback(
     async (currentCompanyId: string) => {
@@ -260,6 +275,7 @@ export function SidebarContent({
         if (!currentCompanyId) return;
 
         setCompanyId(currentCompanyId);
+
         await Promise.all([
           loadPendingOrdersCount(currentCompanyId),
           loadWhatsAppStatus(currentCompanyId),
@@ -353,62 +369,44 @@ export function SidebarContent({
     <div className="flex h-full min-h-0 flex-col">
       <div className={collapsed ? "shrink-0 p-3" : "shrink-0 p-4"}>
         <div
-          className={`rounded-2xl border border-neutral-200 bg-white transition-all duration-300 dark:border-neutral-800 dark:bg-neutral-900 ${
-            collapsed ? "p-2" : "p-3"
+          className={`flex items-center ${
+            collapsed ? "flex-col gap-2" : "gap-2"
           }`}
         >
-          <div
-            className={`flex items-center ${
-              collapsed ? "flex-col gap-2" : "gap-3"
+          <Link
+            href="/configuracoes"
+            onClick={onNavigate}
+            title="Configurações"
+            aria-label="Configurações"
+            className={`flex h-10 shrink-0 items-center justify-center rounded-xl border transition ${
+              collapsed ? "w-full" : "w-10"
+            } ${
+              settingsActive && !whatsappActive
+                ? "border-orange-200 bg-orange-50 text-orange-600 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400"
+                : "border-neutral-200 bg-white text-neutral-500 hover:bg-neutral-100 hover:text-neutral-950 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400 dark:hover:bg-neutral-900 dark:hover:text-neutral-50"
             }`}
           >
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-neutral-950 text-white ring-1 ring-neutral-950/10 dark:bg-white dark:text-neutral-950 dark:ring-white/10">
-              <Store className="h-5 w-5 text-orange-500" />
-            </div>
+            <Settings className="h-4 w-4" />
+          </Link>
 
-            {!collapsed && (
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold text-neutral-950 dark:text-neutral-50">
-                  {companyName}
-                </p>
-              </div>
-            )}
-
-            <Link
-              href="/configuracoes"
-              onClick={onNavigate}
-              title="Configurações"
-              aria-label="Configurações"
-              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition ${
-                settingsActive && !whatsappActive
-                  ? "border-orange-200 bg-orange-50 text-orange-600 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400"
-                  : "border-neutral-200 bg-neutral-50 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-950 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-50"
+          {onToggle && (
+            <button
+              type="button"
+              onClick={onToggle}
+              className={`hidden h-10 shrink-0 items-center justify-center rounded-xl border border-neutral-200 bg-white text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-950 lg:inline-flex dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400 dark:hover:bg-neutral-900 dark:hover:text-neutral-50 ${
+                collapsed ? "w-full" : "w-10"
               }`}
+              title={collapsed ? "Expandir menu" : "Recolher menu"}
+              aria-label={collapsed ? "Expandir menu" : "Recolher menu"}
             >
-              <Settings className="h-4 w-4" />
-            </Link>
-          </div>
-        </div>
-
-        {onToggle && (
-          <button
-            type="button"
-            onClick={onToggle}
-            className={`mt-3 hidden h-10 items-center justify-center gap-2 rounded-xl border border-neutral-200 bg-white text-sm font-medium text-neutral-600 transition hover:bg-neutral-100 hover:text-neutral-950 lg:inline-flex dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400 dark:hover:bg-neutral-900 dark:hover:text-neutral-50 ${
-              collapsed ? "w-full px-0" : "w-full px-3"
-            }`}
-            title={collapsed ? "Expandir menu" : "Recolher menu"}
-          >
-            {collapsed ? (
-              <ChevronRight className="h-4 w-4" />
-            ) : (
-              <>
+              {collapsed ? (
+                <ChevronRight className="h-4 w-4" />
+              ) : (
                 <ChevronLeft className="h-4 w-4" />
-                Recolher menu
-              </>
-            )}
-          </button>
-        )}
+              )}
+            </button>
+          )}
+        </div>
       </div>
 
       <nav
@@ -528,6 +526,47 @@ export function SidebarContent({
           </div>
         ))}
       </nav>
+
+      <div className="shrink-0 px-3 pb-2 pt-2 transition-all duration-300">
+        {collapsed ? (
+          <a
+            href={supportWhatsappHref}
+            target="_blank"
+            rel="noreferrer"
+            onClick={onNavigate}
+            title="Suporte Menuzi"
+            aria-label="Suporte Menuzi"
+            className="group relative flex h-11 items-center justify-center overflow-hidden rounded-2xl border border-neutral-200 bg-white text-neutral-600 transition hover:border-orange-200 hover:bg-orange-50 hover:text-orange-700 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-400 dark:hover:border-orange-500/20 dark:hover:bg-orange-500/10 dark:hover:text-orange-400"
+          >
+            <Headset className="h-4 w-4" />
+
+            <span className="pointer-events-none absolute left-full top-1/2 z-50 ml-3 hidden -translate-y-1/2 whitespace-nowrap rounded-xl border border-neutral-200 bg-white px-3 py-2 text-xs font-semibold text-neutral-700 shadow-lg group-hover:block dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-200">
+              Suporte Menuzi
+            </span>
+          </a>
+        ) : (
+          <a
+            href={supportWhatsappHref}
+            target="_blank"
+            rel="noreferrer"
+            onClick={onNavigate}
+            className="group flex items-center gap-3 rounded-2xl border border-neutral-200 bg-white p-3 text-sm font-semibold text-neutral-700 transition hover:border-orange-200 hover:bg-orange-50 hover:text-orange-700 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:border-orange-500/20 dark:hover:bg-orange-500/10 dark:hover:text-orange-400"
+          >
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-orange-600 dark:bg-orange-500/10 dark:text-orange-400">
+              <Headset className="h-4 w-4" />
+            </span>
+
+            <span className="min-w-0 flex-1">
+              <span className="block truncate font-bold">Suporte</span>
+              <span className="block truncate text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
+                Chamar atendimento
+              </span>
+            </span>
+
+            <ChevronRight className="h-4 w-4 shrink-0 text-neutral-400 transition group-hover:text-orange-500" />
+          </a>
+        )}
+      </div>
 
       <div className="shrink-0 px-3 pb-2 pt-2 transition-all duration-300">
         {collapsed ? (
