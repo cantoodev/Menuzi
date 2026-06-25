@@ -99,6 +99,10 @@ const originLabels: Record<OrderOrigin, string> = {
   qr_code: "Cardápio QR Code",
 };
 
+function shouldApplyServiceFee(order: Order | null) {
+  return order?.origin === "table" || Boolean(order?.table_name);
+}
+
 function formatMoney(value: number | null | undefined) {
   return Number(value || 0).toLocaleString("pt-BR", {
     style: "currency",
@@ -407,9 +411,10 @@ export default function PedidoReciboPage() {
 
   const subtotalValue = Number(order?.subtotal ?? itemsTotal);
   const serviceFeePercent = Number(companyReceiptData?.service_fee_percent || 0);
+  const applyServiceFee = shouldApplyServiceFee(order);
 
   const serviceFeeAmount =
-    serviceFeePercent > 0
+    applyServiceFee && serviceFeePercent > 0
       ? Number(((itemsTotal * serviceFeePercent) / 100).toFixed(2))
       : 0;
 
@@ -814,7 +819,7 @@ export default function PedidoReciboPage() {
               <span className="font-medium">{formatMoney(subtotalValue)}</span>
             </div>
 
-            {serviceFeePercent > 0 && (
+            {applyServiceFee && serviceFeePercent > 0 && (
               <div className="flex justify-between gap-3">
                 <span className="text-neutral-500 dark:text-neutral-400">
                   Taxa de serviço ({formatPercent(serviceFeePercent)}%)

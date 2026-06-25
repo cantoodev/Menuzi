@@ -1,9 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from "react";
 import {
   BarChart3,
   CalendarDays,
+  ChevronDown,
   CreditCard,
   DollarSign,
   RefreshCw,
@@ -13,11 +21,26 @@ import {
 import { toast } from "sonner";
 
 import { createClient } from "@/lib/supabase/client";
-import { ContentCard } from "@/components/layout/content-card";
 import { EmptyState } from "@/components/layout/empty-state";
 import { PageHeader } from "@/components/layout/page-header";
 
 type Period = "today" | "7days" | "30days" | "custom";
+
+type PaymentStatus = "pending" | "paid" | "partial" | "canceled" | "refunded";
+
+type OrderStatus =
+  | "pending"
+  | "open"
+  | "confirmed"
+  | "in_progress"
+  | "ready"
+  | "out_for_delivery"
+  | "delivered"
+  | "finished"
+  | "canceled"
+  | "closed";
+
+type OrderOrigin = "counter" | "table" | "delivery" | "whatsapp" | "qr_code";
 
 type Payment = {
   payment_method: string;
@@ -26,8 +49,13 @@ type Payment = {
 
 type Order = {
   id: string;
+  order_number: number | null;
   total: number;
-  status: string;
+  status: OrderStatus;
+  payment_status: PaymentStatus | null;
+  origin: OrderOrigin | null;
+  table_name: string | null;
+  customer_name: string | null;
   created_at: string;
   tables:
     | {
@@ -43,17 +71,22 @@ type Order = {
 type OrderItem = {
   id: string;
   quantity: number;
-  price: number;
+  price: number | null;
+  unit_price: number | null;
+  total: number | null;
   canceled: boolean | null;
+  created_at: string;
   orders:
     | {
         company_id: string;
-        status: string;
+        status: OrderStatus;
+        payment_status: PaymentStatus | null;
         created_at: string;
       }
     | {
         company_id: string;
-        status: string;
+        status: OrderStatus;
+        payment_status: PaymentStatus | null;
         created_at: string;
       }[]
     | null;
@@ -76,6 +109,40 @@ type BestSellingProduct = {
   total: number;
 };
 
+type ReportCard = {
+  label: string;
+  value: string;
+  description: string;
+  icon: ComponentType<{ className?: string }>;
+  iconClassName: string;
+  iconBoxClassName: string;
+};
+
+const periodOptions: {
+  label: string;
+  value: Period;
+}[] = [
+  { label: "Hoje", value: "today" },
+  { label: "Últimos 7 dias", value: "7days" },
+  { label: "Últimos 30 dias", value: "30days" },
+  { label: "Personalizado", value: "custom" },
+];
+
+const paymentMethods = [
+  { label: "Pix", value: "pix" },
+  { label: "Dinheiro", value: "money" },
+  { label: "Débito", value: "debit_card" },
+  { label: "Crédito", value: "credit_card" },
+];
+
+const originLabels: Record<OrderOrigin, string> = {
+  counter: "PDV / Balcão",
+  table: "Mesa / Comanda",
+  delivery: "Delivery",
+  whatsapp: "WhatsApp",
+  qr_code: "Cardápio QR Code",
+};
+
 function getReportStartDate(period: Period, startDate: string) {
   const date = new Date();
 
@@ -89,12 +156,12 @@ function getReportStartDate(period: Period, startDate: string) {
   }
 
   if (period === "7days") {
-    date.setDate(date.getDate() - 7);
+    date.setDate(date.getDate() - 6);
     date.setHours(0, 0, 0, 0);
     return date.toISOString();
   }
 
-  date.setDate(date.getDate() - 30);
+  date.setDate(date.getDate() - 29);
   date.setHours(0, 0, 0, 0);
 
   return date.toISOString();
@@ -109,13 +176,34 @@ function getReportEndDate(period: Period, endDate: string) {
 }
 
 function getTableNumber(order: Order) {
-  if (!order.tables) return "Sem mesa";
+  if (order.table_name) return order.table_name;
+
+  if (!order.tables) return null;
 
   if (Array.isArray(order.tables)) {
-    return order.tables[0]?.number || "Sem mesa";
+    return order.tables[0]?.number ? `Mesa ${order.tables[0].number}` : null;
   }
 
-  return order.tables.number || "Sem mesa";
+  return order.tables.number ? `Mesa ${order.tables.number}` : null;
+}
+
+function getOrderReference(order: Order) {
+  const orderNumber = order.order_number ? `#${order.order_number}` : order.id;
+
+  return `Pedido ${orderNumber}`;
+}
+
+function getOrderMainLabel(order: Order) {
+  const tableNumber = getTableNumber(order);
+
+  if (tableNumber) return tableNumber;
+  if (order.customer_name) return order.customer_name;
+
+  if (order.origin) {
+    return originLabels[order.origin] || order.origin;
+  }
+
+  return getOrderReference(order);
 }
 
 function getPayments(order: Order): Payment[] {
@@ -145,7 +233,7 @@ function getPaymentSummaryLabel(order: Order) {
   const orderPayments = getPayments(order);
 
   if (orderPayments.length === 0) {
-    return "Pendente";
+    return "Sem pagamento";
   }
 
   if (orderPayments.length === 1) {
@@ -181,6 +269,32 @@ function getProductFromItem(item: OrderItem) {
   return item.products;
 }
 
+function getOrderItemTotal(item: OrderItem) {
+  if (item.total !== null && item.total !== undefined) {
+    return Number(item.total);
+  }
+
+  const unitPrice = Number(item.unit_price ?? item.price ?? 0);
+
+  return Number(item.quantity || 0) * unitPrice;
+}
+
+function isValidReportOrderStatus(status: OrderStatus) {
+  return status !== "canceled";
+}
+
+function isValidReportPaymentStatus(status: PaymentStatus | null) {
+  return status === "paid" || status === "partial";
+}
+
+function isDateInsideRange(value: string, startIso: string, endIso: string) {
+  const currentTime = new Date(value).getTime();
+  const startTime = new Date(startIso).getTime();
+  const endTime = new Date(endIso).getTime();
+
+  return currentTime >= startTime && currentTime <= endTime;
+}
+
 function calculatePaymentMethodTotal(orders: Order[], method: string) {
   return orders.reduce((acc, order) => {
     const orderPayments = getPayments(order);
@@ -205,11 +319,83 @@ function getPeriodLabel(period: Period, startDate: string, endDate: string) {
   return `${startDate || "Data inicial"} até ${endDate || "Data final"}`;
 }
 
+function getStatusLabel(status: OrderStatus) {
+  if (status === "pending") return "Pendente";
+  if (status === "open") return "Aberto";
+  if (status === "confirmed") return "Confirmado";
+  if (status === "in_progress") return "Em preparo";
+  if (status === "ready") return "Pronto";
+  if (status === "out_for_delivery") return "Saiu para entrega";
+  if (status === "delivered") return "Entregue";
+  if (status === "finished") return "Finalizado";
+  if (status === "closed") return "Fechado";
+  if (status === "canceled") return "Cancelado";
+
+  return status;
+}
+
+function getStatusClass(status: OrderStatus) {
+  if (status === "closed" || status === "finished" || status === "delivered") {
+    return "bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-400";
+  }
+
+  if (status === "canceled") {
+    return "bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400";
+  }
+
+  return "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300";
+}
+
 function formatMoney(value: number | null | undefined) {
   return Number(value || 0).toLocaleString("pt-BR", {
     style: "currency",
     currency: "BRL",
   });
+}
+
+function ReportDropdown({
+  title,
+  description,
+  icon: Icon,
+  children,
+  defaultOpen = false,
+}: {
+  title: string;
+  description: string;
+  icon: ComponentType<{ className?: string }>;
+  children: ReactNode;
+  defaultOpen?: boolean;
+}) {
+  return (
+    <details
+      {...(defaultOpen ? { open: true } : {})}
+      className="group overflow-hidden rounded-3xl border border-neutral-200 bg-white shadow-sm dark:border-neutral-800 dark:bg-neutral-900"
+    >
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-4 px-5 py-4 transition hover:bg-neutral-50 dark:hover:bg-neutral-950/70 [&::-webkit-details-marker]:hidden">
+        <div className="flex min-w-0 items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-orange-50 text-orange-600 dark:bg-orange-500/10 dark:text-orange-400">
+            <Icon className="h-5 w-5" />
+          </div>
+
+          <div className="min-w-0">
+            <h2 className="font-semibold text-neutral-950 dark:text-neutral-50">
+              {title}
+            </h2>
+
+            <p className="mt-1 text-sm leading-5 text-neutral-500 dark:text-neutral-400">
+              {description}
+            </p>
+          </div>
+        </div>
+
+        <ChevronDown className="h-4 w-4 shrink-0 text-neutral-400 transition group-open:rotate-180" />
+      </summary>
+
+      <div className="border-t border-neutral-200 p-5 dark:border-neutral-800">
+        {children}
+      </div>
+    </details>
+  );
 }
 
 export default function RelatoriosPage() {
@@ -254,8 +440,13 @@ export default function RelatoriosPage() {
         .select(
           `
           id,
+          order_number,
           total,
           status,
+          payment_status,
+          origin,
+          table_name,
+          customer_name,
           created_at,
           tables:table_id (
             number
@@ -264,10 +455,11 @@ export default function RelatoriosPage() {
             payment_method,
             amount
           )
-        `
+        `,
         )
         .eq("company_id", companyId)
-        .eq("status", "closed")
+        .neq("status", "canceled")
+        .in("payment_status", ["paid", "partial"])
         .gte("created_at", getReportStartDate(period, startDate))
         .lte("created_at", getReportEndDate(period, endDate))
         .order("created_at", { ascending: false });
@@ -279,11 +471,14 @@ export default function RelatoriosPage() {
 
       return (data || []) as unknown as Order[];
     },
-    [endDate, period, startDate, supabase]
+    [endDate, period, startDate, supabase],
   );
 
   const getBestSellingProducts = useCallback(
     async (companyId: string) => {
+      const reportStartDate = getReportStartDate(period, startDate);
+      const reportEndDate = getReportEndDate(period, endDate);
+
       const { data, error } = await supabase
         .from("order_items")
         .select(
@@ -291,20 +486,24 @@ export default function RelatoriosPage() {
           id,
           quantity,
           price,
+          unit_price,
+          total,
           canceled,
+          created_at,
           orders:order_id (
             company_id,
             status,
+            payment_status,
             created_at
           ),
           products:product_id (
             id,
             name
           )
-        `
+        `,
         )
-        .gte("created_at", getReportStartDate(period, startDate))
-        .lte("created_at", getReportEndDate(period, endDate));
+        .gte("created_at", reportStartDate)
+        .lte("created_at", reportEndDate);
 
       if (error) {
         toast.error(error.message);
@@ -319,7 +518,11 @@ export default function RelatoriosPage() {
 
         if (!order || !product) return;
         if (order.company_id !== companyId) return;
-        if (order.status !== "closed") return;
+        if (!isValidReportOrderStatus(order.status)) return;
+        if (!isValidReportPaymentStatus(order.payment_status)) return;
+        if (!isDateInsideRange(order.created_at, reportStartDate, reportEndDate)) {
+          return;
+        }
         if (item.canceled) return;
 
         if (!groupedProducts[product.id]) {
@@ -331,21 +534,25 @@ export default function RelatoriosPage() {
           };
         }
 
-        groupedProducts[product.id].quantity += Number(item.quantity);
-        groupedProducts[product.id].total +=
-          Number(item.quantity) * Number(item.price);
+        groupedProducts[product.id].quantity += Number(item.quantity || 0);
+        groupedProducts[product.id].total += getOrderItemTotal(item);
       });
 
       return Object.values(groupedProducts)
         .sort((a, b) => b.quantity - a.quantity)
         .slice(0, 5);
     },
-    [endDate, period, startDate, supabase]
+    [endDate, period, startDate, supabase],
   );
 
   const loadReports = useCallback(async () => {
     if (period === "custom" && (!startDate || !endDate)) {
       toast.warning("Selecione a data inicial e final.");
+      return;
+    }
+
+    if (period === "custom" && startDate > endDate) {
+      toast.warning("A data inicial não pode ser maior que a data final.");
       return;
     }
 
@@ -389,204 +596,244 @@ export default function RelatoriosPage() {
     };
   }, [loadReports, period]);
 
-  const totalSold = orders.reduce((acc, order) => {
-    return acc + Number(order.total);
-  }, 0);
+  const totalSold = useMemo(() => {
+    return orders.reduce((acc, order) => {
+      return acc + Number(order.total);
+    }, 0);
+  }, [orders]);
+
+  const totalPayments = useMemo(() => {
+    return orders.reduce((acc, order) => {
+      return acc + getOrderPaymentTotal(order);
+    }, 0);
+  }, [orders]);
 
   const averageTicket = orders.length > 0 ? totalSold / orders.length : 0;
+  const pendingAmount = Math.max(totalSold - totalPayments, 0);
 
-  const totalPayments = orders.reduce((acc, order) => {
-    return acc + getOrderPaymentTotal(order);
-  }, 0);
+  const reportCards: ReportCard[] = [
+    {
+      label: "Total vendido",
+      value: loading ? "..." : formatMoney(totalSold),
+      description: "Soma dos pedidos pagos/parciais, sem cancelados.",
+      icon: DollarSign,
+      iconClassName: "text-green-600 dark:text-green-400",
+      iconBoxClassName: "bg-green-50 dark:bg-green-500/10",
+    },
+    {
+      label: "Total recebido",
+      value: loading ? "..." : formatMoney(totalPayments),
+      description: "Soma real dos pagamentos registrados.",
+      icon: CreditCard,
+      iconClassName: "text-purple-600 dark:text-purple-400",
+      iconBoxClassName: "bg-purple-50 dark:bg-purple-500/10",
+    },
+    {
+      label: "Vendas consideradas",
+      value: loading ? "..." : String(orders.length),
+      description: "Pedidos não cancelados com pagamento pago/parcial.",
+      icon: ReceiptText,
+      iconClassName: "text-orange-600 dark:text-orange-400",
+      iconBoxClassName: "bg-orange-50 dark:bg-orange-500/10",
+    },
+    {
+      label: "Ticket médio",
+      value: loading ? "..." : formatMoney(averageTicket),
+      description:
+        pendingAmount > 0
+          ? `Há ${formatMoney(pendingAmount)} ainda não recebido.`
+          : "Média calculada pelo total vendido.",
+      icon: TrendingUp,
+      iconClassName: "text-blue-600 dark:text-blue-400",
+      iconBoxClassName: "bg-blue-50 dark:bg-blue-500/10",
+    },
+  ];
 
   return (
     <div>
       <PageHeader
         title="Relatórios de Vendas"
-        description="Acompanhe vendas, faturamento, ticket médio, produtos mais vendidos e formas de pagamento por período."
+        description="Acompanhe faturamento, recebimentos, ticket médio, produtos mais vendidos e formas de pagamento por período."
       />
 
-      <div className="mb-6 space-y-4">
-        <div className="flex flex-wrap items-center gap-2">
-          {[
-            { label: "Hoje", value: "today" },
-            { label: "Últimos 7 dias", value: "7days" },
-            { label: "Últimos 30 dias", value: "30days" },
-            { label: "Personalizado", value: "custom" },
-          ].map((item) => (
-            <button
-              key={item.value}
-              type="button"
-              onClick={() => setPeriod(item.value as Period)}
-              className={`rounded-xl px-4 py-2 text-sm font-medium transition ${
-                period === item.value
-                  ? "bg-orange-500 text-white"
-                  : "border border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-50"
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
-
-          <button
-            type="button"
-            onClick={loadReports}
-            className="inline-flex h-10 items-center gap-2 rounded-xl border border-neutral-200 bg-white px-4 text-sm font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
-          >
-            <RefreshCw className="h-4 w-4" />
-            Atualizar
-          </button>
-        </div>
-
-        {period === "custom" && (
-          <div className="grid gap-4 rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900 sm:grid-cols-[1fr_1fr_auto]">
+      <div className="mb-6">
+        <ReportDropdown
+          title="Filtros do relatório"
+          description="Escolha o período e atualize os indicadores. Pedidos cancelados e estornados não entram nos cálculos."
+          icon={CalendarDays}
+          defaultOpen
+        >
+          <div className="grid gap-4 xl:grid-cols-[260px_1fr_auto] xl:items-end">
             <div>
               <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
-                Data inicial
+                Período
               </label>
 
-              <input
-                type="date"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50"
-              />
-            </div>
-
-            <div>
-              <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
-                Data final
-              </label>
-
-              <input
-                type="date"
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-                className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50"
-              />
-            </div>
-
-            <div className="flex items-end">
-              <button
-                type="button"
-                onClick={loadReports}
-                className="inline-flex h-10 w-full items-center justify-center rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600 sm:w-auto"
+              <select
+                value={period}
+                onChange={(event) => setPeriod(event.target.value as Period)}
+                className="h-11 w-full rounded-xl border border-neutral-300 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50"
               >
-                Aplicar filtro
-              </button>
+                {periodOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
             </div>
+
+            {period === "custom" ? (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                    Data inicial
+                  </label>
+
+                  <input
+                    type="date"
+                    value={startDate}
+                    onChange={(event) => setStartDate(event.target.value)}
+                    className="h-11 w-full rounded-xl border border-neutral-300 bg-white px-3 text-sm text-neutral-950 outline-none transition focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                    Data final
+                  </label>
+
+                  <input
+                    type="date"
+                    value={endDate}
+                    onChange={(event) => setEndDate(event.target.value)}
+                    className="h-11 w-full rounded-xl border border-neutral-300 bg-white px-3 text-sm text-neutral-950 outline-none transition focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50"
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-neutral-200 bg-neutral-50 px-4 py-3 dark:border-neutral-800 dark:bg-neutral-950">
+                <p className="text-xs font-medium uppercase tracking-wide text-neutral-400">
+                  Período selecionado
+                </p>
+
+                <p className="mt-1 text-sm font-semibold text-neutral-950 dark:text-neutral-50">
+                  {getPeriodLabel(period, startDate, endDate)}
+                </p>
+
+                <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                  O relatório é atualizado automaticamente ao trocar períodos rápidos.
+                </p>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={loadReports}
+              disabled={loading}
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+              Atualizar
+            </button>
           </div>
-        )}
+        </ReportDropdown>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="rounded-2xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <p className="text-sm text-neutral-500 dark:text-neutral-400">
-                Total vendido
-              </p>
+        {reportCards.map((card) => {
+          const Icon = card.icon;
 
-              <h2 className="mt-3 text-2xl font-bold text-neutral-950 dark:text-neutral-50">
-                {formatMoney(totalSold)}
-              </h2>
+          return (
+            <div
+              key={card.label}
+              className="rounded-3xl border border-neutral-200 bg-white p-5 shadow-sm dark:border-neutral-800 dark:bg-neutral-900"
+            >
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <p className="text-sm text-neutral-500 dark:text-neutral-400">
+                    {card.label}
+                  </p>
+
+                  <h2 className="mt-3 text-2xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
+                    {card.value}
+                  </h2>
+
+                  <p className="mt-2 text-xs leading-5 text-neutral-500 dark:text-neutral-400">
+                    {card.description}
+                  </p>
+                </div>
+
+                <div
+                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${card.iconBoxClassName}`}
+                >
+                  <Icon className={`h-5 w-5 ${card.iconClassName}`} />
+                </div>
+              </div>
             </div>
-
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-green-50 dark:bg-green-500/10">
-              <DollarSign className="h-5 w-5 text-green-500" />
-            </div>
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <p className="text-sm text-neutral-500 dark:text-neutral-400">
-                Vendas fechadas
-              </p>
-
-              <h2 className="mt-3 text-2xl font-bold text-neutral-950 dark:text-neutral-50">
-                {orders.length}
-              </h2>
-            </div>
-
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-orange-50 dark:bg-orange-500/10">
-              <ReceiptText className="h-5 w-5 text-orange-500" />
-            </div>
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <p className="text-sm text-neutral-500 dark:text-neutral-400">
-                Ticket médio
-              </p>
-
-              <h2 className="mt-3 text-2xl font-bold text-neutral-950 dark:text-neutral-50">
-                {formatMoney(averageTicket)}
-              </h2>
-            </div>
-
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 dark:bg-blue-500/10">
-              <TrendingUp className="h-5 w-5 text-blue-500" />
-            </div>
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <p className="text-sm text-neutral-500 dark:text-neutral-400">
-                Total recebido
-              </p>
-
-              <h2 className="mt-3 text-2xl font-bold text-neutral-950 dark:text-neutral-50">
-                {formatMoney(totalPayments)}
-              </h2>
-            </div>
-
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-purple-50 dark:bg-purple-500/10">
-              <CreditCard className="h-5 w-5 text-purple-500" />
-            </div>
-          </div>
-        </div>
+          );
+        })}
       </div>
 
-      <div className="mt-6 grid gap-6 xl:grid-cols-[360px_1fr]">
+      <div className="mt-6 grid gap-6 xl:grid-cols-[380px_1fr]">
         <div className="space-y-6">
-          <ContentCard
+          <ReportDropdown
             title="Formas de pagamento"
-            description="Total recebido por método, considerando múltiplos pagamentos por venda."
+            description="Recebimento por método, considerando pagamentos múltiplos."
+            icon={CreditCard}
+            defaultOpen
           >
             <div className="space-y-3">
-              {[
-                { label: "Pix", value: "pix" },
-                { label: "Dinheiro", value: "money" },
-                { label: "Débito", value: "debit_card" },
-                { label: "Crédito", value: "credit_card" },
-              ].map((method) => (
-                <div
-                  key={method.value}
-                  className="flex items-center justify-between rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950"
-                >
-                  <span className="text-sm text-neutral-500 dark:text-neutral-400">
-                    {method.label}
-                  </span>
+              {paymentMethods.map((method) => {
+                const methodTotal = calculatePaymentMethodTotal(
+                  orders,
+                  method.value,
+                );
 
-                  <span className="font-semibold text-neutral-950 dark:text-neutral-50">
-                    {formatMoney(
-                      calculatePaymentMethodTotal(orders, method.value)
-                    )}
-                  </span>
-                </div>
-              ))}
+                const percentage =
+                  totalPayments > 0 ? (methodTotal / totalPayments) * 100 : 0;
+
+                return (
+                  <div
+                    key={method.value}
+                    className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950"
+                  >
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="text-sm font-medium text-neutral-600 dark:text-neutral-300">
+                        {method.label}
+                      </span>
+
+                      <span className="font-semibold text-neutral-950 dark:text-neutral-50">
+                        {formatMoney(methodTotal)}
+                      </span>
+                    </div>
+
+                    <div className="mt-3 h-2 overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800">
+                      <div
+                        className="h-full rounded-full bg-orange-500"
+                        style={{
+                          width: `${Math.min(Math.max(percentage, 0), 100)}%`,
+                        }}
+                      />
+                    </div>
+
+                    <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">
+                      {percentage.toLocaleString("pt-BR", {
+                        minimumFractionDigits: 0,
+                        maximumFractionDigits: 1,
+                      })}
+                      % do recebido
+                    </p>
+                  </div>
+                );
+              })}
             </div>
-          </ContentCard>
+          </ReportDropdown>
 
-          <ContentCard
+          <ReportDropdown
             title="Produtos mais vendidos"
-            description="Ranking dos produtos com maior quantidade vendida."
+            description="Ranking por quantidade vendida no período."
+            icon={BarChart3}
+            defaultOpen
           >
             {bestSellingProducts.length === 0 ? (
               <EmptyState
@@ -601,54 +848,37 @@ export default function RelatoriosPage() {
                     key={product.id}
                     className="flex items-center justify-between gap-4 rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950"
                   >
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-50 text-sm font-bold text-orange-600 dark:bg-orange-500/10 dark:text-orange-400">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-sm font-bold text-orange-600 dark:bg-orange-500/10 dark:text-orange-400">
                         {index + 1}
                       </div>
 
-                      <div>
-                        <p className="text-sm font-semibold text-neutral-950 dark:text-neutral-50">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-neutral-950 dark:text-neutral-50">
                           {product.name}
                         </p>
 
                         <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                          {product.quantity} unidade(s) vendida(s)
+                          {product.quantity} unidade(s)
                         </p>
                       </div>
                     </div>
 
-                    <p className="text-sm font-semibold text-orange-600 dark:text-orange-400">
+                    <p className="shrink-0 text-sm font-semibold text-orange-600 dark:text-orange-400">
                       {formatMoney(product.total)}
                     </p>
                   </div>
                 ))}
               </div>
             )}
-          </ContentCard>
-
-          <ContentCard
-            title="Período selecionado"
-            description="Intervalo usado para calcular os dados."
-          >
-            <div className="flex items-center gap-3 rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
-              <CalendarDays className="h-5 w-5 text-orange-500" />
-
-              <div>
-                <p className="text-sm font-medium text-neutral-950 dark:text-neutral-50">
-                  {getPeriodLabel(period, startDate, endDate)}
-                </p>
-
-                <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                  Considerando vendas e comandas fechadas no período.
-                </p>
-              </div>
-            </div>
-          </ContentCard>
+          </ReportDropdown>
         </div>
 
-        <ContentCard
+        <ReportDropdown
           title="Vendas recentes"
-          description="Últimas vendas e comandas fechadas no período selecionado."
+          description="Últimas vendas consideradas no período selecionado."
+          icon={ReceiptText}
+          defaultOpen
         >
           {loading ? (
             <p className="text-sm text-neutral-500 dark:text-neutral-400">
@@ -658,12 +888,12 @@ export default function RelatoriosPage() {
             <EmptyState
               icon={BarChart3}
               title="Nenhuma venda encontrada"
-              description="Não encontramos vendas fechadas no período selecionado."
+              description="Não encontramos vendas pagas ou parcialmente pagas no período selecionado."
             />
           ) : (
             <div className="overflow-hidden rounded-2xl border border-neutral-200 dark:border-neutral-800">
-              <div className="hidden grid-cols-[1fr_1fr_1fr_140px_140px] gap-4 border-b border-neutral-200 bg-neutral-50 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400 md:grid">
-                <span>Mesa</span>
+              <div className="hidden grid-cols-[1fr_1fr_1fr_120px_120px] gap-4 border-b border-neutral-200 bg-neutral-50 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400 md:grid">
+                <span>Pedido</span>
                 <span>Data</span>
                 <span>Pagamento</span>
                 <span className="text-right">Recebido</span>
@@ -677,16 +907,28 @@ export default function RelatoriosPage() {
                   return (
                     <div
                       key={order.id}
-                      className="grid gap-3 p-4 md:grid-cols-[1fr_1fr_1fr_140px_140px] md:items-center"
+                      className="grid gap-3 p-4 md:grid-cols-[1fr_1fr_1fr_120px_120px] md:items-center"
                     >
                       <div>
                         <p className="text-xs font-medium uppercase tracking-wide text-neutral-400 md:hidden">
-                          Mesa
+                          Pedido
                         </p>
 
-                        <p className="text-sm font-medium text-neutral-950 dark:text-neutral-50">
-                          {getTableNumber(order)}
+                        <p className="text-sm font-semibold text-neutral-950 dark:text-neutral-50">
+                          {getOrderReference(order)}
                         </p>
+
+                        <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                          {getOrderMainLabel(order)}
+                        </p>
+
+                        <span
+                          className={`mt-2 inline-flex rounded-full px-2.5 py-1 text-[11px] font-medium ${getStatusClass(
+                            order.status,
+                          )}`}
+                        >
+                          {getStatusLabel(order.status)}
+                        </span>
                       </div>
 
                       <div>
@@ -703,7 +945,7 @@ export default function RelatoriosPage() {
                               year: "numeric",
                               hour: "2-digit",
                               minute: "2-digit",
-                            }
+                            },
                           )}
                         </p>
                       </div>
@@ -721,7 +963,7 @@ export default function RelatoriosPage() {
                           <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
                             {getPayments(order)
                               .map((payment) =>
-                                getPaymentMethodLabel(payment.payment_method)
+                                getPaymentMethodLabel(payment.payment_method),
                               )
                               .join(" + ")}
                           </p>
@@ -753,7 +995,7 @@ export default function RelatoriosPage() {
               </div>
             </div>
           )}
-        </ContentCard>
+        </ReportDropdown>
       </div>
     </div>
   );

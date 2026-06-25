@@ -39,6 +39,7 @@ type Product = {
   id: string;
   name: string;
   price: number;
+  send_to_kitchen: boolean | null;
 };
 
 type TableStatus = "available" | "occupied" | "payment";
@@ -369,7 +370,7 @@ export default function MesaDetalhesPage() {
     async (currentCompanyId: string) => {
       const { data, error } = await supabase
         .from("products")
-        .select("id, name, price")
+        .select("id, name, price, send_to_kitchen")
         .eq("active", true)
         .eq("company_id", currentCompanyId)
         .order("name");
@@ -635,6 +636,7 @@ export default function MesaDetalhesPage() {
 
     setAddingItem(true);
 
+    const shouldSendToKitchen = product.send_to_kitchen ?? true;
     const itemTotal = Number(product.price);
 
     const { error } = await supabase.from("order_items").insert({
@@ -647,7 +649,7 @@ export default function MesaDetalhesPage() {
       unit_price: product.price,
       total: itemTotal,
       notes: itemNotes || null,
-      send_to_kitchen: true,
+      send_to_kitchen: shouldSendToKitchen,
       kitchen_status: "pending",
       canceled: false,
     });
@@ -658,13 +660,15 @@ export default function MesaDetalhesPage() {
       return;
     }
 
+    const orderUpdatePayload = {
+      status: "confirmed",
+      updated_at: new Date().toISOString(),
+      ...(shouldSendToKitchen ? { kitchen_status: "pending" } : {}),
+    };
+
     const { error: orderUpdateError } = await supabase
       .from("orders")
-      .update({
-        kitchen_status: "pending",
-        status: "confirmed",
-        updated_at: new Date().toISOString(),
-      })
+      .update(orderUpdatePayload)
       .eq("id", orderId);
 
     if (orderUpdateError) {
@@ -693,7 +697,11 @@ export default function MesaDetalhesPage() {
 
     setAddingItem(false);
 
-    toast.success("Item adicionado e enviado para a cozinha!");
+    toast.success(
+      shouldSendToKitchen
+        ? "Item adicionado e enviado para a cozinha!"
+        : "Item adicionado à comanda sem enviar para o KDS.",
+    );
   }
 
   async function handleMarkPaymentRequested() {
@@ -1175,7 +1183,7 @@ export default function MesaDetalhesPage() {
               <div className="space-y-6">
                 <ContentCard
                   title="Adicionar produto"
-                  description="Selecione um item do cardápio. Ao adicionar, ele será enviado automaticamente para a cozinha."
+                  description="Selecione um item do cardápio. O envio ao KDS respeita a configuração do produto."
                 >
                   <div className="grid gap-4 lg:grid-cols-[1fr_1fr_auto]">
                     <select
@@ -1214,7 +1222,7 @@ export default function MesaDetalhesPage() {
 
                 <ContentCard
                   title="Itens da comanda"
-                  description="Itens ativos entram no total. Itens enviados aparecem automaticamente no KDS."
+                  description="Itens ativos entram no total. Somente produtos configurados para cozinha aparecem no KDS."
                 >
                   {items.length === 0 ? (
                     <EmptyState
@@ -1250,13 +1258,17 @@ export default function MesaDetalhesPage() {
                                   <span className="rounded-full bg-red-50 px-3 py-1 text-xs font-medium text-red-700 dark:bg-red-500/10 dark:text-red-400">
                                     Cancelado
                                   </span>
-                                ) : (
+                                ) : item.send_to_kitchen ? (
                                   <span
                                     className={`rounded-full px-3 py-1 text-xs font-medium ${getKitchenStatusClass(
                                       item.kitchen_status
                                     )}`}
                                   >
                                     {getKitchenStatusLabel(item.kitchen_status)}
+                                  </span>
+                                ) : (
+                                  <span className="rounded-full bg-neutral-100 px-3 py-1 text-xs font-medium text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
+                                    Fora do KDS
                                   </span>
                                 )}
                               </div>

@@ -46,8 +46,10 @@ type Product = {
   id: string;
   name: string;
   description: string | null;
+  image_url: string | null;
   price: number;
   active: boolean;
+  send_to_kitchen: boolean | null;
   categories:
     | {
         name: string;
@@ -56,6 +58,46 @@ type Product = {
         name: string;
       }[]
     | null;
+};
+
+type ProductOptionItem = {
+  id: string;
+  group_id: string;
+  name: string;
+  description: string | null;
+  price_delta: number | null;
+  active: boolean;
+  sort_order: number | null;
+};
+
+type ProductOptionGroup = {
+  id: string;
+  product_id: string;
+  name: string;
+  description: string | null;
+  min_select: number | null;
+  max_select: number | null;
+  required: boolean | null;
+  active: boolean;
+  sort_order: number | null;
+  product_option_items: ProductOptionItem[] | null;
+};
+
+type SelectedOption = {
+  groupId: string;
+  groupName: string;
+  optionItemId: string;
+  optionName: string;
+  priceDelta: number;
+  quantity: number;
+};
+
+type OrderItemOption = {
+  id: string;
+  group_name: string | null;
+  option_name: string;
+  price_delta: number | null;
+  quantity: number | null;
 };
 
 type OrderItem = {
@@ -71,14 +113,17 @@ type OrderItem = {
   product_name: string | null;
   kitchen_status: "pending" | "preparing" | "ready" | "delivered" | "canceled";
   send_to_kitchen: boolean;
+  order_item_options: OrderItemOption[] | null;
   products:
     | {
         name: string;
         description: string | null;
+        image_url: string | null;
       }
     | {
         name: string;
         description: string | null;
+        image_url: string | null;
       }[]
     | null;
 };
@@ -91,6 +136,25 @@ function getCategoryName(product: Product) {
   }
 
   return product.categories.name || "Sem categoria";
+}
+
+function getProductImageUrl(product: Pick<Product, "image_url">) {
+  const imageUrl = product.image_url?.trim();
+
+  return imageUrl && imageUrl.length > 0 ? imageUrl : null;
+}
+
+function getOrderItemImageUrl(item: OrderItem) {
+  if (!item.products) return null;
+
+  const product = Array.isArray(item.products) ? item.products[0] : item.products;
+  const imageUrl = product?.image_url?.trim();
+
+  return imageUrl && imageUrl.length > 0 ? imageUrl : null;
+}
+
+function getProductKitchenLabel(product: Pick<Product, "send_to_kitchen">) {
+  return product.send_to_kitchen === false ? "Sem KDS" : "Cozinha";
 }
 
 function getProductName(item: OrderItem) {
@@ -174,6 +238,45 @@ function formatMoney(value: number | null | undefined) {
   });
 }
 
+function getOptionsTotal(options: SelectedOption[]) {
+  return options.reduce((acc, option) => {
+    return acc + Number(option.priceDelta || 0) * Number(option.quantity || 1);
+  }, 0);
+}
+
+function getProductOptionGroups(
+  optionGroups: ProductOptionGroup[],
+  productId: string,
+) {
+  return optionGroups
+    .filter((group) => group.product_id === productId && group.active !== false)
+    .map((group) => ({
+      ...group,
+      product_option_items: (group.product_option_items || [])
+        .filter((item) => item.active !== false)
+        .sort(
+          (a, b) => Number(a.sort_order || 0) - Number(b.sort_order || 0),
+        ),
+    }))
+    .filter((group) => (group.product_option_items || []).length > 0)
+    .sort((a, b) => Number(a.sort_order || 0) - Number(b.sort_order || 0));
+}
+
+function renderOrderItemOptions(options: OrderItemOption[] | null) {
+  if (!options || options.length === 0) return [];
+
+  return options.map((option) => {
+    const quantity = Number(option.quantity || 1);
+    const quantityText = quantity > 1 ? `${quantity}x ` : "";
+    const priceDelta = Number(option.price_delta || 0);
+    const priceText = priceDelta > 0 ? ` + ${formatMoney(priceDelta)}` : "";
+
+    return `${option.group_name ? `${option.group_name}: ` : ""}${quantityText}${
+      option.option_name
+    }${priceText}`;
+  });
+}
+
 export default function GarcomMesaPage() {
   const supabase = useMemo(() => createClient(), []);
   const params = useParams<{ id: string }>();
@@ -181,6 +284,7 @@ export default function GarcomMesaPage() {
 
   const [tableData, setTableData] = useState<TableData | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
+  const [optionGroups, setOptionGroups] = useState<ProductOptionGroup[]>([]);
   const [items, setItems] = useState<OrderItem[]>([]);
 
   const [orderId, setOrderId] = useState<string | null>(null);
@@ -190,6 +294,7 @@ export default function GarcomMesaPage() {
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [selectedQuantity, setSelectedQuantity] = useState(1);
+  const [selectedOptions, setSelectedOptions] = useState<SelectedOption[]>([]);
   const [itemNotes, setItemNotes] = useState("");
 
   const [showCanceledItems, setShowCanceledItems] = useState(false);
@@ -263,9 +368,17 @@ export default function GarcomMesaPage() {
           product_name,
           kitchen_status,
           send_to_kitchen,
+          order_item_options (
+            id,
+            group_name,
+            option_name,
+            price_delta,
+            quantity
+          ),
           products:product_id (
             name,
-            description
+            description,
+            image_url
           )
         `
         )
@@ -290,7 +403,8 @@ export default function GarcomMesaPage() {
         .eq("company_id", currentTable.company_id)
         .eq("table_id", tableId)
         .eq("origin", "table")
-        .in("status", ["confirmed", "in_progress", "ready"])
+        .neq("status", "canceled")
+        .neq("status", "closed")
         .neq("payment_status", "paid")
         .order("created_at", { ascending: false })
         .limit(1);
@@ -328,8 +442,10 @@ export default function GarcomMesaPage() {
           id,
           name,
           description,
+          image_url,
           price,
           active,
+          send_to_kitchen,
           categories (
             name
           )
@@ -349,6 +465,46 @@ export default function GarcomMesaPage() {
     [supabase]
   );
 
+  const getOptionGroups = useCallback(
+    async (companyId: string) => {
+      const { data, error } = await supabase
+        .from("product_option_groups")
+        .select(
+          `
+          id,
+          product_id,
+          name,
+          description,
+          min_select,
+          max_select,
+          required,
+          active,
+          sort_order,
+          product_option_items (
+            id,
+            group_id,
+            name,
+            description,
+            price_delta,
+            active,
+            sort_order
+          )
+        `
+        )
+        .eq("company_id", companyId)
+        .eq("active", true)
+        .order("sort_order", { ascending: true });
+
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
+
+      setOptionGroups((data || []) as unknown as ProductOptionGroup[]);
+    },
+    [supabase],
+  );
+
   const loadPage = useCallback(async () => {
     setLoading(true);
 
@@ -361,11 +517,12 @@ export default function GarcomMesaPage() {
 
     await Promise.all([
       getProducts(currentTable.company_id),
+      getOptionGroups(currentTable.company_id),
       getActiveOrder(currentTable),
     ]);
 
     setLoading(false);
-  }, [getActiveOrder, getProducts, getTableData]);
+  }, [getActiveOrder, getOptionGroups, getProducts, getTableData]);
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -375,13 +532,14 @@ export default function GarcomMesaPage() {
     if (currentTable) {
       await Promise.all([
         getProducts(currentTable.company_id),
+        getOptionGroups(currentTable.company_id),
         getActiveOrder(currentTable),
       ]);
     }
 
     setRefreshing(false);
     toast.success("Atendimento atualizado.");
-  }, [getActiveOrder, getProducts, getTableData]);
+  }, [getActiveOrder, getOptionGroups, getProducts, getTableData]);
 
   async function handleCreateOrder() {
     const currentTable = tableData || (await getTableData());
@@ -481,6 +639,98 @@ export default function GarcomMesaPage() {
     }
   }
 
+  function clearSelectedOptions() {
+    setSelectedOptions([]);
+  }
+
+  function getSelectedProductGroups() {
+    if (!selectedProduct) return [];
+
+    return getProductOptionGroups(optionGroups, selectedProduct.id);
+  }
+
+  function isOptionSelected(optionItemId: string) {
+    return selectedOptions.some((option) => option.optionItemId === optionItemId);
+  }
+
+  function toggleSelectedOption(
+    group: ProductOptionGroup,
+    optionItem: ProductOptionItem,
+  ) {
+    const groupOptions = selectedOptions.filter(
+      (option) => option.groupId === group.id,
+    );
+
+    const alreadySelected = groupOptions.some(
+      (option) => option.optionItemId === optionItem.id,
+    );
+
+    if (alreadySelected) {
+      setSelectedOptions((currentOptions) =>
+        currentOptions.filter((option) => option.optionItemId !== optionItem.id),
+      );
+      return;
+    }
+
+    const maxSelect = Number(group.max_select || 1);
+
+    if (maxSelect <= 1) {
+      setSelectedOptions((currentOptions) => [
+        ...currentOptions.filter((option) => option.groupId !== group.id),
+        {
+          groupId: group.id,
+          groupName: group.name,
+          optionItemId: optionItem.id,
+          optionName: optionItem.name,
+          priceDelta: Number(optionItem.price_delta || 0),
+          quantity: 1,
+        },
+      ]);
+      return;
+    }
+
+    if (groupOptions.length >= maxSelect) {
+      toast.warning(`Você pode selecionar até ${maxSelect} opção(ões) em ${group.name}.`);
+      return;
+    }
+
+    setSelectedOptions((currentOptions) => [
+      ...currentOptions,
+      {
+        groupId: group.id,
+        groupName: group.name,
+        optionItemId: optionItem.id,
+        optionName: optionItem.name,
+        priceDelta: Number(optionItem.price_delta || 0),
+        quantity: 1,
+      },
+    ]);
+  }
+
+  function validateSelectedOptions() {
+    if (!selectedProduct) return false;
+
+    const groups = getSelectedProductGroups();
+
+    for (const group of groups) {
+      const selectedCount = selectedOptions.filter(
+        (option) => option.groupId === group.id,
+      ).length;
+
+      const minSelect = Number(group.min_select || 0);
+      const requiredMinimum = group.required ? Math.max(minSelect, 1) : minSelect;
+
+      if (requiredMinimum > 0 && selectedCount < requiredMinimum) {
+        toast.warning(
+          `Selecione pelo menos ${requiredMinimum} opção(ões) em ${group.name}.`,
+        );
+        return false;
+      }
+    }
+
+    return true;
+  }
+
   async function handleAddSelectedProduct() {
     if (!orderId) {
       toast.warning("Abra uma comanda antes de adicionar itens.");
@@ -504,24 +754,35 @@ export default function GarcomMesaPage() {
       return;
     }
 
+    if (!validateSelectedOptions()) {
+      return;
+    }
+
     setAddingItem(true);
 
-    const itemTotal = Number(selectedProduct.price) * Number(selectedQuantity);
+    const shouldSendToKitchen = selectedProduct.send_to_kitchen ?? true;
+    const optionsUnitTotal = getOptionsTotal(selectedOptions);
+    const finalUnitPrice = Number(selectedProduct.price) + optionsUnitTotal;
+    const itemTotal = finalUnitPrice * Number(selectedQuantity);
 
-    const { error } = await supabase.from("order_items").insert({
-      order_id: orderId,
-      company_id: currentTable.company_id,
-      product_id: selectedProduct.id,
-      price: selectedProduct.price,
-      product_name: selectedProduct.name,
-      quantity: selectedQuantity,
-      unit_price: selectedProduct.price,
-      total: itemTotal,
-      notes: itemNotes || null,
-      send_to_kitchen: true,
-      kitchen_status: "pending",
-      canceled: false,
-    });
+    const { data: createdItem, error } = await supabase
+      .from("order_items")
+      .insert({
+        order_id: orderId,
+        company_id: currentTable.company_id,
+        product_id: selectedProduct.id,
+        price: finalUnitPrice,
+        product_name: selectedProduct.name,
+        quantity: selectedQuantity,
+        unit_price: finalUnitPrice,
+        total: itemTotal,
+        notes: itemNotes || null,
+        send_to_kitchen: shouldSendToKitchen,
+        kitchen_status: shouldSendToKitchen ? "pending" : "delivered",
+        canceled: false,
+      })
+      .select("id")
+      .single();
 
     if (error) {
       toast.error(error.message);
@@ -529,13 +790,39 @@ export default function GarcomMesaPage() {
       return;
     }
 
+    if (selectedOptions.length > 0 && createdItem?.id) {
+      const optionsPayload = selectedOptions.map((option) => ({
+        company_id: currentTable.company_id,
+        order_id: orderId,
+        order_item_id: createdItem.id,
+        option_group_id: option.groupId,
+        option_item_id: option.optionItemId,
+        group_name: option.groupName,
+        option_name: option.optionName,
+        price_delta: option.priceDelta,
+        quantity: option.quantity,
+      }));
+
+      const { error: optionsError } = await supabase
+        .from("order_item_options")
+        .insert(optionsPayload);
+
+      if (optionsError) {
+        toast.error(optionsError.message);
+        setAddingItem(false);
+        return;
+      }
+    }
+
+    const orderUpdatePayload = {
+      status: "confirmed",
+      updated_at: new Date().toISOString(),
+      ...(shouldSendToKitchen ? { kitchen_status: "pending" } : {}),
+    };
+
     const { error: orderUpdateError } = await supabase
       .from("orders")
-      .update({
-        kitchen_status: "pending",
-        status: "confirmed",
-        updated_at: new Date().toISOString(),
-      })
+      .update(orderUpdatePayload)
       .eq("id", orderId);
 
     if (orderUpdateError) {
@@ -557,6 +844,7 @@ export default function GarcomMesaPage() {
 
     setSelectedProduct(null);
     setSelectedQuantity(1);
+    clearSelectedOptions();
     setItemNotes("");
     setSearch("");
 
@@ -566,7 +854,11 @@ export default function GarcomMesaPage() {
 
     setAddingItem(false);
 
-    toast.success("Item enviado para a cozinha!");
+    toast.success(
+      shouldSendToKitchen
+        ? "Item enviado para a cozinha!"
+        : "Item adicionado à comanda sem enviar para o KDS.",
+    );
   }
 
   async function handleUpdateQuantity(
@@ -633,6 +925,7 @@ export default function GarcomMesaPage() {
   function clearSelectedProduct() {
     setSelectedProduct(null);
     setSelectedQuantity(1);
+    clearSelectedOptions();
     setItemNotes("");
   }
 
@@ -682,16 +975,23 @@ export default function GarcomMesaPage() {
   }, 0);
 
   const pendingItems = activeItems.filter((item) => {
-    return item.kitchen_status === "pending";
+    return item.send_to_kitchen && item.kitchen_status === "pending";
   }).length;
 
   const preparingItems = activeItems.filter((item) => {
-    return item.kitchen_status === "preparing";
+    return item.send_to_kitchen && item.kitchen_status === "preparing";
   }).length;
 
   const readyItems = activeItems.filter((item) => {
-    return item.kitchen_status === "ready";
+    return item.send_to_kitchen && item.kitchen_status === "ready";
   }).length;
+
+  const selectedProductGroups = getSelectedProductGroups();
+  const selectedOptionsTotal = getOptionsTotal(selectedOptions);
+  const selectedProductUnitTotal = selectedProduct
+    ? Number(selectedProduct.price || 0) + selectedOptionsTotal
+    : 0;
+  const selectedProductTotal = selectedProductUnitTotal * selectedQuantity;
 
   return (
     <div className="mx-auto max-w-3xl pb-24">
@@ -893,9 +1193,12 @@ export default function GarcomMesaPage() {
                       description="Tente mudar a busca ou categoria selecionada."
                     />
                   ) : (
-                    <div className="grid gap-2">
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                       {filteredProducts.map((product) => {
                         const isSelected = selectedProduct?.id === product.id;
+                        const imageUrl = getProductImageUrl(product);
+                        const categoryName = getCategoryName(product);
+                        const kitchenLabel = getProductKitchenLabel(product);
 
                         return (
                           <button
@@ -904,38 +1207,63 @@ export default function GarcomMesaPage() {
                             onClick={() => {
                               setSelectedProduct(product);
                               setSelectedQuantity(1);
+                              clearSelectedOptions();
                             }}
-                            className={`rounded-2xl border p-4 text-left transition ${
+                            className={`group overflow-hidden rounded-2xl border bg-white text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg dark:bg-neutral-950 ${
                               isSelected
-                                ? "border-rose-300 bg-rose-50 dark:border-rose-500/30 dark:bg-rose-500/10"
-                                : "border-neutral-200 bg-neutral-50 hover:border-rose-200 hover:bg-rose-50 dark:border-neutral-800 dark:bg-neutral-950 dark:hover:border-rose-500/20 dark:hover:bg-rose-500/10"
+                                ? "border-rose-400 ring-2 ring-rose-500/20 dark:border-rose-500/50"
+                                : "border-neutral-200 hover:border-rose-200 dark:border-neutral-800 dark:hover:border-rose-500/30"
                             }`}
                           >
-                            <div className="flex items-start justify-between gap-4">
-                              <div>
-                                <p
-                                  className={`font-semibold ${
-                                    isSelected
-                                      ? "text-rose-700 dark:text-rose-400"
-                                      : "text-neutral-950 dark:text-neutral-50"
+                            <div className="relative aspect-[4/3] overflow-hidden bg-neutral-100 dark:bg-neutral-900">
+                              {imageUrl ? (
+                                <img
+                                  src={imageUrl}
+                                  alt={product.name}
+                                  className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                                  loading="lazy"
+                                />
+                              ) : (
+                                <div className="flex h-full w-full items-center justify-center text-neutral-400 dark:text-neutral-600">
+                                  <ChefHat className="h-7 w-7" />
+                                </div>
+                              )}
+
+                              <div className="absolute right-2 top-2 rounded-full bg-white/95 px-2 py-0.5 text-[11px] font-semibold text-rose-700 shadow-sm dark:bg-neutral-950/90 dark:text-rose-400">
+                                {formatMoney(product.price)}
+                              </div>
+                            </div>
+
+                            <div className="p-3">
+                              <p
+                                className={`line-clamp-1 text-sm font-semibold ${
+                                  isSelected
+                                    ? "text-rose-700 dark:text-rose-400"
+                                    : "text-neutral-950 dark:text-neutral-50"
+                                }`}
+                              >
+                                {product.name}
+                              </p>
+
+                              <p className="mt-1 line-clamp-2 min-h-8 text-[11px] leading-4 text-neutral-500 dark:text-neutral-400">
+                                {product.description || categoryName}
+                              </p>
+
+                              <div className="mt-2 flex flex-wrap gap-1.5">
+                                <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] font-medium text-neutral-600 dark:bg-neutral-900 dark:text-neutral-400">
+                                  {categoryName}
+                                </span>
+
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                                    product.send_to_kitchen === false
+                                      ? "bg-neutral-100 text-neutral-600 dark:bg-neutral-900 dark:text-neutral-400"
+                                      : "bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-400"
                                   }`}
                                 >
-                                  {product.name}
-                                </p>
-
-                                <p className="mt-1 line-clamp-2 text-sm text-neutral-500 dark:text-neutral-400">
-                                  {product.description ||
-                                    getCategoryName(product)}
-                                </p>
-
-                                <span className="mt-2 inline-flex rounded-full bg-white px-2.5 py-1 text-xs font-medium text-neutral-500 ring-1 ring-neutral-200 dark:bg-neutral-900 dark:text-neutral-400 dark:ring-neutral-800">
-                                  {getCategoryName(product)}
+                                  {kitchenLabel}
                                 </span>
                               </div>
-
-                              <p className="shrink-0 text-sm font-bold text-rose-600 dark:text-rose-400">
-                                {formatMoney(product.price)}
-                              </p>
                             </div>
                           </button>
                         );
@@ -946,18 +1274,35 @@ export default function GarcomMesaPage() {
                   {selectedProduct && (
                     <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 dark:border-rose-500/20 dark:bg-rose-500/10">
                       <div className="flex items-start justify-between gap-4">
-                        <div>
-                          <p className="text-sm font-semibold text-rose-700 dark:text-rose-400">
-                            Produto selecionado
-                          </p>
+                        <div className="flex min-w-0 gap-3">
+                          <div className="h-16 w-16 shrink-0 overflow-hidden rounded-2xl bg-white dark:bg-neutral-950">
+                            {selectedProduct.image_url ? (
+                              <img
+                                src={selectedProduct.image_url}
+                                alt={selectedProduct.name}
+                                className="h-full w-full object-cover"
+                                loading="lazy"
+                              />
+                            ) : (
+                              <div className="flex h-full w-full items-center justify-center text-rose-400">
+                                <ChefHat className="h-6 w-6" />
+                              </div>
+                            )}
+                          </div>
 
-                          <p className="mt-1 font-bold text-neutral-950 dark:text-neutral-50">
-                            {selectedProduct.name}
-                          </p>
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-rose-700 dark:text-rose-400">
+                              Produto selecionado
+                            </p>
 
-                          <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
-                            {formatMoney(selectedProduct.price)}
-                          </p>
+                            <p className="mt-1 line-clamp-1 font-bold text-neutral-950 dark:text-neutral-50">
+                              {selectedProduct.name}
+                            </p>
+
+                            <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
+                              {formatMoney(selectedProductUnitTotal)} · {getProductKitchenLabel(selectedProduct)}
+                            </p>
+                          </div>
                         </div>
 
                         <button
@@ -999,15 +1344,78 @@ export default function GarcomMesaPage() {
                         </button>
 
                         <p className="ml-auto text-sm font-bold text-rose-700 dark:text-rose-400">
-                          {formatMoney(
-                            selectedProduct.price * selectedQuantity
-                          )}
+                          {formatMoney(selectedProductTotal)}
                         </p>
                       </div>
 
+                      {selectedProductGroups.length > 0 && (
+                        <div className="mt-4 space-y-3">
+                          {selectedProductGroups.map((group) => (
+                            <div
+                              key={group.id}
+                              className="rounded-2xl border border-white/70 bg-white/80 p-3 dark:border-neutral-800 dark:bg-neutral-950/60"
+                            >
+                              <div className="mb-2">
+                                <p className="text-sm font-semibold text-neutral-950 dark:text-neutral-50">
+                                  {group.name}
+                                </p>
+
+                                {group.description && (
+                                  <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                                    {group.description}
+                                  </p>
+                                )}
+                              </div>
+
+                              <div className="grid gap-2">
+                                {(group.product_option_items || []).map((optionItem) => {
+                                  const selected = isOptionSelected(optionItem.id);
+                                  const priceDelta = Number(optionItem.price_delta || 0);
+
+                                  return (
+                                    <button
+                                      key={optionItem.id}
+                                      type="button"
+                                      onClick={() => toggleSelectedOption(group, optionItem)}
+                                      className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2 text-left text-sm transition ${
+                                        selected
+                                          ? "border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300"
+                                          : "border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-900"
+                                      }`}
+                                    >
+                                      <span className="flex items-center gap-2">
+                                        <span
+                                          className={`flex h-4 w-4 items-center justify-center rounded border ${
+                                            selected
+                                              ? "border-rose-500 bg-rose-500"
+                                              : "border-neutral-300 dark:border-neutral-700"
+                                          }`}
+                                        >
+                                          {selected && (
+                                            <span className="h-1.5 w-1.5 rounded-full bg-white" />
+                                          )}
+                                        </span>
+
+                                        <span>{optionItem.name}</span>
+                                      </span>
+
+                                      {priceDelta > 0 && (
+                                        <span className="text-xs font-semibold">
+                                          + {formatMoney(priceDelta)}
+                                        </span>
+                                      )}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
                       <input
                         type="text"
-                        placeholder="Observação. Ex: sem cebola"
+                        placeholder="Observação manual. Ex: bem passado"
                         value={itemNotes}
                         onChange={(event) => setItemNotes(event.target.value)}
                         className="mt-3 w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-rose-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
@@ -1020,7 +1428,11 @@ export default function GarcomMesaPage() {
                         className="mt-3 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 text-sm font-semibold text-white transition hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         <Plus className="h-4 w-4" />
-                        {addingItem ? "Enviando..." : "Enviar para cozinha"}
+                        {addingItem
+                          ? "Enviando..."
+                          : selectedProduct.send_to_kitchen === false
+                            ? "Adicionar à comanda"
+                            : "Enviar para cozinha"}
                       </button>
                     </div>
                   )}
@@ -1077,29 +1489,67 @@ export default function GarcomMesaPage() {
                           className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950"
                         >
                           <div className="flex items-start justify-between gap-4">
-                            <div>
-                              <p className="font-semibold text-neutral-950 dark:text-neutral-50">
-                                {getProductName(item)}
-                              </p>
+                            <div className="flex min-w-0 gap-3">
+                              <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl bg-neutral-100 dark:bg-neutral-900">
+                                {getOrderItemImageUrl(item) ? (
+                                  <img
+                                    src={getOrderItemImageUrl(item) || ""}
+                                    alt={getProductName(item)}
+                                    className="h-full w-full object-cover"
+                                    loading="lazy"
+                                  />
+                                ) : (
+                                  <div className="flex h-full w-full items-center justify-center text-neutral-400 dark:text-neutral-600">
+                                    <ChefHat className="h-5 w-5" />
+                                  </div>
+                                )}
+                              </div>
 
-                              <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
-                                {item.quantity}x {formatMoney(itemPrice)}
-                              </p>
-
-                              {item.notes && (
-                                <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">
-                                  Obs: {item.notes}
+                              <div className="min-w-0">
+                                <p className="line-clamp-1 font-semibold text-neutral-950 dark:text-neutral-50">
+                                  {getProductName(item)}
                                 </p>
-                              )}
+
+                                <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
+                                  {item.quantity}x {formatMoney(itemPrice)}
+                                </p>
+
+                                {renderOrderItemOptions(item.order_item_options).length > 0 && (
+                                  <div className="mt-2 space-y-1">
+                                    {renderOrderItemOptions(item.order_item_options).map(
+                                      (optionText) => (
+                                        <p
+                                          key={optionText}
+                                          className="text-xs text-neutral-500 dark:text-neutral-400"
+                                        >
+                                          {optionText}
+                                        </p>
+                                      ),
+                                    )}
+                                  </div>
+                                )}
+
+                                {item.notes && (
+                                  <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">
+                                    Obs: {item.notes}
+                                  </p>
+                                )}
+                              </div>
                             </div>
 
-                            <span
-                              className={`rounded-full px-3 py-1 text-xs font-medium ${getKitchenStatusClass(
-                                item.kitchen_status
-                              )}`}
-                            >
-                              {getKitchenStatusLabel(item.kitchen_status)}
-                            </span>
+                            {item.send_to_kitchen ? (
+                              <span
+                                className={`rounded-full px-3 py-1 text-xs font-medium ${getKitchenStatusClass(
+                                  item.kitchen_status
+                                )}`}
+                              >
+                                {getKitchenStatusLabel(item.kitchen_status)}
+                              </span>
+                            ) : (
+                              <span className="rounded-full bg-neutral-100 px-3 py-1 text-xs font-medium text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
+                                Fora do KDS
+                              </span>
+                            )}
                           </div>
 
                           <div className="mt-4 flex items-center gap-3">

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState, type CSSProperties, type FormEvent } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -55,9 +55,69 @@ type PublicOrderHistoryResponse = {
   orders?: PublicOrderHistoryOrder[];
 };
 
+
+const DEFAULT_BRAND_COLOR = "#f97316";
+
+type MenuziBrandStyle = CSSProperties & {
+  "--menuzi-brand": string;
+  "--menuzi-brand-hover": string;
+  "--menuzi-brand-soft": string;
+  "--menuzi-brand-border": string;
+  "--menuzi-brand-text": string;
+};
+
+function normalizeBrandColor(value: string | null | undefined) {
+  const color = String(value || "").trim();
+
+  if (/^#[0-9a-fA-F]{6}$/.test(color)) {
+    return color;
+  }
+
+  return DEFAULT_BRAND_COLOR;
+}
+
+function getBrandRgb(value: string) {
+  const color = normalizeBrandColor(value).replace("#", "");
+
+  return {
+    red: Number.parseInt(color.slice(0, 2), 16),
+    green: Number.parseInt(color.slice(2, 4), 16),
+    blue: Number.parseInt(color.slice(4, 6), 16),
+  };
+}
+
+function getBrandAlpha(value: string, alpha: number) {
+  const { red, green, blue } = getBrandRgb(value);
+
+  return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
+}
+
+function getBrandHover(value: string) {
+  const { red, green, blue } = getBrandRgb(value);
+
+  return `rgb(${Math.max(0, Math.round(red * 0.88))}, ${Math.max(
+    0,
+    Math.round(green * 0.88),
+  )}, ${Math.max(0, Math.round(blue * 0.88))})`;
+}
+
+function getBrandStyle(value: string | null | undefined): MenuziBrandStyle {
+  const brandColor = normalizeBrandColor(value);
+
+  return {
+    "--menuzi-brand": brandColor,
+    "--menuzi-brand-hover": getBrandHover(brandColor),
+    "--menuzi-brand-soft": getBrandAlpha(brandColor, 0.1),
+    "--menuzi-brand-border": getBrandAlpha(brandColor, 0.28),
+    "--menuzi-brand-text": brandColor,
+  };
+}
+
+
 type PublicOrderHistoryProps = {
   slug: string;
   companyName: string;
+  brandColor?: string | null;
 };
 
 function formatMoney(value: number | null | undefined) {
@@ -145,6 +205,7 @@ function getDigitsOnly(value: string) {
 export function PublicOrderHistory({
   slug,
   companyName,
+  brandColor,
 }: PublicOrderHistoryProps) {
   const [open, setOpen] = useState(false);
   const [customerName, setCustomerName] = useState("");
@@ -153,6 +214,8 @@ export function PublicOrderHistory({
   const [loading, setLoading] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+
+  const brandStyle = getBrandStyle(brandColor);
 
   function closeModal() {
     setOpen(false);
@@ -216,11 +279,11 @@ export function PublicOrderHistory({
   }
 
   return (
-    <>
-      <div className="mb-5 rounded-3xl border border-orange-200 bg-white p-4 shadow-sm dark:border-orange-500/20 dark:bg-neutral-900">
+    <div style={brandStyle}>
+      <div className="mb-5 rounded-3xl border border-[var(--menuzi-brand-border)] bg-white p-4 shadow-sm dark:border-[var(--menuzi-brand-border)] dark:bg-neutral-900">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-3">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-orange-50 text-orange-600 dark:bg-orange-500/10 dark:text-orange-400">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--menuzi-brand-soft)] text-[var(--menuzi-brand-text)] dark:bg-[var(--menuzi-brand-soft)] dark:text-[var(--menuzi-brand-text)]">
               <ReceiptText className="h-5 w-5" />
             </div>
 
@@ -239,7 +302,7 @@ export function PublicOrderHistory({
           <button
             type="button"
             onClick={() => setOpen(true)}
-            className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600 sm:w-fit"
+            className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--menuzi-brand)] px-4 text-sm font-semibold text-white transition hover:bg-[var(--menuzi-brand-hover)] sm:w-fit"
           >
             <Search className="h-4 w-4" />
             Meus pedidos
@@ -258,7 +321,7 @@ export function PublicOrderHistory({
             <div className="flex items-start justify-between gap-4 border-b border-neutral-200 p-5 dark:border-neutral-800">
               <div>
                 <div className="flex items-center gap-2">
-                  <ReceiptText className="h-5 w-5 text-orange-500" />
+                  <ReceiptText className="h-5 w-5 text-[var(--menuzi-brand-text)]" />
                   <h3 className="text-lg font-semibold text-neutral-950 dark:text-neutral-50">
                     Meus pedidos
                   </h3>
@@ -291,7 +354,7 @@ export function PublicOrderHistory({
                       Nome usado no pedido
                     </label>
 
-                    <div className="flex h-11 items-center gap-2 rounded-xl border border-neutral-300 bg-white px-3 transition focus-within:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950">
+                    <div className="flex h-11 items-center gap-2 rounded-xl border border-neutral-300 bg-white px-3 transition focus-within:border-[var(--menuzi-brand)] dark:border-neutral-700 dark:bg-neutral-950">
                       <User className="h-4 w-4 shrink-0 text-neutral-400" />
 
                       <input
@@ -311,7 +374,7 @@ export function PublicOrderHistory({
                       Telefone / WhatsApp
                     </label>
 
-                    <div className="flex h-11 items-center gap-2 rounded-xl border border-neutral-300 bg-white px-3 transition focus-within:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950">
+                    <div className="flex h-11 items-center gap-2 rounded-xl border border-neutral-300 bg-white px-3 transition focus-within:border-[var(--menuzi-brand)] dark:border-neutral-700 dark:bg-neutral-950">
                       <Phone className="h-4 w-4 shrink-0 text-neutral-400" />
 
                       <input
@@ -339,7 +402,7 @@ export function PublicOrderHistory({
                 <button
                   type="submit"
                   disabled={loading}
-                  className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--menuzi-brand)] px-4 text-sm font-semibold text-white transition hover:bg-[var(--menuzi-brand-hover)] disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {loading ? (
                     <>
@@ -409,7 +472,7 @@ export function PublicOrderHistory({
                           <summary className="flex cursor-pointer list-none items-start justify-between gap-4 p-4">
                             <div className="min-w-0">
                               <div className="flex flex-wrap items-center gap-2">
-                                <span className="rounded-full bg-orange-50 px-3 py-1 text-xs font-bold text-orange-600 dark:bg-orange-500/10 dark:text-orange-400">
+                                <span className="rounded-full bg-[var(--menuzi-brand-soft)] px-3 py-1 text-xs font-bold text-[var(--menuzi-brand-text)] dark:bg-[var(--menuzi-brand-soft)] dark:text-[var(--menuzi-brand-text)]">
                                   Pedido #{order.orderNumber || "-"}
                                 </span>
 
@@ -434,7 +497,7 @@ export function PublicOrderHistory({
                             </div>
 
                             <div className="shrink-0 text-right">
-                              <p className="font-semibold text-orange-600 dark:text-orange-400">
+                              <p className="font-semibold text-[var(--menuzi-brand-text)] dark:text-[var(--menuzi-brand-text)]">
                                 {formatMoney(order.total)}
                               </p>
 
@@ -525,6 +588,6 @@ export function PublicOrderHistory({
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 }

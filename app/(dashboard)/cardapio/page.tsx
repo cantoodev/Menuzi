@@ -14,6 +14,7 @@ import {
   ImageIcon,
   Layers3,
   PackagePlus,
+  Pencil,
   Plus,
   PlusCircle,
   QrCode,
@@ -63,6 +64,7 @@ type Product = {
   price: number;
   image_url: string | null;
   active: boolean;
+  send_to_kitchen: boolean;
   category_id: string | null;
   categories:
     | {
@@ -175,6 +177,24 @@ const weekDays = [
 ];
 
 const quickAddonPresets: QuickAddonPreset[] = [
+  {
+    id: "observacoes-rapidas",
+    title: "Observações rápidas",
+    description: "Opções sem custo para agilizar pedidos no garçom, PDV e cardápio digital.",
+    groupName: "Observações rápidas",
+    groupDescription: "Marque as preferências do cliente",
+    minSelect: "0",
+    maxSelect: "6",
+    required: false,
+    items: [
+      { name: "Sem cebola", description: "Preparar sem cebola", price: "0,00" },
+      { name: "Sem salada", description: "Preparar sem salada", price: "0,00" },
+      { name: "Sem tomate", description: "Preparar sem tomate", price: "0,00" },
+      { name: "Molho à parte", description: "Enviar o molho separado", price: "0,00" },
+      { name: "Maionese à parte", description: "Enviar a maionese separada", price: "0,00" },
+      { name: "Bem passado", description: "Preparar bem passado", price: "0,00" },
+    ],
+  },
   {
     id: "acai",
     title: "Açaí / Sorveteria",
@@ -405,11 +425,18 @@ export default function CardapioPage() {
   const [productCategoryId, setProductCategoryId] = useState("");
   const [productImageFile, setProductImageFile] = useState<File | null>(null);
   const [productImagePreview, setProductImagePreview] = useState("");
+  const [productSendToKitchen, setProductSendToKitchen] = useState(true);
 
   const [categoryToDelete, setCategoryToDelete] = useState<Category | null>(
     null,
   );
   const [productToDelete, setProductToDelete] = useState<Product | null>(null);
+  const [productToEdit, setProductToEdit] = useState<Product | null>(null);
+  const [editProductName, setEditProductName] = useState("");
+  const [editProductDescription, setEditProductDescription] = useState("");
+  const [editProductPrice, setEditProductPrice] = useState("");
+  const [editProductCategoryId, setEditProductCategoryId] = useState("");
+  const [editProductSendToKitchen, setEditProductSendToKitchen] = useState(true);
 
   const [productToEditImage, setProductToEditImage] = useState<Product | null>(
     null,
@@ -459,12 +486,13 @@ export default function CardapioPage() {
   ]);
 
   const [uploadingProduct, setUploadingProduct] = useState(false);
+  const [savingProduct, setSavingProduct] = useState(false);
   const [savingImage, setSavingImage] = useState(false);
   const [removingImage, setRemovingImage] = useState(false);
   const [savingOptionGroup, setSavingOptionGroup] = useState(false);
   const [savingOptionItem, setSavingOptionItem] = useState(false);
   const [applyingBatchOptions, setApplyingBatchOptions] = useState(false);
-  const [selectedQuickPresetId, setSelectedQuickPresetId] = useState("acai");
+  const [selectedQuickPresetId, setSelectedQuickPresetId] = useState("observacoes-rapidas");
   const [quickCategoryId, setQuickCategoryId] = useState("all");
 
   const [dailyDayOfWeek, setDailyDayOfWeek] = useState("5");
@@ -611,6 +639,7 @@ export default function CardapioPage() {
         price,
         image_url,
         active,
+        send_to_kitchen,
         category_id,
         categories (
           id,
@@ -842,6 +871,7 @@ export default function CardapioPage() {
     setProductCategoryId("");
     setProductImageFile(null);
     setProductImagePreview("");
+    setProductSendToKitchen(true);
   }
 
   function openEditImageModal(product: Product) {
@@ -854,6 +884,29 @@ export default function CardapioPage() {
     setProductToEditImage(null);
     setEditImageFile(null);
     setEditImagePreview("");
+  }
+
+  function openEditProductModal(product: Product) {
+    setProductToEdit(product);
+    setEditProductName(product.name || "");
+    setEditProductDescription(product.description || "");
+    setEditProductPrice(
+      Number(product.price || 0).toLocaleString("pt-BR", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      }),
+    );
+    setEditProductCategoryId(product.category_id || "");
+    setEditProductSendToKitchen(product.send_to_kitchen ?? true);
+  }
+
+  function closeEditProductModal() {
+    setProductToEdit(null);
+    setEditProductName("");
+    setEditProductDescription("");
+    setEditProductPrice("");
+    setEditProductCategoryId("");
+    setEditProductSendToKitchen(true);
   }
 
   function openManageOptionsModal(product: Product) {
@@ -1051,6 +1104,7 @@ export default function CardapioPage() {
       price: formattedPrice,
       image_url: imageUrl,
       active: true,
+      send_to_kitchen: productSendToKitchen,
     });
 
     if (error) {
@@ -1063,6 +1117,57 @@ export default function CardapioPage() {
     toast.success("Produto cadastrado com sucesso!");
     await getProducts(companyId);
     setUploadingProduct(false);
+  }
+
+  async function handleUpdateProduct(e: FormEvent) {
+    e.preventDefault();
+
+    if (!companyId || !productToEdit) {
+      toast.error("Produto não encontrado.");
+      return;
+    }
+
+    if (!editProductName.trim()) {
+      toast.warning("Informe o nome do produto.");
+      return;
+    }
+
+    if (!editProductCategoryId) {
+      toast.warning("Selecione uma categoria.");
+      return;
+    }
+
+    const formattedPrice = parseMoney(editProductPrice);
+
+    if (Number.isNaN(formattedPrice) || formattedPrice <= 0) {
+      toast.warning("Informe um preço válido.");
+      return;
+    }
+
+    setSavingProduct(true);
+
+    const { error } = await supabase
+      .from("products")
+      .update({
+        category_id: editProductCategoryId,
+        name: editProductName.trim(),
+        description: editProductDescription.trim() || null,
+        price: formattedPrice,
+        send_to_kitchen: editProductSendToKitchen,
+      })
+      .eq("id", productToEdit.id)
+      .eq("company_id", companyId);
+
+    if (error) {
+      toast.error(error.message);
+      setSavingProduct(false);
+      return;
+    }
+
+    toast.success("Produto atualizado com sucesso!");
+    closeEditProductModal();
+    await getProducts(companyId);
+    setSavingProduct(false);
   }
 
   async function handleUpdateProductImage() {
@@ -1145,6 +1250,34 @@ export default function CardapioPage() {
 
     setProductToDelete(null);
     toast.success("Produto removido do cardápio!");
+    await getProducts(companyId);
+  }
+
+  async function handleToggleProductKitchen(product: Product) {
+    if (!companyId) {
+      toast.error("Empresa não encontrada.");
+      return;
+    }
+
+    const nextSendToKitchen = !product.send_to_kitchen;
+
+    const { error } = await supabase
+      .from("products")
+      .update({ send_to_kitchen: nextSendToKitchen })
+      .eq("id", product.id)
+      .eq("company_id", companyId);
+
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+
+    toast.success(
+      nextSendToKitchen
+        ? "Produto será enviado para cozinha/KDS."
+        : "Produto não será enviado para cozinha/KDS.",
+    );
+
     await getProducts(companyId);
   }
 
@@ -1979,6 +2112,27 @@ export default function CardapioPage() {
                 </div>
               </div>
 
+              <label className="flex cursor-pointer items-start justify-between gap-4 rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
+                <div>
+                  <p className="flex items-center gap-2 text-sm font-semibold text-neutral-950 dark:text-neutral-50">
+                    <ChefHat className="h-4 w-4 text-orange-500" />
+                    Enviar para cozinha/KDS
+                  </p>
+
+                  <p className="mt-1 text-xs leading-5 text-neutral-500 dark:text-neutral-400">
+                    Desmarque para produtos prontos, como água mineral,
+                    refrigerante lata ou itens que não precisam de preparo.
+                  </p>
+                </div>
+
+                <input
+                  type="checkbox"
+                  checked={productSendToKitchen}
+                  onChange={(e) => setProductSendToKitchen(e.target.checked)}
+                  className="mt-1 h-5 w-5 shrink-0 accent-orange-600"
+                />
+              </label>
+
               <button
                 type="submit"
                 disabled={uploadingProduct}
@@ -2061,6 +2215,18 @@ export default function CardapioPage() {
                                   {optionCount} acréscimo(s)
                                 </span>
                               )}
+
+                              <span
+                                className={`rounded-full px-2.5 py-1 text-xs font-medium ${
+                                  product.send_to_kitchen
+                                    ? "bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-400"
+                                    : "bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400"
+                                }`}
+                              >
+                                {product.send_to_kitchen
+                                  ? "Vai para KDS"
+                                  : "Não vai para KDS"}
+                              </span>
                             </div>
 
                             <p className="mt-1 line-clamp-2 text-sm text-neutral-500 dark:text-neutral-400">
@@ -2079,6 +2245,30 @@ export default function CardapioPage() {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleProductKitchen(product)}
+                            className={`inline-flex h-9 items-center gap-2 rounded-xl border px-3 text-xs font-semibold transition ${
+                              product.send_to_kitchen
+                                ? "border-green-200 bg-green-50 text-green-700 hover:bg-green-100 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-400 dark:hover:bg-green-500/20"
+                                : "border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                            }`}
+                          >
+                            <ChefHat className="h-4 w-4" />
+                            {product.send_to_kitchen
+                              ? "Envia ao KDS"
+                              : "Fora do KDS"}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => openEditProductModal(product)}
+                            className="inline-flex h-9 items-center gap-2 rounded-xl border border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                          >
+                            <Pencil className="h-4 w-4" />
+                            Editar
+                          </button>
+
                           <button
                             onClick={() => openManageOptionsModal(product)}
                             className="inline-flex h-9 items-center gap-2 rounded-xl border border-orange-200 bg-orange-50 px-3 text-xs font-semibold text-orange-700 transition hover:bg-orange-100 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400 dark:hover:bg-orange-500/20"
@@ -3516,6 +3706,127 @@ export default function CardapioPage() {
               )}
             </div>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={!!productToEdit}
+        onOpenChange={(open) => {
+          if (!open) closeEditProductModal();
+        }}
+      >
+        <DialogContent className="border-neutral-200 bg-white text-neutral-950 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-50">
+          <DialogHeader>
+            <DialogTitle>Editar produto</DialogTitle>
+            <DialogDescription className="text-neutral-500 dark:text-neutral-400">
+              Altere nome, preço, categoria, descrição e regra de envio ao KDS.
+              As vendas antigas continuam preservadas com os valores originais.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleUpdateProduct} className="space-y-4">
+            <div className="grid gap-4 md:grid-cols-2">
+              <div>
+                <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                  Nome do produto
+                </label>
+
+                <input
+                  type="text"
+                  value={editProductName}
+                  onChange={(e) => setEditProductName(e.target.value)}
+                  className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                  Preço
+                </label>
+
+                <input
+                  type="text"
+                  value={editProductPrice}
+                  onChange={(e) => setEditProductPrice(e.target.value)}
+                  placeholder="Ex: 29,90"
+                  className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
+                  required
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                Categoria
+              </label>
+
+              <select
+                value={editProductCategoryId}
+                onChange={(e) => setEditProductCategoryId(e.target.value)}
+                className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50"
+                required
+              >
+                <option value="">Selecione uma categoria</option>
+                {categories.map((category) => (
+                  <option key={category.id} value={category.id}>
+                    {category.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                Descrição
+              </label>
+
+              <textarea
+                value={editProductDescription}
+                onChange={(e) => setEditProductDescription(e.target.value)}
+                rows={4}
+                placeholder="Descrição exibida no cardápio digital"
+                className="w-full resize-none rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
+              />
+            </div>
+
+            <label className="flex items-start gap-3 rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-900">
+              <input
+                type="checkbox"
+                checked={editProductSendToKitchen}
+                onChange={(e) => setEditProductSendToKitchen(e.target.checked)}
+                className="mt-1 h-5 w-5 shrink-0 accent-orange-600"
+              />
+
+              <span>
+                <span className="block text-sm font-semibold text-neutral-950 dark:text-neutral-50">
+                  Enviar este produto para cozinha/KDS
+                </span>
+
+                <span className="mt-1 block text-xs leading-5 text-neutral-500 dark:text-neutral-400">
+                  Desmarque para itens prontos, como água, refrigerante e produtos que não precisam de preparo.
+                </span>
+              </span>
+            </label>
+
+            <DialogFooter>
+              <button
+                type="button"
+                onClick={closeEditProductModal}
+                className="inline-flex h-10 items-center justify-center rounded-xl border border-neutral-300 bg-white px-4 text-sm font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
+              >
+                Cancelar
+              </button>
+
+              <button
+                type="submit"
+                disabled={savingProduct}
+                className="inline-flex h-10 items-center justify-center rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {savingProduct ? "Salvando..." : "Salvar alterações"}
+              </button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
 

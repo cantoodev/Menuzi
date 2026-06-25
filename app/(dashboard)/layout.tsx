@@ -8,6 +8,7 @@ import { PlanGuard } from "@/components/layout/plan-guard";
 import { SessionTimeoutProvider } from "@/components/auth/session-timeout-provider";
 import { getCompanyPlanAccess, type CompanyPlanData } from "@/lib/plan";
 import { getPlanAccessLabel, type PlanType } from "@/lib/plans";
+import { HelpWidget } from "@/components/help/help-widget";
 
 type CompanySubscription = CompanyPlanData & {
   name: string;
@@ -214,6 +215,7 @@ export default async function DashboardLayout({
       >
         <PlanGuard planType={effectivePlanType} companyPlan={company}>
           {children}
+          <HelpWidget />
         </PlanGuard>
       </DashboardSidebarShell>
     </div>

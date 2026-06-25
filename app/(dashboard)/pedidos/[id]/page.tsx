@@ -6,7 +6,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import {
-  AlertTriangle,
   ArrowLeft,
   Ban,
   CheckCircle2,
@@ -139,6 +138,8 @@ type Order = {
   delivery_distance_km: number | null;
   delivery_estimated_time: string | null;
   delivery_rule_id: string | null;
+  requested_payment_method: string | null;
+  cash_change_for: number | null;
 
   table_name: string | null;
   customer_name: string | null;
@@ -322,6 +323,27 @@ function getPaymentMethodLabel(method: string | null | undefined) {
   return methods[method] || method;
 }
 
+
+function getRequestedPaymentDetails(order: Order | null) {
+  if (!order || order.order_type !== "delivery" || !order.requested_payment_method) {
+    return null;
+  }
+
+  const methodLabel = getPaymentMethodLabel(order.requested_payment_method);
+
+  if (order.requested_payment_method !== "money") {
+    return `Pagamento na entrega: ${methodLabel}`;
+  }
+
+  if (Number(order.cash_change_for || 0) > 0) {
+    return `Pagamento na entrega: Dinheiro · Troco para ${formatMoney(
+      order.cash_change_for,
+    )}`;
+  }
+
+  return "Pagamento na entrega: Dinheiro · Sem troco informado";
+}
+
 function getPaymentSummary(order: Order | null) {
   const payments = getPayments(order);
 
@@ -346,6 +368,18 @@ function getPaymentTotal(order: Order | null) {
   return getPayments(order).reduce((acc, payment) => {
     return acc + Number(payment.amount);
   }, 0);
+}
+
+function getOrderPaymentTransactionDescription(order: Order) {
+  return `Pagamento do pedido #${order.order_number || "-"}`;
+}
+
+function hasRegisteredPayment(order: Order) {
+  return (
+    order.payment_status === "paid" ||
+    order.payment_status === "partial" ||
+    getPaymentTotal(order) > 0
+  );
 }
 
 function getOrderOriginLabel(order: Order | null) {
@@ -498,6 +532,10 @@ function getKitchenStatusClass(status: KitchenStatus | null | undefined) {
 
   if (status === "ready") {
     return "bg-green-50 text-green-700 dark:bg-green-500/10 dark:text-green-400";
+  }
+
+  if (status === "out_for_delivery") {
+    return "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-400";
   }
 
   if (status === "delivered") {
@@ -709,70 +747,6 @@ function getCustomerWhatsAppUrl(order: Order | null, message: string) {
   return `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(message)}`;
 }
 
-function prepareKitchenPrintWindow() {
-  const printWindow = window.open("", "_blank");
-
-  if (!printWindow) return null;
-
-  printWindow.document.write(`<!doctype html>
-<html lang="pt-BR">
-  <head>
-    <meta charset="utf-8" />
-    <title>Preparando via da cozinha...</title>
-    <style>
-      body {
-        margin: 0;
-        min-height: 100vh;
-        display: grid;
-        place-items: center;
-        background: #fafafa;
-        color: #171717;
-        font-family: Arial, sans-serif;
-      }
-      div {
-        text-align: center;
-        padding: 24px;
-      }
-      strong {
-        display: block;
-        margin-bottom: 8px;
-        font-size: 16px;
-      }
-      span {
-        color: #737373;
-        font-size: 13px;
-      }
-    </style>
-  </head>
-  <body>
-    <div>
-      <strong>Preparando via da cozinha...</strong>
-      <span>Aguarde enquanto o pedido é confirmado.</span>
-    </div>
-  </body>
-</html>`);
-
-  printWindow.document.close();
-
-  return printWindow;
-}
-
-function openKitchenOrderPrintPage(
-  printWindow: Window | null,
-  orderId: string,
-) {
-  const printUrl = `/pedidos/${orderId}/via-cozinha?print=1&paper=80mm`;
-
-  if (printWindow && !printWindow.closed) {
-    printWindow.location.href = printUrl;
-    return;
-  }
-
-  toast.info(
-    "Pedido aceito. Permita pop-ups no navegador para abrir a via da cozinha automaticamente.",
-  );
-}
-
 function getWhatsAppEventFromOrderStatus({
   previousStatus,
   previousKitchenStatus,
@@ -854,6 +828,8 @@ export default function PedidoDetalhesPage() {
         delivery_distance_km,
         delivery_estimated_time,
         delivery_rule_id,
+        requested_payment_method,
+        cash_change_for,
         table_name,
         customer_name,
         customer_phone,
@@ -922,6 +898,7 @@ export default function PedidoDetalhesPage() {
   const fullDeliveryAddress = getFullDeliveryAddress(order);
   const deliveryDistanceLabel = getDeliveryDistanceLabel(order);
   const deliveryEstimatedTimeLabel = getDeliveryEstimatedTimeLabel(order);
+  const requestedPaymentDetails = getRequestedPaymentDetails(order);
 
   async function sendOrderWhatsAppNotification(
     eventType: WhatsAppOrderEventType,
@@ -1106,107 +1083,40 @@ export default function PedidoDetalhesPage() {
     window.open(url, "_blank", "noopener,noreferrer");
   }
 
-  async function deductOrderStock(currentOrder: Order) {
-    try {
-      const response = await fetch("/api/stock/deduct-order", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          orderId: currentOrder.id,
-        }),
-      });
+  async function removeOrderFinancialEntries(currentOrder: Order) {
+    const paymentDescription =
+      getOrderPaymentTransactionDescription(currentOrder);
 
-      const result = await response.json();
+    const { error: cashTransactionsError } = await supabase
+      .from("cash_transactions")
+      .delete()
+      .eq("company_id", currentOrder.company_id)
+      .eq("type", "sale")
+      .eq("description", paymentDescription);
 
-      if (!response.ok) {
-        if (result?.insufficientItems?.length > 0) {
-          const firstItem = result.insufficientItems[0];
-
-          toast.warning(
-            firstItem?.message ||
-              "Pedido aceito, mas não foi possível baixar o estoque por falta de insumo.",
-          );
-
-          return;
-        }
-
-        toast.warning(
-          result?.error ||
-            "Pedido aceito, mas não foi possível baixar o estoque automaticamente.",
-        );
-
-        return;
-      }
-
-      if (result?.alreadyDeducted || result?.skipped) return;
-
-      if (result?.success) {
-        toast.success("Estoque baixado automaticamente.");
-      }
-    } catch {
-      toast.warning(
-        "Pedido aceito, mas ocorreu um erro ao baixar o estoque automaticamente.",
-      );
-    }
-  }
-
-  async function handleAcceptOrder() {
-    if (!order) return;
-
-    const kitchenPrintWindow = prepareKitchenPrintWindow();
-
-    setActionLoading("accept");
-
-    const { error: orderError } = await supabase
-      .from("orders")
-      .update({
-        status: "confirmed",
-        kitchen_status: "pending",
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", order.id);
-
-    if (orderError) {
-      if (kitchenPrintWindow && !kitchenPrintWindow.closed) {
-        kitchenPrintWindow.close();
-      }
-
-      toast.error(orderError.message);
-      setActionLoading(null);
-      return;
+    if (cashTransactionsError) {
+      return {
+        success: false,
+        error: cashTransactionsError.message,
+      };
     }
 
-    const { error: itemsError } = await supabase
-      .from("order_items")
-      .update({
-        send_to_kitchen: true,
-        kitchen_status: "pending",
-      })
-      .eq("order_id", order.id)
-      .eq("canceled", false);
+    const { error: paymentsError } = await supabase
+      .from("payments")
+      .delete()
+      .eq("order_id", currentOrder.id);
 
-    if (itemsError) {
-      if (kitchenPrintWindow && !kitchenPrintWindow.closed) {
-        kitchenPrintWindow.close();
-      }
-
-      toast.error(itemsError.message);
-      setActionLoading(null);
-      return;
+    if (paymentsError) {
+      return {
+        success: false,
+        error: paymentsError.message,
+      };
     }
 
-    await deductOrderStock(order);
-    await getOrder();
-
-    toast.success(`Pedido #${order.order_number || ""} aceito com sucesso!`);
-
-    openKitchenOrderPrintPage(kitchenPrintWindow, order.id);
-
-    void sendOrderWhatsAppNotification("order_accepted", order.id);
-
-    setActionLoading(null);
+    return {
+      success: true,
+      error: null,
+    };
   }
 
   async function handleCancelOrder(mode: "cancel" | "reject") {
@@ -1230,10 +1140,10 @@ export default function PedidoDetalhesPage() {
 
     setActionLoading(mode);
 
-    const nextPaymentStatus =
-      order.payment_status === "paid" || order.payment_status === "partial"
-        ? order.payment_status
-        : "canceled";
+    const orderHasRegisteredPayment = hasRegisteredPayment(order);
+    const nextPaymentStatus = orderHasRegisteredPayment
+      ? "refunded"
+      : "canceled";
 
     const { error: orderError } = await supabase
       .from("orders")
@@ -1267,9 +1177,24 @@ export default function PedidoDetalhesPage() {
       return;
     }
 
+    if (orderHasRegisteredPayment) {
+      const financialCleanupResult = await removeOrderFinancialEntries(order);
+
+      if (!financialCleanupResult.success) {
+        toast.warning(
+          financialCleanupResult.error ||
+            "Pedido cancelado, mas não foi possível remover as entradas do financeiro.",
+        );
+      }
+    }
+
     await getOrder();
 
-    toast.success(mode === "reject" ? "Pedido recusado." : "Pedido cancelado.");
+    toast.success(
+      mode === "reject"
+        ? "Pedido recusado e removido do financeiro."
+        : "Pedido cancelado e removido do financeiro.",
+    );
     setActionLoading(null);
   }
 
@@ -1534,7 +1459,7 @@ export default function PedidoDetalhesPage() {
                         </p>
                       )}
 
-                      <div className="mt-4 grid gap-2 sm:grid-cols-3">
+                      <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
                         <div className="rounded-xl bg-white px-3 py-2 dark:bg-neutral-950">
                           <p className="text-xs text-blue-700/70 dark:text-blue-300">
                             Distância
@@ -1564,6 +1489,21 @@ export default function PedidoDetalhesPage() {
                             {formatMoney(order.delivery_fee)}
                           </p>
                         </div>
+
+                        {requestedPaymentDetails && (
+                          <div className="rounded-xl bg-white px-3 py-2 dark:bg-neutral-950">
+                            <p className="text-xs text-blue-700/70 dark:text-blue-300">
+                              Pagamento
+                            </p>
+
+                            <p className="mt-1 text-sm font-semibold text-blue-700 dark:text-blue-400">
+                              {requestedPaymentDetails.replace(
+                                "Pagamento na entrega: ",
+                                "",
+                              )}
+                            </p>
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1717,41 +1657,6 @@ export default function PedidoDetalhesPage() {
                 description="Controle status, pagamento, contato do cliente e fluxo operacional."
               >
                 <div className="space-y-4">
-                  {order.status === "pending" && (
-                    <div className="rounded-2xl border border-orange-200 bg-orange-50 p-4 dark:border-orange-500/20 dark:bg-orange-500/10">
-                      <p className="flex items-center gap-2 text-sm font-bold text-orange-700 dark:text-orange-400">
-                        <AlertTriangle className="h-4 w-4" />
-                        Pedido aguardando confirmação
-                      </p>
-
-                      <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                        <button
-                          type="button"
-                          onClick={handleAcceptOrder}
-                          disabled={!!actionLoading}
-                          className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-green-600 px-4 text-sm font-semibold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
-                        >
-                          <CheckCircle2 className="h-4 w-4" />
-                          {actionLoading === "accept"
-                            ? "Aceitando..."
-                            : "Aceitar"}
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => handleCancelOrder("reject")}
-                          disabled={!!actionLoading}
-                          className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 text-sm font-semibold text-red-700 transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400 dark:hover:bg-red-500/20"
-                        >
-                          <XCircle className="h-4 w-4" />
-                          {actionLoading === "reject"
-                            ? "Recusando..."
-                            : "Recusar"}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
                   <div className="grid gap-2">
                     <p className="text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
                       Status do pedido
@@ -1761,20 +1666,13 @@ export default function PedidoDetalhesPage() {
                       <button
                         type="button"
                         onClick={() =>
-                          handleChangeOrderStatus("confirmed", "pending")
-                        }
-                        disabled={!!actionLoading || order.status === "canceled"}
-                        className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-700 transition hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-400 dark:hover:bg-blue-500/20"
-                      >
-                        Confirmar
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() =>
                           handleChangeOrderStatus("in_progress", "preparing")
                         }
-                        disabled={!!actionLoading || order.status === "canceled"}
+                        disabled={
+                          !!actionLoading ||
+                          order.status === "pending" ||
+                          order.status === "canceled"
+                        }
                         className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-orange-200 bg-orange-50 px-3 text-xs font-semibold text-orange-700 transition hover:bg-orange-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400 dark:hover:bg-orange-500/20"
                       >
                         Em preparo
@@ -1783,10 +1681,14 @@ export default function PedidoDetalhesPage() {
                       <button
                         type="button"
                         onClick={() => handleChangeOrderStatus("ready", "ready")}
-                        disabled={!!actionLoading || order.status === "canceled"}
+                        disabled={
+                          !!actionLoading ||
+                          order.status === "pending" ||
+                          order.status === "canceled"
+                        }
                         className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-green-200 bg-green-50 px-3 text-xs font-semibold text-green-700 transition hover:bg-green-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-400 dark:hover:bg-green-500/20"
                       >
-                        Pronto
+                        Pedido pronto
                       </button>
 
                       {order.order_type === "delivery" && (
@@ -1795,7 +1697,7 @@ export default function PedidoDetalhesPage() {
                           onClick={() =>
                             handleChangeOrderStatus(
                               "out_for_delivery",
-                              order.kitchen_status || undefined,
+                              "out_for_delivery",
                             )
                           }
                           disabled={

@@ -18,6 +18,7 @@ type CartPayloadItem = {
 };
 
 type OrderType = "pickup" | "delivery";
+type RequestedPaymentMethod = "pix" | "credit_card" | "debit_card" | "money";
 
 type ProductRow = {
   id: string;
@@ -25,6 +26,7 @@ type ProductRow = {
   name: string;
   price: number;
   active: boolean;
+  send_to_kitchen: boolean | null;
 };
 
 type ProductOptionGroupRow = {
@@ -117,6 +119,41 @@ function parseDistanceKm(value: unknown) {
   }
 
   return distance;
+}
+
+function normalizeRequestedPaymentMethod(value: unknown) {
+  const method = String(value || "");
+
+  if (
+    method === "pix" ||
+    method === "credit_card" ||
+    method === "debit_card" ||
+    method === "money"
+  ) {
+    return method as RequestedPaymentMethod;
+  }
+
+  return null;
+}
+
+function parseCashChangeFor(value: unknown) {
+  if (value === null || value === undefined) return null;
+
+  const cleanedValue = String(value).replace(/[^\d.,]/g, "").trim();
+
+  if (!cleanedValue) return null;
+
+  const normalizedValue = cleanedValue.includes(",")
+    ? cleanedValue.replace(/\./g, "").replace(",", ".")
+    : cleanedValue;
+
+  const parsedValue = Number(normalizedValue);
+
+  if (Number.isNaN(parsedValue) || parsedValue < 0) {
+    return null;
+  }
+
+  return parsedValue;
 }
 
 function formatMoney(value: number) {
@@ -247,6 +284,12 @@ function mergeItemNotes(notes: string | null, options: NormalizedOption[]) {
   return notes;
 }
 
+
+function shouldSendProductToKitchen(product: ProductRow) {
+  return product.send_to_kitchen !== false;
+}
+
+
 async function loadProducts(params: {
   supabase: SupabaseClient;
   companyId: string;
@@ -256,7 +299,7 @@ async function loadProducts(params: {
 
   const { data, error } = await params.supabase
     .from("products")
-    .select("id, company_id, name, price, active")
+    .select("id, company_id, name, price, active, send_to_kitchen")
     .eq("company_id", params.companyId)
     .in("id", uniqueProductIds)
     .eq("active", true);
@@ -422,6 +465,14 @@ export async function POST(request: Request) {
     const whatsappOptInText = "Quero receber atualizações deste pedido pelo WhatsApp.";
 
     const orderType = String(body.orderType || "pickup") as OrderType;
+    const requestedPaymentMethod =
+      orderType === "delivery"
+        ? normalizeRequestedPaymentMethod(body.requestedPaymentMethod)
+        : null;
+    const cashChangeFor =
+      requestedPaymentMethod === "money"
+        ? parseCashChangeFor(body.cashChangeFor)
+        : null;
 
     const deliveryZipCode = normalizeZipCode(
       String(body.deliveryZipCode || ""),
@@ -483,6 +534,20 @@ export async function POST(request: Request) {
       if (deliveryDistanceKm === null) {
         return NextResponse.json(
           { error: "Informe uma distância de entrega válida." },
+          { status: 400 },
+        );
+      }
+
+      if (!requestedPaymentMethod) {
+        return NextResponse.json(
+          { error: "Selecione a forma de pagamento da entrega." },
+          { status: 400 },
+        );
+      }
+
+      if (requestedPaymentMethod === "money" && cashChangeFor === null) {
+        return NextResponse.json(
+          { error: "Informe para quanto será o troco." },
           { status: 400 },
         );
       }
@@ -578,6 +643,10 @@ export async function POST(request: Request) {
       return acc + item.total;
     }, 0);
 
+    const hasKitchenItems = normalizedItems.some((item) => {
+      return shouldSendProductToKitchen(item.product);
+    });
+
     let deliveryFee = 0;
     let deliveryRadiusRuleId: string | null = null;
     let deliveryEstimatedTime: string | null = null;
@@ -618,6 +687,19 @@ export async function POST(request: Request) {
 
     const discount = 0;
     const total = subtotal + deliveryFee - discount;
+
+    if (
+      orderType === "delivery" &&
+      requestedPaymentMethod === "money" &&
+      cashChangeFor !== null &&
+      cashChangeFor < total
+    ) {
+      return NextResponse.json(
+        { error: "O valor para troco não pode ser menor que o total." },
+        { status: 400 },
+      );
+    }
+
     const orderNumber = await getNextOrderNumber(supabase, companyId);
 
     const { data: existingCustomerData, error: customerSearchError } =
@@ -689,8 +771,19 @@ export async function POST(request: Request) {
         order_number: orderNumber,
         origin: "qr_code",
         status: "pending",
+        /*
+          Pedido criado pelo cardápio começa aguardando confirmação.
+          Ele só entra no KDS depois de aceito no painel, e apenas se houver
+          pelo menos um item com send_to_kitchen=true.
+        */
         kitchen_status: null,
         payment_status: "pending",
+        requested_payment_method:
+          orderType === "delivery" ? requestedPaymentMethod : null,
+        cash_change_for:
+          orderType === "delivery" && requestedPaymentMethod === "money"
+            ? cashChangeFor
+            : null,
 
         order_type: orderType,
         delivery_zip_code:
@@ -743,6 +836,7 @@ export async function POST(request: Request) {
 
     const orderItemsPayload = normalizedItems.map((item) => {
       const notesWithOptions = mergeItemNotes(item.notes, item.options);
+      const sendToKitchen = shouldSendProductToKitchen(item.product);
 
       return {
         order_id: order.id,
@@ -754,8 +848,8 @@ export async function POST(request: Request) {
         unit_price: item.finalUnitPrice,
         total: item.total,
         notes: notesWithOptions,
-        send_to_kitchen: false,
-        kitchen_status: "pending",
+        send_to_kitchen: sendToKitchen,
+        kitchen_status: sendToKitchen ? "pending" : "delivered",
         canceled: false,
       };
     });
@@ -841,6 +935,7 @@ export async function POST(request: Request) {
         orderType === "delivery" ? deliveryRadiusRuleId : null,
       subtotal,
       total,
+      has_kitchen_items: hasKitchenItems,
     });
   } catch (error) {
     const message =

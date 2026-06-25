@@ -57,6 +57,7 @@ import { createClient } from "@/lib/supabase/client";
 import { PageHeader } from "@/components/layout/page-header";
 import { ContentCard } from "@/components/layout/content-card";
 import { EmptyState } from "@/components/layout/empty-state";
+import { printKitchenOrderTicket } from "@/lib/print-kitchen-ticket";
 
 import {
   Dialog,
@@ -270,22 +271,64 @@ function getOrderTitle(order: Order) {
   return getOriginLabel(order.origin) || "Pedido";
 }
 
+function getKitchenDisplayItems(order: Order) {
+  return (order.order_items || []).filter((item) => {
+    return (
+      item.send_to_kitchen === true &&
+      item.kitchen_status !== "canceled" &&
+      item.kitchen_status !== "delivered"
+    );
+  });
+}
+
+function hasKitchenDisplayItems(order: Order) {
+  return getKitchenDisplayItems(order).length > 0;
+}
+
+function getEffectiveKitchenStatus(order: Order): KitchenStatus {
+  const kitchenItems = getKitchenDisplayItems(order);
+
+  if (kitchenItems.some((item) => item.kitchen_status === "pending")) {
+    return "pending";
+  }
+
+  if (kitchenItems.some((item) => item.kitchen_status === "preparing")) {
+    return "preparing";
+  }
+
+  if (kitchenItems.some((item) => item.kitchen_status === "ready")) {
+    return "ready";
+  }
+
+  if (
+    order.kitchen_status === "pending" ||
+    order.kitchen_status === "preparing" ||
+    order.kitchen_status === "ready"
+  ) {
+    return order.kitchen_status;
+  }
+
+  return "pending";
+}
+
 function isOrderLate(order: Order) {
   const minutes = getElapsedMinutes(order.created_at);
+  const kitchenStatus = getEffectiveKitchenStatus(order);
 
-  if (order.kitchen_status === "pending") return minutes >= 15;
-  if (order.kitchen_status === "preparing") return minutes >= 25;
-  if (order.kitchen_status === "ready") return minutes >= 20;
+  if (kitchenStatus === "pending") return minutes >= 15;
+  if (kitchenStatus === "preparing") return minutes >= 25;
+  if (kitchenStatus === "ready") return minutes >= 20;
 
   return false;
 }
 
 function isOrderVeryLate(order: Order) {
   const minutes = getElapsedMinutes(order.created_at);
+  const kitchenStatus = getEffectiveKitchenStatus(order);
 
-  if (order.kitchen_status === "pending") return minutes >= 30;
-  if (order.kitchen_status === "preparing") return minutes >= 40;
-  if (order.kitchen_status === "ready") return minutes >= 35;
+  if (kitchenStatus === "pending") return minutes >= 30;
+  if (kitchenStatus === "preparing") return minutes >= 40;
+  if (kitchenStatus === "ready") return minutes >= 35;
 
   return false;
 }
@@ -481,8 +524,8 @@ export default function CozinhaPage() {
         `,
         )
         .eq("company_id", currentCompanyId)
-        .in("kitchen_status", ["pending", "preparing", "ready"])
-        .neq("status", "canceled")
+        .in("status", ["open", "confirmed", "in_progress", "ready", "out_for_delivery"])
+        .neq("kitchen_status", "canceled")
         .order("created_at", { ascending: true });
 
       if (error) {
@@ -663,155 +706,44 @@ export default function CozinhaPage() {
   }
 
   function handlePrintKitchenTicket(order: Order) {
-    const ticketWindow = window.open("", "_blank", "width=420,height=720");
-
-    if (!ticketWindow) {
-      toast.error("Não foi possível abrir a impressão.");
+    if (!hasKitchenDisplayItems(order)) {
+      toast.warning("Este pedido não possui itens enviados para a cozinha.");
       return;
     }
 
-    const itemsHtml = order.order_items
-      .filter(
-        (item) => item.send_to_kitchen && item.kitchen_status !== "canceled",
-      )
-      .map((item) => {
-        const optionsHtml = (item.order_item_options || [])
-          .map((option) => {
-            return `<li>+ ${option.option_name}${
-              option.group_name ? ` · ${option.group_name}` : ""
-            }</li>`;
-          })
-          .join("");
+    const normalizedOrder = {
+      ...order,
+      notes: null,
+      order_type: getKitchenType(order) === "delivery" ? "delivery" : "pickup",
+      delivery_zip_code: null,
+      delivery_address: null,
+      delivery_number: null,
+      delivery_neighborhood: null,
+      delivery_complement: null,
+      delivery_reference: null,
+      delivery_distance_km: null,
+      delivery_estimated_time: null,
+      delivery_rule_id: null,
+      requested_payment_method: null,
+      cash_change_for: null,
+      payments: null,
+      order_items: getKitchenDisplayItems(order).map((item) => ({
+        ...item,
+        price: item.unit_price,
+        canceled: false,
+        product_name: item.product_name || "Produto",
+      })),
+    } as Parameters<typeof printKitchenOrderTicket>[0];
 
-        return `
-          <div class="item">
-            <strong>${item.quantity}x ${item.product_name}</strong>
-            ${optionsHtml ? `<ul class="options">${optionsHtml}</ul>` : ""}
-            ${
-              item.notes
-                ? `<p class="notes"><strong>Obs:</strong> ${item.notes}</p>`
-                : ""
-            }
-          </div>
-        `;
-      })
-      .join("");
+    const printed = printKitchenOrderTicket(normalizedOrder, {
+      type: "kitchen",
+      includeAllActiveItems: false,
+      autoPrint: true,
+    });
 
-    const ticketHtml = `
-      <!doctype html>
-      <html>
-        <head>
-          <meta charset="utf-8" />
-          <title>Via da cozinha - Pedido #${order.order_number}</title>
-          <style>
-            * { box-sizing: border-box; }
-            body {
-              margin: 0;
-              padding: 16px;
-              font-family: Arial, sans-serif;
-              color: #111;
-              background: #fff;
-            }
-            .ticket {
-              max-width: 320px;
-              margin: 0 auto;
-            }
-            .center { text-align: center; }
-            h1 {
-              margin: 0;
-              font-size: 22px;
-              line-height: 1.2;
-            }
-            .muted {
-              color: #555;
-              font-size: 12px;
-            }
-            .divider {
-              border-top: 1px dashed #222;
-              margin: 12px 0;
-            }
-            .meta {
-              display: grid;
-              gap: 4px;
-              font-size: 13px;
-            }
-            .item {
-              padding: 10px 0;
-              border-bottom: 1px dashed #ddd;
-              font-size: 14px;
-            }
-            .item strong {
-              font-size: 16px;
-            }
-            .options {
-              margin: 8px 0 0;
-              padding-left: 16px;
-              font-size: 13px;
-            }
-            .notes {
-              margin: 8px 0 0;
-              padding: 8px;
-              border: 1px solid #111;
-              border-radius: 8px;
-              font-size: 13px;
-            }
-            .general-notes {
-              margin-top: 12px;
-              padding: 10px;
-              border: 2px solid #111;
-              border-radius: 10px;
-              font-size: 13px;
-            }
-            @media print {
-              body { padding: 0; }
-              .ticket { max-width: none; width: 100%; }
-            }
-          </style>
-        </head>
-        <body>
-          <main class="ticket">
-            <div class="center">
-              <h1>Pedido #${order.order_number}</h1>
-              <p class="muted">Via da cozinha</p>
-            </div>
-
-            <div class="divider"></div>
-
-            <div class="meta">
-              <div><strong>Tipo:</strong> ${getKitchenTypeLabel(order)}</div>
-              <div><strong>Origem:</strong> ${getOriginLabel(order.origin)}</div>
-              <div><strong>Cliente/Mesa:</strong> ${getOrderTitle(order)}</div>
-              <div><strong>Entrada:</strong> ${new Date(
-                order.created_at,
-              ).toLocaleString("pt-BR")}</div>
-            </div>
-
-            <div class="divider"></div>
-
-            ${itemsHtml}
-
-            ${
-              order.notes
-                ? `<div class="general-notes"><strong>Observação geral:</strong><br/>${order.notes}</div>`
-                : ""
-            }
-          </main>
-
-          <script>
-            window.onload = function () {
-              window.print();
-              window.onafterprint = function () {
-                window.close();
-              };
-            };
-          </script>
-        </body>
-      </html>
-    `;
-
-    ticketWindow.document.open();
-    ticketWindow.document.write(ticketHtml);
-    ticketWindow.document.close();
+    if (!printed) {
+      toast.error("Não foi possível abrir a via da cozinha.");
+    }
   }
 
   const getNextOrderNumber = useCallback(
@@ -1018,13 +950,18 @@ export default function CozinhaPage() {
 
       setUpdatingOrderId(orderId);
 
+      const currentOrder = orders.find((order) => order.id === orderId) || null;
+      const isTableOrder = currentOrder?.origin === "table";
+
       const orderStatus =
         status === "preparing"
           ? "in_progress"
           : status === "ready"
             ? "ready"
             : status === "delivered"
-              ? "delivered"
+              ? isTableOrder
+                ? "ready"
+                : "delivered"
               : status === "canceled"
                 ? "canceled"
                 : "confirmed";
@@ -1061,7 +998,13 @@ export default function CozinhaPage() {
       if (status === "pending") toast.success("Pedido movido para recebidos.");
       if (status === "preparing") toast.success("Pedido movido para preparo.");
       if (status === "ready") toast.success("Pedido marcado como pronto.");
-      if (status === "delivered") toast.success("Pedido finalizado.");
+      if (status === "delivered") {
+        toast.success(
+          isTableOrder
+            ? "Itens finalizados na cozinha. A comanda continua aberta até o pagamento."
+            : "Pedido finalizado.",
+        );
+      }
       if (status === "canceled") toast.success("Pedido cancelado.");
 
       await refreshOrders(companyId);
@@ -1077,7 +1020,7 @@ export default function CozinhaPage() {
 
       setUpdatingOrderId(null);
     },
-    [companyId, refreshOrders, supabase],
+    [companyId, orders, refreshOrders, supabase],
   );
 
   function handleDragStart(event: DragStartEvent) {
@@ -1105,7 +1048,7 @@ export default function CozinhaPage() {
 
     const currentOrder = orders.find((order) => order.id === orderId);
 
-    if (!currentOrder || currentOrder.kitchen_status === newStatus) {
+    if (!currentOrder || getEffectiveKitchenStatus(currentOrder) === newStatus) {
       return;
     }
 
@@ -1242,6 +1185,12 @@ export default function CozinhaPage() {
     const normalizedSearch = search.trim().toLowerCase();
 
     return orders.filter((order) => {
+      const kitchenItems = getKitchenDisplayItems(order);
+
+      if (kitchenItems.length === 0) {
+        return false;
+      }
+
       if (typeFilter !== "all" && getKitchenType(order) !== typeFilter) {
         return false;
       }
@@ -1255,7 +1204,7 @@ export default function CozinhaPage() {
       const customer = order.customer_name?.toLowerCase() || "";
       const table = order.table_name?.toLowerCase() || "";
 
-      const itemMatch = order.order_items.some((item) => {
+      const itemMatch = kitchenItems.some((item) => {
         const productMatch = item.product_name
           .toLowerCase()
           .includes(normalizedSearch);
@@ -1283,17 +1232,17 @@ export default function CozinhaPage() {
   }, [orders, search, typeFilter]);
 
   const pendingOrders = useMemo(() => {
-    return filteredOrders.filter((order) => order.kitchen_status === "pending");
+    return filteredOrders.filter((order) => getEffectiveKitchenStatus(order) === "pending");
   }, [filteredOrders]);
 
   const preparingOrders = useMemo(() => {
     return filteredOrders.filter(
-      (order) => order.kitchen_status === "preparing",
+      (order) => getEffectiveKitchenStatus(order) === "preparing",
     );
   }, [filteredOrders]);
 
   const readyOrders = useMemo(() => {
-    return filteredOrders.filter((order) => order.kitchen_status === "ready");
+    return filteredOrders.filter((order) => getEffectiveKitchenStatus(order) === "ready");
   }, [filteredOrders]);
 
   const stats = [
@@ -1344,6 +1293,78 @@ export default function CozinhaPage() {
       config: statusConfig.ready,
     },
   ];
+
+  const advanceFirstOrderFromColumn = useCallback(
+    (status: "pending" | "preparing" | "ready") => {
+      if (updatingOrderId) return;
+
+      const targetOrder =
+        status === "pending"
+          ? pendingOrders[0]
+          : status === "preparing"
+            ? preparingOrders[0]
+            : readyOrders[0];
+
+      if (!targetOrder) {
+        const label = statusConfig[status].label.toLowerCase();
+        toast.info(`Nenhum pedido em ${label} para avançar.`);
+        return;
+      }
+
+      void updateOrderStatus(targetOrder.id, statusConfig[status].nextStatus);
+    },
+    [
+      pendingOrders,
+      preparingOrders,
+      readyOrders,
+      updateOrderStatus,
+      updatingOrderId,
+    ],
+  );
+
+  useEffect(() => {
+    function handleKeyboardShortcut(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName.toUpperCase());
+
+      if (
+        isTyping ||
+        createOrderModalOpen ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        event.repeat
+      ) {
+        return;
+      }
+
+      if (event.key === "1") {
+        event.preventDefault();
+        advanceFirstOrderFromColumn("pending");
+        return;
+      }
+
+      if (event.key === "2") {
+        event.preventDefault();
+        advanceFirstOrderFromColumn("preparing");
+        return;
+      }
+
+      if (event.key === "3") {
+        event.preventDefault();
+        advanceFirstOrderFromColumn("ready");
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyboardShortcut);
+
+    return () => {
+      window.removeEventListener("keydown", handleKeyboardShortcut);
+    };
+  }, [advanceFirstOrderFromColumn, createOrderModalOpen]);
 
   return (
     <div>
@@ -1441,7 +1462,7 @@ export default function CozinhaPage() {
       <div className="mt-6">
         <ContentCard
           title="Painel da cozinha"
-          description="Arraste os pedidos entre as colunas para alterar o status."
+          description="Arraste os pedidos entre as colunas ou use 1, 2 e 3 para avançar o primeiro pedido de cada coluna."
         >
           <div className="mb-5 grid gap-3 lg:grid-cols-[1fr_auto]">
             <div className="flex min-h-12 items-center gap-3 rounded-2xl border border-neutral-200 bg-white px-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-950">
@@ -1820,6 +1841,10 @@ function KitchenColumn({
           <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
             {column.config.description}
           </p>
+
+          <p className="mt-1 text-[11px] font-medium text-neutral-400 dark:text-neutral-500">
+            Atalho: tecla {column.status === "pending" ? "1" : column.status === "preparing" ? "2" : "3"}
+          </p>
         </div>
 
         <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-neutral-600 ring-1 ring-neutral-200 dark:bg-neutral-900 dark:text-neutral-300 dark:ring-neutral-800">
@@ -1920,7 +1945,8 @@ function KitchenOrderCard({
   isOverlay?: boolean;
 }) {
   const isUpdating = updatingOrderId === order.id;
-  const config = statusConfig[order.kitchen_status as keyof typeof statusConfig];
+  const effectiveKitchenStatus = getEffectiveKitchenStatus(order);
+  const config = statusConfig[effectiveKitchenStatus as keyof typeof statusConfig];
   const late = isOrderLate(order);
   const veryLate = isOrderVeryLate(order);
 
@@ -1937,7 +1963,7 @@ function KitchenOrderCard({
       <div className="mb-3 flex items-center justify-between gap-3 rounded-2xl bg-neutral-50 px-3 py-2 dark:bg-neutral-950">
         <div className="flex items-center gap-2 text-xs font-medium text-neutral-500 dark:text-neutral-400">
           <GripVertical className="h-4 w-4" />
-          Arraste para mover
+          Arraste ou use atalho
         </div>
 
         <div
@@ -1972,14 +1998,6 @@ function KitchenOrderCard({
             {getOrderTitle(order)}
           </h4>
 
-          <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-            Tipo: {getKitchenTypeLabel(order)} · Origem:{" "}
-            {getOriginLabel(order.origin)}
-          </p>
-
-          <p className="mt-1 text-xs font-semibold text-orange-600 dark:text-orange-400">
-            Total: {formatMoney(order.total)}
-          </p>
         </div>
       </div>
 
@@ -1998,11 +2016,7 @@ function KitchenOrderCard({
       )}
 
       <div className="mt-4 space-y-2">
-        {order.order_items
-          .filter(
-            (item) => item.send_to_kitchen && item.kitchen_status !== "canceled",
-          )
-          .map((item) => {
+        {getKitchenDisplayItems(order).map((item) => {
             const itemOptions = item.order_item_options || [];
 
             return (
@@ -2032,12 +2046,6 @@ function KitchenOrderCard({
                             + {option.option_name}
                             {option.group_name ? ` · ${option.group_name}` : ""}
                           </span>
-
-                          {Number(option.price_delta || 0) > 0 && (
-                            <span className="font-semibold">
-                              {formatMoney(Number(option.price_delta || 0))}
-                            </span>
-                          )}
                         </div>
                       ))}
                     </div>
@@ -2056,18 +2064,6 @@ function KitchenOrderCard({
             );
           })}
       </div>
-
-      {order.notes && (
-        <div className="mt-3 rounded-xl border border-orange-200 bg-orange-50 p-3 dark:border-orange-500/20 dark:bg-orange-500/10">
-          <p className="text-xs font-medium text-orange-700 dark:text-orange-400">
-            Observação geral
-          </p>
-
-          <p className="mt-1 text-xs leading-5 text-orange-700/80 dark:text-orange-300">
-            {order.notes}
-          </p>
-        </div>
-      )}
 
       {!isOverlay && (
         <div className="mt-4 flex flex-wrap gap-2">
@@ -2090,7 +2086,7 @@ function KitchenOrderCard({
           >
             {isUpdating ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : order.kitchen_status === "ready" ? (
+            ) : effectiveKitchenStatus === "ready" ? (
               <CheckCircle2 className="h-3.5 w-3.5" />
             ) : (
               <ArrowRight className="h-3.5 w-3.5" />

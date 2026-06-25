@@ -15,6 +15,7 @@ import {
   AlertTriangle,
   BellRing,
   CheckCircle2,
+  ChevronDown,
   ChefHat,
   ClipboardList,
   Clock,
@@ -36,7 +37,22 @@ import {
   openKitchenOrderPrintWindow,
   printKitchenOrderTicket,
   writeKitchenOrderPrintError,
+  type CompanyReceiptData,
+  type OrderPrintVia,
 } from "@/lib/print-kitchen-ticket";
+
+type KitchenRoutingItem = {
+  id: string;
+  product_id: string | null;
+  products:
+    | {
+        send_to_kitchen: boolean | null;
+      }
+    | {
+        send_to_kitchen: boolean | null;
+      }[]
+    | null;
+};
 
 type OrderOrigin = "counter" | "table" | "delivery" | "whatsapp" | "qr_code";
 
@@ -63,6 +79,8 @@ type KitchenStatus =
 type PaymentStatus = "pending" | "paid" | "partial" | "canceled" | "refunded";
 
 type OrderType = "pickup" | "delivery";
+
+type WhatsAppOrderEventType = "order_accepted" | "order_out_for_delivery";
 
 type WhatsAppNotificationResponse = {
   success?: boolean;
@@ -118,6 +136,8 @@ type Order = {
   delivery_distance_km: number | null;
   delivery_estimated_time: string | null;
   delivery_rule_id: string | null;
+  requested_payment_method: string | null;
+  cash_change_for: number | null;
 
   table_name: string | null;
   customer_name: string | null;
@@ -204,6 +224,31 @@ function getPaymentMethodLabel(method: string | null | undefined) {
   };
 
   return methods[method] || method;
+}
+
+
+function getRequestedPaymentDetails(order: Order) {
+  if (order.order_type !== "delivery" || !order.requested_payment_method) {
+    return null;
+  }
+
+  const methodLabel = getPaymentMethodLabel(order.requested_payment_method);
+
+  if (order.requested_payment_method !== "money") {
+    return `Pagamento na entrega: ${methodLabel}`;
+  }
+
+  if (Number(order.cash_change_for || 0) > 0) {
+    return `Pagamento na entrega: Dinheiro · Troco para ${formatMoney(
+      order.cash_change_for,
+    )}`;
+  }
+
+  return "Pagamento na entrega: Dinheiro · Sem troco informado";
+}
+
+function canMarkOutForDelivery(order: Order) {
+  return order.order_type === "delivery" && order.status === "ready";
 }
 
 function getPaymentSummary(order: Order) {
@@ -462,6 +507,69 @@ function playAlertPattern(audioContext: AudioContext) {
   });
 }
 
+const ORDER_SELECT_QUERY = `
+  id,
+  order_number,
+  origin,
+  status,
+  kitchen_status,
+  payment_status,
+  order_type,
+  delivery_zip_code,
+  delivery_address,
+  delivery_number,
+  delivery_neighborhood,
+  delivery_complement,
+  delivery_reference,
+  delivery_distance_km,
+  delivery_estimated_time,
+  delivery_rule_id,
+  requested_payment_method,
+  cash_change_for,
+  table_name,
+  customer_name,
+  customer_phone,
+  subtotal,
+  delivery_fee,
+  discount,
+  total,
+  notes,
+  created_at,
+  updated_at,
+  order_items (
+    id,
+    product_id,
+    product_name,
+    quantity,
+    unit_price,
+    price,
+    total,
+    notes,
+    send_to_kitchen,
+    kitchen_status,
+    canceled,
+    order_item_options (
+      id,
+      group_name,
+      option_name,
+      price_delta,
+      quantity
+    )
+  ),
+  payments (
+    payment_method,
+    amount
+  )
+`;
+
+
+function getPrintViaLabel(via: OrderPrintVia) {
+  if (via === "delivery") return "via do entregador";
+  if (via === "customer") return "via do cliente";
+
+  return "via da cozinha";
+}
+
 const filters: {
   label: string;
   value: FilterType;
@@ -486,6 +594,8 @@ export default function PedidosPage() {
 
   const [orders, setOrders] = useState<Order[]>([]);
   const [companyId, setCompanyId] = useState<string | null>(null);
+  const [companyReceiptData, setCompanyReceiptData] =
+    useState<CompanyReceiptData | null>(null);
   const [newOrderNotice, setNewOrderNotice] = useState<{
     orderNumber: number | null;
     customerName: string | null;
@@ -493,6 +603,9 @@ export default function PedidosPage() {
 
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [acceptingOrderId, setAcceptingOrderId] = useState<string | null>(null);
+  const [deliveryActionLoadingId, setDeliveryActionLoadingId] = useState<
+    string | null
+  >(null);
   const [filter, setFilter] = useState<FilterType>("all");
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
@@ -518,64 +631,46 @@ export default function PedidosPage() {
     return data?.[0]?.company_id || null;
   }, [supabase]);
 
+  const fetchCompanyReceiptData = useCallback(
+    async (currentCompanyId: string) => {
+      const { data, error } = await supabase
+        .from("companies")
+        .select(
+          `
+          name,
+          logo_url,
+          address,
+          number,
+          neighborhood,
+          city,
+          state,
+          zip_code,
+          whatsapp,
+          receipt_trade_name,
+          receipt_document,
+          receipt_address,
+          receipt_phone,
+          receipt_footer_message
+        `,
+        )
+        .eq("id", currentCompanyId)
+        .maybeSingle();
+
+      if (error) {
+        toast.warning("Não foi possível carregar as configurações do recibo.");
+        return null;
+      }
+
+      return (data || null) as CompanyReceiptData | null;
+    },
+    [supabase],
+  );
+
   const fetchOrders = useCallback(
     async (currentCompanyId: string) => {
       const { data, error } = await supabase
         .from("orders")
-        .select(
-          `
-          id,
-          order_number,
-          origin,
-          status,
-          kitchen_status,
-          payment_status,
-          order_type,
-          delivery_zip_code,
-          delivery_address,
-          delivery_number,
-          delivery_neighborhood,
-          delivery_complement,
-          delivery_reference,
-          delivery_distance_km,
-          delivery_estimated_time,
-          delivery_rule_id,
-          table_name,
-          customer_name,
-          customer_phone,
-          subtotal,
-          delivery_fee,
-          discount,
-          total,
-          notes,
-          created_at,
-          updated_at,
-          order_items (
-            id,
-            product_id,
-            product_name,
-            quantity,
-            unit_price,
-            price,
-            total,
-            notes,
-            send_to_kitchen,
-            kitchen_status,
-            canceled,
-            order_item_options (
-              id,
-              group_name,
-              option_name,
-              price_delta,
-              quantity
-            )
-          ),
-          payments (
-            payment_method,
-            amount
-          )
-        `,
-        )
+        .select(ORDER_SELECT_QUERY)
         .eq("company_id", currentCompanyId)
         .order("created_at", { ascending: false });
 
@@ -585,6 +680,26 @@ export default function PedidosPage() {
       }
 
       return (data || []) as unknown as Order[];
+    },
+    [supabase],
+  );
+
+  const fetchOrderById = useCallback(
+    async (orderId: string) => {
+      const { data, error } = await supabase
+        .from("orders")
+        .select(ORDER_SELECT_QUERY)
+        .eq("id", orderId)
+        .maybeSingle();
+
+      if (error) {
+        toast.warning(
+          "Pedido aceito, mas não foi possível carregar os dados atualizados para impressão.",
+        );
+        return null;
+      }
+
+      return (data || null) as unknown as Order | null;
     },
     [supabase],
   );
@@ -621,12 +736,16 @@ export default function PedidosPage() {
       return;
     }
 
-    const ordersData = await fetchOrders(currentCompanyId);
+    const [ordersData, receiptData] = await Promise.all([
+      fetchOrders(currentCompanyId),
+      fetchCompanyReceiptData(currentCompanyId),
+    ]);
 
     setCompanyId(currentCompanyId);
+    setCompanyReceiptData(receiptData);
     setOrders(ordersData);
     setLoading(false);
-  }, [fetchCompanyId, fetchOrders]);
+  }, [fetchCompanyId, fetchCompanyReceiptData, fetchOrders]);
 
   const deductOrderStock = useCallback(async (order: Order) => {
     try {
@@ -676,7 +795,10 @@ export default function PedidosPage() {
     }
   }, []);
 
-  async function sendOrderWhatsAppNotification(orderId: string) {
+  async function sendOrderWhatsAppNotification(
+    orderId: string,
+    eventType: WhatsAppOrderEventType,
+  ) {
     try {
       const response = await fetch("/api/whatsapp/send-order-notification", {
         method: "POST",
@@ -685,7 +807,7 @@ export default function PedidosPage() {
         },
         body: JSON.stringify({
           orderId,
-          eventType: "order_accepted",
+          eventType,
         }),
       });
 
@@ -694,7 +816,7 @@ export default function PedidosPage() {
       if (!response.ok) {
         toast.warning(
           result.error ||
-            "Pedido aceito, mas o WhatsApp automático não foi enviado.",
+            "Pedido atualizado, mas o WhatsApp automático não foi enviado.",
         );
         return;
       }
@@ -716,20 +838,104 @@ export default function PedidosPage() {
       }
     } catch {
       toast.warning(
-        "Pedido aceito, mas ocorreu um erro ao enviar WhatsApp automático.",
+        "Pedido atualizado, mas ocorreu um erro ao enviar WhatsApp automático.",
       );
     }
   }
 
-  function handlePrintKitchenTicket(order: Order) {
+  function handlePrintOrderVia(order: Order, via: OrderPrintVia) {
     const printed = printKitchenOrderTicket(order, {
-      includeAllActiveItems: true,
+      type: via,
+      company: companyReceiptData,
     });
 
     if (!printed) {
-      toast.error("Não foi possível abrir a via da cozinha.");
+      toast.error(`Não foi possível abrir a ${getPrintViaLabel(via)}.`);
     }
   }
+
+  function getKitchenRoutingValue(item: KitchenRoutingItem) {
+  if (!item.product_id) return true;
+
+  if (!item.products) return true;
+
+  if (Array.isArray(item.products)) {
+    return item.products[0]?.send_to_kitchen ?? true;
+  }
+
+  return item.products.send_to_kitchen ?? true;
+}
+
+  async function syncOrderItemsKitchenRouting(orderId: string) {
+  const { data, error } = await supabase
+    .from("order_items")
+    .select(
+      `
+      id,
+      product_id,
+      products:product_id (
+        send_to_kitchen
+      )
+    `,
+    )
+    .eq("order_id", orderId)
+    .eq("canceled", false);
+
+  if (error) {
+    return {
+      success: false,
+      error: error.message,
+    };
+  }
+
+  const items = (data || []) as unknown as KitchenRoutingItem[];
+
+  const kitchenItemIds = items
+    .filter((item) => getKitchenRoutingValue(item))
+    .map((item) => item.id);
+
+  const nonKitchenItemIds = items
+    .filter((item) => !getKitchenRoutingValue(item))
+    .map((item) => item.id);
+
+  if (kitchenItemIds.length > 0) {
+    const { error: kitchenItemsError } = await supabase
+      .from("order_items")
+      .update({
+        send_to_kitchen: true,
+        kitchen_status: "pending",
+      })
+      .in("id", kitchenItemIds);
+
+    if (kitchenItemsError) {
+      return {
+        success: false,
+        error: kitchenItemsError.message,
+      };
+    }
+  }
+
+  if (nonKitchenItemIds.length > 0) {
+    const { error: nonKitchenItemsError } = await supabase
+      .from("order_items")
+      .update({
+        send_to_kitchen: false,
+      })
+      .in("id", nonKitchenItemIds);
+
+    if (nonKitchenItemsError) {
+      return {
+        success: false,
+        error: nonKitchenItemsError.message,
+      };
+    }
+  }
+
+  return {
+    success: true,
+    error: null,
+  };
+}
 
   async function handleAcceptOrder(order: Order) {
     const printWindow = openKitchenOrderPrintWindow(order.order_number);
@@ -758,36 +964,92 @@ export default function PedidosPage() {
       return;
     }
 
-    const { error: itemsError } = await supabase
-      .from("order_items")
-      .update({
-        send_to_kitchen: true,
-        kitchen_status: "pending",
-      })
-      .eq("order_id", order.id)
-      .eq("canceled", false);
+    const kitchenRoutingResult = await syncOrderItemsKitchenRouting(order.id);
 
-    if (itemsError) {
-      toast.error(itemsError.message);
-      writeKitchenOrderPrintError(printWindow, itemsError.message);
+    if (!kitchenRoutingResult.success) {
+      toast.error(
+        kitchenRoutingResult.error ||
+          "Não foi possível preparar os itens para a cozinha.",
+      );
+      writeKitchenOrderPrintError(
+        printWindow,
+        kitchenRoutingResult.error ||
+          "Não foi possível preparar os itens para a cozinha.",
+      );
       setAcceptingOrderId(null);
       return;
     }
 
     await deductOrderStock(order);
 
-    printKitchenOrderTicket(order, {
+    const orderForPrint = await fetchOrderById(order.id);
+    const printed = printKitchenOrderTicket(orderForPrint || order, {
       targetWindow: printWindow,
-      includeAllActiveItems: true,
+      type: "kitchen",
+      company: companyReceiptData,
     });
+
+    if (!printed && printWindow) {
+      writeKitchenOrderPrintError(
+        printWindow,
+        "Não foi possível abrir a via da cozinha.",
+      );
+    }
 
     await loadOrders();
 
     toast.success(`Pedido #${order.order_number || ""} aceito com sucesso!`);
 
-    void sendOrderWhatsAppNotification(order.id);
+    void sendOrderWhatsAppNotification(order.id, "order_accepted");
 
     setAcceptingOrderId(null);
+  }
+
+  async function handleMarkOutForDelivery(order: Order) {
+    if (!canMarkOutForDelivery(order)) {
+      toast.warning("Marque o pedido como pronto antes de sair para entrega.");
+      return;
+    }
+
+    setDeliveryActionLoadingId(order.id);
+
+    const { error: orderError } = await supabase
+      .from("orders")
+      .update({
+        status: "out_for_delivery",
+        kitchen_status: "out_for_delivery",
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", order.id);
+
+    if (orderError) {
+      toast.error(orderError.message);
+      setDeliveryActionLoadingId(null);
+      return;
+    }
+
+    const { error: itemsError } = await supabase
+      .from("order_items")
+      .update({
+        kitchen_status: "out_for_delivery",
+      })
+      .eq("order_id", order.id)
+      .eq("canceled", false)
+      .eq("send_to_kitchen", true);
+
+    if (itemsError) {
+      toast.error(itemsError.message);
+      setDeliveryActionLoadingId(null);
+      return;
+    }
+
+    await loadOrders();
+
+    toast.success(`Pedido #${order.order_number || ""} saiu para entrega.`);
+
+    void sendOrderWhatsAppNotification(order.id, "order_out_for_delivery");
+
+    setDeliveryActionLoadingId(null);
   }
 
   const getAudioContext = useCallback(() => {
@@ -1009,6 +1271,8 @@ export default function PedidosPage() {
       const deliveryAddress =
         getDeliveryAddressSummary(order)?.toLowerCase() || "";
       const deliveryInfo = getDeliveryInfoText(order)?.toLowerCase() || "";
+      const requestedPayment =
+        getRequestedPaymentDetails(order)?.toLowerCase() || "";
 
       const itemMatch = getOrderItems(order).some((item) =>
         item.product_name?.toLowerCase().includes(normalizedSearch),
@@ -1023,6 +1287,7 @@ export default function PedidosPage() {
         customerPhone.includes(normalizedSearch) ||
         deliveryAddress.includes(normalizedSearch) ||
         deliveryInfo.includes(normalizedSearch) ||
+        requestedPayment.includes(normalizedSearch) ||
         itemMatch
       );
     });
@@ -1288,7 +1553,10 @@ export default function PedidosPage() {
               const isPendingOrder = order.status === "pending";
               const deliveryAddressSummary = getDeliveryAddressSummary(order);
               const deliveryInfoText = getDeliveryInfoText(order);
+              const requestedPaymentDetails = getRequestedPaymentDetails(order);
               const isAcceptingCurrentOrder = acceptingOrderId === order.id;
+              const canSendDelivery = canMarkOutForDelivery(order);
+              const isDeliveryActionLoading = deliveryActionLoadingId === order.id;
 
               return (
                 <div
@@ -1414,31 +1682,79 @@ export default function PedidosPage() {
                       </div>
                     </div>
 
-                    <div className="flex flex-col gap-3 xl:items-end">
-                      <div className="text-left xl:text-right">
-                        {order.order_type === "delivery" && (
-                          <div className="mb-2 rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 dark:border-blue-500/20 dark:bg-blue-500/10">
-                            <p className="text-xs font-medium text-blue-700 dark:text-blue-400">
-                              Subtotal: {formatMoney(order.subtotal)}
-                            </p>
+                    <div className="flex flex-col gap-3 xl:w-72 xl:items-end">
+                      <div className="flex w-full flex-col gap-3 sm:flex-row sm:items-start sm:justify-between xl:flex-col xl:items-end">
+                        <div className="text-left xl:text-right">
+                          {order.order_type === "delivery" && (
+                            <div className="mb-2 rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 dark:border-blue-500/20 dark:bg-blue-500/10">
+                              <p className="text-xs font-medium text-blue-700 dark:text-blue-400">
+                                Subtotal: {formatMoney(order.subtotal)}
+                              </p>
 
-                            <p className="mt-1 text-xs font-medium text-blue-700 dark:text-blue-400">
-                              Frete: {formatMoney(order.delivery_fee)}
-                            </p>
+                              <p className="mt-1 text-xs font-medium text-blue-700 dark:text-blue-400">
+                                Frete: {formatMoney(order.delivery_fee)}
+                              </p>
+
+                              {requestedPaymentDetails && (
+                                <p className="mt-1 text-xs font-semibold text-green-700 dark:text-green-400">
+                                  {requestedPaymentDetails}
+                                </p>
+                              )}
+                            </div>
+                          )}
+
+                          <p className="text-xl font-semibold text-orange-600 dark:text-orange-400">
+                            {formatMoney(order.total)}
+                          </p>
+                        </div>
+
+                        <details className="group relative w-full sm:w-auto xl:w-full">
+                          <summary className="inline-flex h-10 w-full cursor-pointer list-none items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-4 text-sm font-semibold text-neutral-700 transition hover:bg-neutral-100 group-open:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800 dark:group-open:bg-neutral-800 sm:w-auto xl:w-full [&::-webkit-details-marker]:hidden">
+                            <Printer className="h-4 w-4" />
+                            Vias
+                            <ChevronDown className="h-4 w-4 transition group-open:rotate-180" />
+                          </summary>
+
+                          <div className="mt-2 grid gap-1 rounded-xl border border-neutral-200 bg-white p-2 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 sm:absolute sm:right-0 sm:z-20 sm:w-56 xl:static xl:w-full">
+                            <button
+                              type="button"
+                              onClick={() => handlePrintOrderVia(order, "kitchen")}
+                              disabled={!!acceptingOrderId || !!deliveryActionLoadingId}
+                              className="inline-flex h-9 items-center justify-start gap-2 rounded-lg px-3 text-sm font-medium text-neutral-700 transition hover:bg-orange-50 hover:text-orange-700 disabled:cursor-not-allowed disabled:opacity-60 dark:text-neutral-300 dark:hover:bg-orange-500/10 dark:hover:text-orange-400"
+                            >
+                              <ChefHat className="h-4 w-4" />
+                              Via da cozinha
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handlePrintOrderVia(order, "delivery")}
+                              disabled={!!acceptingOrderId || !!deliveryActionLoadingId}
+                              className="inline-flex h-9 items-center justify-start gap-2 rounded-lg px-3 text-sm font-medium text-neutral-700 transition hover:bg-blue-50 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-60 dark:text-neutral-300 dark:hover:bg-blue-500/10 dark:hover:text-blue-400"
+                            >
+                              <Truck className="h-4 w-4" />
+                              Via do entregador
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handlePrintOrderVia(order, "customer")}
+                              disabled={!!acceptingOrderId || !!deliveryActionLoadingId}
+                              className="inline-flex h-9 items-center justify-start gap-2 rounded-lg px-3 text-sm font-medium text-neutral-700 transition hover:bg-green-50 hover:text-green-700 disabled:cursor-not-allowed disabled:opacity-60 dark:text-neutral-300 dark:hover:bg-green-500/10 dark:hover:text-green-400"
+                            >
+                              <ReceiptText className="h-4 w-4" />
+                              Via do cliente
+                            </button>
                           </div>
-                        )}
-
-                        <p className="text-xl font-bold text-orange-600 dark:text-orange-400">
-                          {formatMoney(order.total)}
-                        </p>
+                        </details>
                       </div>
 
-                      <div className="grid w-full gap-2 xl:w-72">
+                      <div className="grid w-full gap-2">
                         {isPendingOrder && (
                           <button
                             type="button"
                             onClick={() => handleAcceptOrder(order)}
-                            disabled={!!acceptingOrderId}
+                            disabled={!!acceptingOrderId || !!deliveryActionLoadingId}
                             className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-green-600 px-4 text-sm font-semibold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
                           >
                             <CheckCircle2 className="h-4 w-4" />
@@ -1448,14 +1764,19 @@ export default function PedidosPage() {
                           </button>
                         )}
 
-                        <button
-                          type="button"
-                          onClick={() => handlePrintKitchenTicket(order)}
-                          className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-orange-200 bg-orange-50 px-4 text-sm font-semibold text-orange-700 transition hover:bg-orange-100 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400 dark:hover:bg-orange-500/20"
-                        >
-                          <Printer className="h-4 w-4" />
-                          Via cozinha
-                        </button>
+                        {canSendDelivery && (
+                          <button
+                            type="button"
+                            onClick={() => handleMarkOutForDelivery(order)}
+                            disabled={!!acceptingOrderId || !!deliveryActionLoadingId}
+                            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 text-sm font-semibold text-blue-700 transition hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-400 dark:hover:bg-blue-500/20"
+                          >
+                            <Truck className="h-4 w-4" />
+                            {isDeliveryActionLoading
+                              ? "Enviando..."
+                              : "Saiu para entrega"}
+                          </button>
+                        )}
 
                         <Link
                           href={`/pedidos/${order.id}`}

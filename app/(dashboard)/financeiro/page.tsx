@@ -137,6 +137,39 @@ function getTransactionClass(type: string) {
   return "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-400";
 }
 
+function getOrderPaymentTransactionDescription(orderNumber: number | null) {
+  return `Pagamento do pedido #${orderNumber || "-"}`;
+}
+
+function shouldHideCanceledOrderSaleTransaction({
+  transaction,
+  canceledOrderPaymentDescriptions,
+}: {
+  transaction: CashTransaction;
+  canceledOrderPaymentDescriptions: Set<string>;
+}) {
+  return (
+    transaction.type === "sale" &&
+    !!transaction.description &&
+    canceledOrderPaymentDescriptions.has(transaction.description)
+  );
+}
+
+function filterCanceledOrderSaleTransactions({
+  transactions,
+  canceledOrderPaymentDescriptions,
+}: {
+  transactions: CashTransaction[];
+  canceledOrderPaymentDescriptions: Set<string>;
+}) {
+  return transactions.filter((transaction) => {
+    return !shouldHideCanceledOrderSaleTransaction({
+      transaction,
+      canceledOrderPaymentDescriptions,
+    });
+  });
+}
+
 export default function FinanceiroPage() {
   const supabase = useMemo(() => createClient(), []);
 
@@ -155,22 +188,56 @@ export default function FinanceiroPage() {
     ClosedCashRegister[]
   >([]);
 
-  const getTransactions = useCallback(
-    async (cashRegisterId: string) => {
+  const getCanceledOrderPaymentDescriptions = useCallback(
+    async (currentCompanyId: string) => {
       const { data, error } = await supabase
-        .from("cash_transactions")
-        .select("id, type, amount, payment_method, description, created_at")
-        .eq("cash_register_id", cashRegisterId)
-        .order("created_at", { ascending: false });
+        .from("orders")
+        .select("order_number")
+        .eq("company_id", currentCompanyId)
+        .eq("status", "canceled");
+
+      if (error) {
+        toast.error(error.message);
+        return new Set<string>();
+      }
+
+      return new Set(
+        (data || []).map((order) => {
+          const orderNumber =
+            order.order_number === null || order.order_number === undefined
+              ? null
+              : Number(order.order_number);
+
+          return getOrderPaymentTransactionDescription(orderNumber);
+        })
+      );
+    },
+    [supabase]
+  );
+
+  const getTransactions = useCallback(
+    async (cashRegisterId: string, currentCompanyId: string) => {
+      const [{ data, error }, canceledOrderPaymentDescriptions] =
+        await Promise.all([
+          supabase
+            .from("cash_transactions")
+            .select("id, type, amount, payment_method, description, created_at")
+            .eq("cash_register_id", cashRegisterId)
+            .order("created_at", { ascending: false }),
+          getCanceledOrderPaymentDescriptions(currentCompanyId),
+        ]);
 
       if (error) {
         toast.error(error.message);
         return [];
       }
 
-      return (data || []) as CashTransaction[];
+      return filterCanceledOrderSaleTransactions({
+        transactions: (data || []) as CashTransaction[],
+        canceledOrderPaymentDescriptions,
+      });
     },
-    [supabase]
+    [getCanceledOrderPaymentDescriptions, supabase]
   );
 
   const getOpenCashRegister = useCallback(
@@ -246,7 +313,7 @@ export default function FinanceiroPage() {
     ]);
 
     const transactionsData = currentCashRegister
-      ? await getTransactions(currentCashRegister.id)
+      ? await getTransactions(currentCashRegister.id, currentCompanyId)
       : [];
 
     setProfileId(user.id);
@@ -275,7 +342,7 @@ export default function FinanceiroPage() {
     async (currentCompanyId: string) => {
       const currentCashRegister = await getOpenCashRegister(currentCompanyId);
       const transactionsData = currentCashRegister
-        ? await getTransactions(currentCashRegister.id)
+        ? await getTransactions(currentCashRegister.id, currentCompanyId)
         : [];
 
       setCashRegister(currentCashRegister);
@@ -335,7 +402,7 @@ export default function FinanceiroPage() {
       return;
     }
 
-    const transactionsData = await getTransactions(currentCashRegister.id);
+    const transactionsData = await getTransactions(currentCashRegister.id, companyId);
 
     setOpeningBalance("");
     setCashRegister(currentCashRegister);
@@ -375,7 +442,7 @@ export default function FinanceiroPage() {
       return;
     }
 
-    const transactionsData = await getTransactions(cashRegister.id);
+    const transactionsData = await getTransactions(cashRegister.id, companyId);
 
     setTransactionAmount("");
     setTransactionDescription("");

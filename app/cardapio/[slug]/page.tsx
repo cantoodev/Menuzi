@@ -1,11 +1,20 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+} from "react";
 import { useParams } from "next/navigation";
 import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  Banknote,
+  CreditCard,
+  QrCode,
   ChevronLeft,
   ChevronDown,
   Clock,
@@ -66,6 +75,7 @@ type Product = {
   old_price?: number | null;
   image_url?: string | null;
   active: boolean;
+  send_to_kitchen: boolean | null;
   categories:
     | {
         id: string;
@@ -184,6 +194,7 @@ type PublicOrderHistoryResponse = {
 };
 
 type OrderType = "pickup" | "delivery";
+type RequestedPaymentMethod = "pix" | "credit_card" | "debit_card" | "money";
 
 const dayLabels = [
   "Domingo",
@@ -194,6 +205,85 @@ const dayLabels = [
   "Sexta-feira",
   "Sábado",
 ];
+
+const DEFAULT_BRAND_COLOR = "#f97316";
+
+type MenuBrandStyle = CSSProperties & {
+  "--menuzi-brand": string;
+  "--menuzi-brand-hover": string;
+  "--menuzi-brand-soft": string;
+  "--menuzi-brand-soft-hover": string;
+  "--menuzi-brand-border": string;
+  "--menuzi-brand-ring": string;
+  "--menuzi-brand-text": string;
+};
+
+function normalizeBrandColor(value: string | null | undefined) {
+  const color = String(value || "").trim();
+
+  if (/^#[0-9a-fA-F]{6}$/.test(color)) {
+    return color;
+  }
+
+  return DEFAULT_BRAND_COLOR;
+}
+
+function getBrandRgb(value: string) {
+  const color = normalizeBrandColor(value).replace("#", "");
+  const red = Number.parseInt(color.slice(0, 2), 16);
+  const green = Number.parseInt(color.slice(2, 4), 16);
+  const blue = Number.parseInt(color.slice(4, 6), 16);
+
+  return { red, green, blue };
+}
+
+function getBrandColorWithAlpha(value: string, alpha: number) {
+  const { red, green, blue } = getBrandRgb(value);
+
+  return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
+}
+
+function darkenBrandColor(value: string, amount = 0.12) {
+  const { red, green, blue } = getBrandRgb(value);
+
+  const darken = (channel: number) => {
+    return Math.max(0, Math.round(channel * (1 - amount)));
+  };
+
+  return `rgb(${darken(red)}, ${darken(green)}, ${darken(blue)})`;
+}
+
+function getMenuBrandStyle(value: string | null | undefined): MenuBrandStyle {
+  const brandColor = normalizeBrandColor(value);
+
+  return {
+    "--menuzi-brand": brandColor,
+    "--menuzi-brand-hover": darkenBrandColor(brandColor),
+    "--menuzi-brand-soft": getBrandColorWithAlpha(brandColor, 0.1),
+    "--menuzi-brand-soft-hover": getBrandColorWithAlpha(brandColor, 0.16),
+    "--menuzi-brand-border": getBrandColorWithAlpha(brandColor, 0.28),
+    "--menuzi-brand-ring": getBrandColorWithAlpha(brandColor, 0.34),
+    "--menuzi-brand-text": brandColor,
+  };
+}
+
+function getBrandGradient(value: string | null | undefined) {
+  const brandColor = normalizeBrandColor(value);
+  const brandSoft = getBrandColorWithAlpha(brandColor, 0.36);
+
+  return `radial-gradient(circle at 20% 20%, ${brandSoft}, transparent 32%), linear-gradient(135deg, #171717, #050505)`;
+}
+
+function getProductImageFallbackStyle(value: string | null | undefined) {
+  const brandColor = normalizeBrandColor(value);
+  const brandSoft = getBrandColorWithAlpha(brandColor, 0.35);
+
+  return {
+    background: `radial-gradient(circle at 30% 20%, ${brandSoft}, transparent 35%), linear-gradient(135deg, #171717, #404040)`,
+  };
+}
+
+
 
 export default function PublicMenuPage() {
   const supabase = useMemo(() => createClient(), []);
@@ -227,6 +317,9 @@ export default function PublicMenuPage() {
   const [whatsappOptIn, setWhatsappOptIn] = useState(true);
 
   const [orderType, setOrderType] = useState<OrderType>("pickup");
+  const [requestedPaymentMethod, setRequestedPaymentMethod] =
+    useState<RequestedPaymentMethod>("pix");
+  const [cashChangeFor, setCashChangeFor] = useState("");
   const [deliveryZipCode, setDeliveryZipCode] = useState("");
   const [deliveryAddress, setDeliveryAddress] = useState("");
   const [deliveryNumber, setDeliveryNumber] = useState("");
@@ -361,6 +454,7 @@ export default function PublicMenuPage() {
         price,
         image_url,
         active,
+        send_to_kitchen,
         categories:category_id (
           id,
           name
@@ -497,6 +591,33 @@ export default function PublicMenuPage() {
       style: "currency",
       currency: "BRL",
     });
+  }
+
+  function parseMoneyInput(value: string) {
+    const cleanedValue = value.replace(/[^\d.,]/g, "").trim();
+
+    if (!cleanedValue) return null;
+
+    const normalizedValue = cleanedValue.includes(",")
+      ? cleanedValue.replace(/\./g, "").replace(",", ".")
+      : cleanedValue;
+
+    const parsedValue = Number(normalizedValue);
+
+    if (Number.isNaN(parsedValue) || parsedValue < 0) return null;
+
+    return parsedValue;
+  }
+
+  function getRequestedPaymentMethodLabel(
+    method: RequestedPaymentMethod | null,
+  ) {
+    if (method === "pix") return "Pix";
+    if (method === "credit_card") return "Cartão de crédito";
+    if (method === "debit_card") return "Cartão de débito";
+    if (method === "money") return "Dinheiro";
+
+    return "Não informado";
   }
 
   function getOptionsTotal(options: SelectedOption[]) {
@@ -848,6 +969,8 @@ export default function PublicMenuPage() {
     setOrderNotes("");
     setWhatsappOptIn(true);
     setOrderType("pickup");
+    setRequestedPaymentMethod("pix");
+    setCashChangeFor("");
     setDeliveryZipCode("");
     setDeliveryAddress("");
     setDeliveryNumber("");
@@ -984,6 +1107,8 @@ export default function PublicMenuPage() {
       return;
     }
 
+    let parsedCashChangeFor: number | null = null;
+
     if (orderType === "delivery") {
       if (
         !deliveryAddress.trim() ||
@@ -997,6 +1122,25 @@ export default function PublicMenuPage() {
       if (!deliveryCalculated || deliveryDistanceKm === null) {
         toast.warning("Calcule a entrega antes de confirmar o pedido.");
         return;
+      }
+
+      if (!requestedPaymentMethod) {
+        toast.warning("Selecione a forma de pagamento da entrega.");
+        return;
+      }
+
+      if (requestedPaymentMethod === "money") {
+        parsedCashChangeFor = parseMoneyInput(cashChangeFor);
+
+        if (parsedCashChangeFor === null) {
+          toast.warning("Informe para quanto será o troco.");
+          return;
+        }
+
+        if (parsedCashChangeFor < checkoutTotal) {
+          toast.warning("O valor para troco não pode ser menor que o total.");
+          return;
+        }
       }
     }
 
@@ -1021,6 +1165,12 @@ export default function PublicMenuPage() {
         deliveryComplement,
         deliveryReference,
         deliveryDistanceKm,
+        requestedPaymentMethod:
+          orderType === "delivery" ? requestedPaymentMethod : null,
+        cashChangeFor:
+          orderType === "delivery" && requestedPaymentMethod === "money"
+            ? parsedCashChangeFor
+            : null,
         items: cart.map((item) => ({
           productId: item.product.id,
           quantity: item.quantity,
@@ -1164,10 +1314,13 @@ export default function PublicMenuPage() {
 
   if (loading) {
     return (
-      <main className="min-h-screen bg-[#f7f3ef] text-neutral-950 dark:bg-neutral-950 dark:text-neutral-50">
+      <main
+        style={getMenuBrandStyle(DEFAULT_BRAND_COLOR)}
+        className="min-h-screen bg-[#f7f3ef] text-neutral-950 dark:bg-neutral-950 dark:text-neutral-50"
+      >
         <div className="mx-auto flex min-h-screen w-full max-w-6xl items-center justify-center px-4">
           <div className="text-center">
-            <div className="mx-auto h-12 w-12 animate-spin rounded-full border-4 border-neutral-300 border-t-orange-500 dark:border-neutral-800 dark:border-t-orange-500" />
+            <div className="mx-auto h-12 w-12 animate-spin rounded-full border-4 border-neutral-300 border-t-[var(--menuzi-brand)] dark:border-neutral-800 dark:border-t-[var(--menuzi-brand)]" />
 
             <p className="mt-4 text-sm font-medium text-neutral-500 dark:text-neutral-400">
               Carregando cardápio...
@@ -1180,10 +1333,13 @@ export default function PublicMenuPage() {
 
   if (!company) {
     return (
-      <main className="min-h-screen bg-neutral-100 text-neutral-950 dark:bg-neutral-950 dark:text-neutral-50">
+      <main
+        style={getMenuBrandStyle(DEFAULT_BRAND_COLOR)}
+        className="min-h-screen bg-neutral-100 text-neutral-950 dark:bg-neutral-950 dark:text-neutral-50"
+      >
         <div className="mx-auto flex min-h-screen w-full max-w-6xl items-center justify-center px-4">
           <div className="rounded-3xl border border-neutral-200 bg-white p-8 text-center shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
-            <Store className="mx-auto h-10 w-10 text-orange-500" />
+            <Store className="mx-auto h-10 w-10 text-[var(--menuzi-brand-text)]" />
 
             <h1 className="mt-4 text-2xl font-semibold">
               Cardápio não encontrado
@@ -1200,9 +1356,14 @@ export default function PublicMenuPage() {
   }
 
   const openNow = isCompanyOpen();
+  const brandColor = normalizeBrandColor(company.brand_color);
+  const brandStyle = getMenuBrandStyle(brandColor);
 
   return (
-    <main className="min-h-screen bg-[#f7f7f7] text-neutral-950 dark:bg-neutral-950 dark:text-neutral-50">
+    <main
+      style={brandStyle}
+      className="min-h-screen bg-[#f7f7f7] text-neutral-950 dark:bg-neutral-950 dark:text-neutral-50"
+    >
       <section className="relative">
         <div className="relative h-[230px] overflow-hidden bg-neutral-950 sm:h-[290px]">
           {company.banner_url ? (
@@ -1212,7 +1373,7 @@ export default function PublicMenuPage() {
               className="h-full w-full object-cover"
             />
           ) : (
-            <div className="h-full w-full bg-[radial-gradient(circle_at_20%_20%,rgba(249,115,22,0.35),transparent_32%),linear-gradient(135deg,#171717,#050505)]" />
+            <div className="h-full w-full" style={{ background: getBrandGradient(brandColor) }} />
           )}
 
           <div className="absolute inset-0 bg-gradient-to-b from-black/65 via-black/35 to-black/75" />
@@ -1247,7 +1408,7 @@ export default function PublicMenuPage() {
                 <ShoppingBag className="h-5 w-5" />
 
                 {cartItemsCount > 0 && (
-                  <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-orange-500 px-1 text-[10px] font-bold text-white ring-2 ring-white">
+                  <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--menuzi-brand)] px-1 text-[10px] font-bold text-white ring-2 ring-white">
                     {cartItemsCount > 9 ? "9+" : cartItemsCount}
                   </span>
                 )}
@@ -1258,7 +1419,7 @@ export default function PublicMenuPage() {
 
         <div className="relative z-20 mx-auto -mt-20 w-full max-w-3xl px-4">
           <div className="relative rounded-[1.75rem] bg-white px-4 pb-4 pt-12 shadow-xl shadow-neutral-950/10 ring-1 ring-neutral-200/70 dark:bg-neutral-900 dark:ring-neutral-800 sm:px-6">
-            <div className="absolute left-1/2 top-0 flex h-[76px] w-[76px] -translate-x-1/2 -translate-y-1/2 items-center justify-center overflow-hidden rounded-full bg-orange-500 p-1 shadow-xl shadow-neutral-950/20 ring-4 ring-white dark:ring-neutral-900">
+            <div className="absolute left-1/2 top-0 flex h-[76px] w-[76px] -translate-x-1/2 -translate-y-1/2 items-center justify-center overflow-hidden rounded-full bg-[var(--menuzi-brand)] p-1 shadow-xl shadow-neutral-950/20 ring-4 ring-white dark:ring-neutral-900">
               {company.logo_url ? (
                 <img
                   src={company.logo_url}
@@ -1344,7 +1505,7 @@ export default function PublicMenuPage() {
         {company.public_message && (
           <div className="mb-5 rounded-3xl border border-neutral-200 bg-white p-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
             <div className="flex items-start gap-3">
-              <Info className="mt-0.5 h-5 w-5 shrink-0 text-orange-500" />
+              <Info className="mt-0.5 h-5 w-5 shrink-0 text-[var(--menuzi-brand-text)]" />
 
               <p className="text-sm leading-6 text-neutral-600 dark:text-neutral-300">
                 {company.public_message}
@@ -1435,7 +1596,7 @@ export default function PublicMenuPage() {
                         className="absolute inset-0 h-full w-full object-cover opacity-80"
                       />
                     ) : (
-                      <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_20%,rgba(249,115,22,0.55),transparent_35%),linear-gradient(135deg,#171717,#404040)]" />
+                      <div className="absolute inset-0" style={{ background: getBrandGradient(brandColor) }} />
                     )}
 
                     <div className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/45 to-black/10" />
@@ -1496,7 +1657,7 @@ export default function PublicMenuPage() {
               <h2 className="text-xl font-semibold tracking-tight">
                 Prato do dia
               </h2>
-              <span className="rounded-full bg-orange-50 px-3 py-1 text-xs font-bold text-orange-700 dark:bg-orange-500/10 dark:text-orange-400">
+              <span className="rounded-full bg-[var(--menuzi-brand-soft)] px-3 py-1 text-xs font-bold text-[var(--menuzi-brand-text)] dark:bg-[var(--menuzi-brand-soft)] dark:text-[var(--menuzi-brand-text)]">
                 {currentDailySpecial.dayLabel}
               </span>
             </div>
@@ -1505,7 +1666,7 @@ export default function PublicMenuPage() {
               type="button"
               onClick={() => handleProductClick(currentDailySpecial.product)}
               disabled={!openNow}
-              className="group grid w-full grid-cols-[112px_1fr] gap-4 rounded-3xl border border-orange-200 bg-white p-3 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg disabled:cursor-not-allowed disabled:opacity-60 dark:border-orange-500/20 dark:bg-neutral-900"
+              className="group grid w-full grid-cols-[112px_1fr] gap-4 rounded-3xl border border-[var(--menuzi-brand-border)] bg-white p-3 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg disabled:cursor-not-allowed disabled:opacity-60 dark:border-[var(--menuzi-brand-border)] dark:bg-neutral-900"
             >
               <div className="relative h-28 overflow-hidden rounded-2xl bg-neutral-200 dark:bg-neutral-800">
                 {currentDailySpecial.product.image_url ? (
@@ -1515,18 +1676,21 @@ export default function PublicMenuPage() {
                     className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
                   />
                 ) : (
-                  <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_30%_20%,rgba(249,115,22,0.35),transparent_35%),linear-gradient(135deg,#171717,#404040)]">
+                  <div
+                    className="flex h-full w-full items-center justify-center"
+                    style={getProductImageFallbackStyle(brandColor)}
+                  >
                     <ShoppingBag className="h-8 w-8 text-white/70" />
                   </div>
                 )}
 
-                <span className="absolute left-2 top-2 rounded-full bg-orange-500 px-2 py-1 text-[10px] font-bold uppercase text-white">
+                <span className="absolute left-2 top-2 rounded-full bg-[var(--menuzi-brand)] px-2 py-1 text-[10px] font-bold uppercase text-white">
                   Hoje
                 </span>
               </div>
 
               <div className="min-w-0 py-1">
-                <p className="text-xs font-semibold text-orange-600 dark:text-orange-400">
+                <p className="text-xs font-semibold text-[var(--menuzi-brand-text)] dark:text-[var(--menuzi-brand-text)]">
                   {currentDailySpecial.title || "Especial do dia"}
                 </p>
 
@@ -1566,6 +1730,7 @@ export default function PublicMenuPage() {
                     formatMoney={formatMoney}
                     disabled={!openNow}
                     hasOptions={getProductOptionGroups(product.id).length > 0}
+                    brandColor={brandColor}
                   />
                 ))}
               </div>
@@ -1621,6 +1786,7 @@ export default function PublicMenuPage() {
                         hasOptions={
                           getProductOptionGroups(product.id).length > 0
                         }
+                        brandColor={brandColor}
                       />
                     ))}
                   </div>
@@ -1638,6 +1804,7 @@ export default function PublicMenuPage() {
                   getCategoryName={getCategoryName}
                   disabled={!openNow}
                   hasOptions={getProductOptionGroups(product.id).length > 0}
+                  brandColor={brandColor}
                 />
               ))}
             </div>
@@ -1655,7 +1822,7 @@ export default function PublicMenuPage() {
       {cartItemsCount > 0 && (
         <button
           onClick={() => setCartOpen(true)}
-          className="fixed inset-x-4 bottom-4 z-40 mx-auto flex h-14 max-w-xl items-center justify-between rounded-2xl bg-neutral-950 px-5 text-white shadow-2xl shadow-neutral-950/25 ring-1 ring-neutral-800 transition hover:-translate-y-0.5 dark:bg-orange-500 dark:ring-orange-400/30 sm:bottom-6"
+          className="fixed inset-x-4 bottom-4 z-40 mx-auto flex h-14 max-w-xl items-center justify-between rounded-2xl bg-neutral-950 px-5 text-white shadow-2xl shadow-neutral-950/25 ring-1 ring-neutral-800 transition hover:-translate-y-0.5 dark:bg-[var(--menuzi-brand)] dark:ring-[var(--menuzi-brand-ring)] sm:bottom-6"
         >
           <span className="flex items-center gap-2 text-sm font-semibold">
             <ShoppingBag className="h-4 w-4" />
@@ -1685,7 +1852,10 @@ export default function PublicMenuPage() {
                     className="h-full w-full object-cover"
                   />
                 ) : (
-                  <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_30%_20%,rgba(249,115,22,0.35),transparent_35%),linear-gradient(135deg,#171717,#404040)]">
+                  <div
+                    className="flex h-full w-full items-center justify-center"
+                    style={getProductImageFallbackStyle(brandColor)}
+                  >
                     <ShoppingBag className="h-12 w-12 text-white/70" />
                   </div>
                 )}
@@ -1701,7 +1871,7 @@ export default function PublicMenuPage() {
               <div className="p-5">
                 <div className="flex items-start justify-between gap-4">
                   <div>
-                    <p className="text-xs font-semibold text-orange-600 dark:text-orange-400">
+                    <p className="text-xs font-semibold text-[var(--menuzi-brand-text)] dark:text-[var(--menuzi-brand-text)]">
                       {getCategoryName(selectedProduct)}
                     </p>
 
@@ -1716,7 +1886,7 @@ export default function PublicMenuPage() {
                     )}
                   </div>
 
-                  <p className="shrink-0 text-lg font-semibold text-orange-600 dark:text-orange-400">
+                  <p className="shrink-0 text-lg font-semibold text-[var(--menuzi-brand-text)] dark:text-[var(--menuzi-brand-text)]">
                     {formatMoney(selectedProduct.price)}
                   </p>
                 </div>
@@ -1765,15 +1935,15 @@ export default function PublicMenuPage() {
                                 onClick={() => toggleOption(group, option)}
                                 className={`flex w-full items-center justify-between gap-3 rounded-2xl border p-3 text-left transition ${
                                   isSelected
-                                    ? "border-orange-300 bg-orange-50 dark:border-orange-500/30 dark:bg-orange-500/10"
-                                    : "border-neutral-200 bg-white hover:border-orange-200 hover:bg-orange-50 dark:border-neutral-800 dark:bg-neutral-950 dark:hover:border-orange-500/20"
+                                    ? "border-[var(--menuzi-brand-border)] bg-[var(--menuzi-brand-soft)] dark:border-[var(--menuzi-brand-border)] dark:bg-[var(--menuzi-brand-soft)]"
+                                    : "border-neutral-200 bg-white hover:border-[var(--menuzi-brand-border)] hover:bg-[var(--menuzi-brand-soft-hover)] dark:border-neutral-800 dark:bg-neutral-950 dark:hover:border-[var(--menuzi-brand-border)]"
                                 }`}
                               >
                                 <div className="flex items-center gap-3">
                                   <span
                                     className={`flex h-6 w-6 items-center justify-center rounded-lg border ${
                                       isSelected
-                                        ? "border-orange-500 bg-orange-500 text-white"
+                                        ? "border-[var(--menuzi-brand)] bg-[var(--menuzi-brand)] text-white"
                                         : "border-neutral-300 bg-white text-transparent dark:border-neutral-700 dark:bg-neutral-900"
                                     }`}
                                   >
@@ -1793,7 +1963,7 @@ export default function PublicMenuPage() {
                                   </div>
                                 </div>
 
-                                <span className="text-sm font-semibold text-orange-600 dark:text-orange-400">
+                                <span className="text-sm font-semibold text-[var(--menuzi-brand-text)] dark:text-[var(--menuzi-brand-text)]">
                                   {Number(option.price_delta || 0) > 0
                                     ? `+ ${formatMoney(option.price_delta)}`
                                     : "Grátis"}
@@ -1817,7 +1987,7 @@ export default function PublicMenuPage() {
                     value={selectedProductNotes}
                     onChange={(e) => setSelectedProductNotes(e.target.value)}
                     rows={2}
-                    className="w-full resize-none rounded-2xl border border-neutral-300 bg-white px-3 py-2 text-sm outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950"
+                    className="w-full resize-none rounded-2xl border border-neutral-300 bg-white px-3 py-2 text-sm outline-none transition placeholder:text-neutral-400 focus:border-[var(--menuzi-brand)] dark:border-neutral-700 dark:bg-neutral-950"
                   />
                 </div>
 
@@ -1857,7 +2027,7 @@ export default function PublicMenuPage() {
                       Total do item
                     </p>
 
-                    <p className="text-xl font-semibold text-orange-600 dark:text-orange-400">
+                    <p className="text-xl font-semibold text-[var(--menuzi-brand-text)] dark:text-[var(--menuzi-brand-text)]">
                       {formatMoney(selectedProductTotal)}
                     </p>
                   </div>
@@ -1866,7 +2036,7 @@ export default function PublicMenuPage() {
                 <button
                   type="button"
                   onClick={handleAddConfiguredProduct}
-                  className="mt-5 inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600"
+                  className="mt-5 inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--menuzi-brand)] px-4 text-sm font-semibold text-white transition hover:bg-[var(--menuzi-brand-hover)]"
                 >
                   Adicionar ao carrinho
                   <ShoppingBag className="h-4 w-4" />
@@ -1923,7 +2093,7 @@ export default function PublicMenuPage() {
                       <div>
                         <h4 className="font-semibold">{item.product.name}</h4>
 
-                        <p className="mt-1 text-sm text-orange-600 dark:text-orange-400">
+                        <p className="mt-1 text-sm text-[var(--menuzi-brand-text)] dark:text-[var(--menuzi-brand-text)]">
                           {formatMoney(getCartItemUnitTotal(item))}
                         </p>
 
@@ -1983,7 +2153,7 @@ export default function PublicMenuPage() {
                         updateCartItemNotes(item.cartId, e.target.value)
                       }
                       rows={2}
-                      className="mt-4 w-full resize-none rounded-2xl border border-neutral-300 bg-white px-3 py-2 text-sm outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950"
+                      className="mt-4 w-full resize-none rounded-2xl border border-neutral-300 bg-white px-3 py-2 text-sm outline-none transition placeholder:text-neutral-400 focus:border-[var(--menuzi-brand)] dark:border-neutral-700 dark:bg-neutral-950"
                     />
                   </div>
                 ))
@@ -1996,7 +2166,7 @@ export default function PublicMenuPage() {
                   Total
                 </span>
 
-                <span className="text-2xl font-semibold text-orange-600 dark:text-orange-400">
+                <span className="text-2xl font-semibold text-[var(--menuzi-brand-text)] dark:text-[var(--menuzi-brand-text)]">
                   {formatMoney(cartTotal)}
                 </span>
               </div>
@@ -2004,7 +2174,7 @@ export default function PublicMenuPage() {
               <button
                 onClick={() => setCheckoutOpen(true)}
                 disabled={cart.length === 0 || !openNow}
-                className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--menuzi-brand)] px-4 text-sm font-semibold text-white transition hover:bg-[var(--menuzi-brand-hover)] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {openNow ? "Finalizar pedido" : "Loja fechada"}
               </button>
@@ -2018,13 +2188,13 @@ export default function PublicMenuPage() {
       )}
 
       {checkoutOpen && (
-        <div className="fixed inset-0 z-50">
+        <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain px-3 py-3 sm:px-4 sm:py-8">
           <div
             onClick={() => setCheckoutOpen(false)}
-            className="absolute inset-0 bg-black/50 backdrop-blur-sm"
+            className="fixed inset-0 bg-black/50 backdrop-blur-sm"
           />
 
-          <div className="absolute inset-x-4 top-16 mx-auto max-h-[90vh] max-w-lg overflow-y-auto rounded-[2rem] bg-white p-5 shadow-2xl dark:bg-neutral-950">
+          <div className="relative z-10 mx-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-lg overflow-y-auto rounded-[2rem] bg-white p-5 shadow-2xl dark:bg-neutral-950 sm:max-h-[calc(100dvh-4rem)]">
             <div className="flex items-start justify-between gap-4">
               <div>
                 <h3 className="text-lg font-semibold">Finalizar pedido</h3>
@@ -2053,7 +2223,7 @@ export default function PublicMenuPage() {
                   placeholder="Digite seu nome"
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
-                  className="h-11 w-full rounded-xl border border-neutral-300 bg-white px-3 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
+                  className="h-11 w-full rounded-xl border border-neutral-300 bg-white px-3 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-[var(--menuzi-brand)] dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
                 />
               </div>
 
@@ -2067,7 +2237,7 @@ export default function PublicMenuPage() {
                   placeholder="Ex: 31999999999"
                   value={customerPhone}
                   onChange={(e) => setCustomerPhone(e.target.value)}
-                  className="h-11 w-full rounded-xl border border-neutral-300 bg-white px-3 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
+                  className="h-11 w-full rounded-xl border border-neutral-300 bg-white px-3 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-[var(--menuzi-brand)] dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
                 />
               </div>
 
@@ -2101,7 +2271,7 @@ export default function PublicMenuPage() {
                     onClick={() => setOrderType("pickup")}
                     className={`h-11 rounded-xl border px-3 text-sm font-semibold transition ${
                       orderType === "pickup"
-                        ? "border-orange-500 bg-orange-500 text-white"
+                        ? "border-[var(--menuzi-brand)] bg-[var(--menuzi-brand)] text-white"
                         : "border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
                     }`}
                   >
@@ -2113,7 +2283,7 @@ export default function PublicMenuPage() {
                     onClick={() => setOrderType("delivery")}
                     className={`h-11 rounded-xl border px-3 text-sm font-semibold transition ${
                       orderType === "delivery"
-                        ? "border-orange-500 bg-orange-500 text-white"
+                        ? "border-[var(--menuzi-brand)] bg-[var(--menuzi-brand)] text-white"
                         : "border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
                     }`}
                   >
@@ -2170,13 +2340,13 @@ export default function PublicMenuPage() {
                           setDeliveryZipCode(e.target.value);
                           resetDeliveryCalculation();
                         }}
-                        className="h-11 w-full rounded-xl border border-neutral-300 bg-white px-3 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
+                        className="h-11 w-full rounded-xl border border-neutral-300 bg-white px-3 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-[var(--menuzi-brand)] dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
                       />
 
                       <button
                         type="button"
                         onClick={handleSearchZipCode}
-                        className="inline-flex h-11 shrink-0 items-center justify-center rounded-xl bg-neutral-950 px-4 text-sm font-semibold text-white transition hover:bg-neutral-800 dark:bg-orange-500 dark:hover:bg-orange-600"
+                        className="inline-flex h-11 shrink-0 items-center justify-center rounded-xl bg-neutral-950 px-4 text-sm font-semibold text-white transition hover:bg-neutral-800 dark:bg-[var(--menuzi-brand)] dark:hover:bg-[var(--menuzi-brand-hover)]"
                       >
                         Buscar
                       </button>
@@ -2196,7 +2366,7 @@ export default function PublicMenuPage() {
                         setDeliveryAddress(e.target.value);
                         resetDeliveryCalculation();
                       }}
-                      className="h-11 w-full rounded-xl border border-neutral-300 bg-white px-3 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
+                      className="h-11 w-full rounded-xl border border-neutral-300 bg-white px-3 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-[var(--menuzi-brand)] dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
                     />
                   </div>
 
@@ -2214,7 +2384,7 @@ export default function PublicMenuPage() {
                           setDeliveryNumber(e.target.value);
                           resetDeliveryCalculation();
                         }}
-                        className="h-11 w-full rounded-xl border border-neutral-300 bg-white px-3 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
+                        className="h-11 w-full rounded-xl border border-neutral-300 bg-white px-3 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-[var(--menuzi-brand)] dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
                       />
                     </div>
 
@@ -2231,7 +2401,7 @@ export default function PublicMenuPage() {
                           setDeliveryNeighborhood(e.target.value);
                           resetDeliveryCalculation();
                         }}
-                        className="h-11 w-full rounded-xl border border-neutral-300 bg-white px-3 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
+                        className="h-11 w-full rounded-xl border border-neutral-300 bg-white px-3 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-[var(--menuzi-brand)] dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
                       />
                     </div>
                   </div>
@@ -2249,7 +2419,7 @@ export default function PublicMenuPage() {
                         setDeliveryComplement(e.target.value);
                         resetDeliveryCalculation();
                       }}
-                      className="h-11 w-full rounded-xl border border-neutral-300 bg-white px-3 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
+                      className="h-11 w-full rounded-xl border border-neutral-300 bg-white px-3 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-[var(--menuzi-brand)] dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
                     />
                   </div>
 
@@ -2266,7 +2436,7 @@ export default function PublicMenuPage() {
                         setDeliveryReference(e.target.value);
                         resetDeliveryCalculation();
                       }}
-                      className="h-11 w-full rounded-xl border border-neutral-300 bg-white px-3 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
+                      className="h-11 w-full rounded-xl border border-neutral-300 bg-white px-3 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-[var(--menuzi-brand)] dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
                     />
                   </div>
 
@@ -2274,7 +2444,7 @@ export default function PublicMenuPage() {
                     type="button"
                     onClick={handleCalculateDelivery}
                     disabled={calculatingDelivery}
-                    className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-neutral-950 px-4 text-sm font-semibold text-white transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-orange-500 dark:hover:bg-orange-600"
+                    className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-neutral-950 px-4 text-sm font-semibold text-white transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-[var(--menuzi-brand)] dark:hover:bg-[var(--menuzi-brand-hover)]"
                   >
                     <Truck className="h-4 w-4" />
                     {calculatingDelivery
@@ -2328,6 +2498,98 @@ export default function PublicMenuPage() {
                 </div>
               )}
 
+              {orderType === "delivery" && (
+                <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-900">
+                  <div className="mb-3">
+                    <p className="text-sm font-semibold text-neutral-950 dark:text-neutral-50">
+                      Forma de pagamento
+                    </p>
+                    <p className="mt-1 text-xs leading-5 text-neutral-500 dark:text-neutral-400">
+                      Informe como o pedido será pago na entrega.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setRequestedPaymentMethod("pix")}
+                      className={`flex min-h-16 items-center gap-3 rounded-2xl border p-3 text-left transition ${
+                        requestedPaymentMethod === "pix"
+                          ? "border-[var(--menuzi-brand)] bg-[var(--menuzi-brand-soft)] text-[var(--menuzi-brand-text)] dark:border-[var(--menuzi-brand-border)] dark:bg-[var(--menuzi-brand-soft)] dark:text-[var(--menuzi-brand-text)]"
+                          : "border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                      }`}
+                    >
+                      <QrCode className="h-5 w-5 shrink-0" />
+                      <span className="text-sm font-semibold">Pix</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setRequestedPaymentMethod("credit_card")}
+                      className={`flex min-h-16 items-center gap-3 rounded-2xl border p-3 text-left transition ${
+                        requestedPaymentMethod === "credit_card"
+                          ? "border-[var(--menuzi-brand)] bg-[var(--menuzi-brand-soft)] text-[var(--menuzi-brand-text)] dark:border-[var(--menuzi-brand-border)] dark:bg-[var(--menuzi-brand-soft)] dark:text-[var(--menuzi-brand-text)]"
+                          : "border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                      }`}
+                    >
+                      <CreditCard className="h-5 w-5 shrink-0" />
+                      <span className="text-sm font-semibold">
+                        Crédito
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setRequestedPaymentMethod("debit_card")}
+                      className={`flex min-h-16 items-center gap-3 rounded-2xl border p-3 text-left transition ${
+                        requestedPaymentMethod === "debit_card"
+                          ? "border-[var(--menuzi-brand)] bg-[var(--menuzi-brand-soft)] text-[var(--menuzi-brand-text)] dark:border-[var(--menuzi-brand-border)] dark:bg-[var(--menuzi-brand-soft)] dark:text-[var(--menuzi-brand-text)]"
+                          : "border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                      }`}
+                    >
+                      <CreditCard className="h-5 w-5 shrink-0" />
+                      <span className="text-sm font-semibold">Débito</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setRequestedPaymentMethod("money")}
+                      className={`flex min-h-16 items-center gap-3 rounded-2xl border p-3 text-left transition ${
+                        requestedPaymentMethod === "money"
+                          ? "border-[var(--menuzi-brand)] bg-[var(--menuzi-brand-soft)] text-[var(--menuzi-brand-text)] dark:border-[var(--menuzi-brand-border)] dark:bg-[var(--menuzi-brand-soft)] dark:text-[var(--menuzi-brand-text)]"
+                          : "border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                      }`}
+                    >
+                      <Banknote className="h-5 w-5 shrink-0" />
+                      <span className="text-sm font-semibold">Dinheiro</span>
+                    </button>
+                  </div>
+
+                  {requestedPaymentMethod === "money" && (
+                    <div className="mt-4">
+                      <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                        Troco para quanto?
+                      </label>
+
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="Ex: 100,00"
+                        value={cashChangeFor}
+                        onChange={(e) => setCashChangeFor(e.target.value)}
+                        className="h-11 w-full rounded-xl border border-neutral-300 bg-white px-3 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-[var(--menuzi-brand)] dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
+                      />
+
+                      <p className="mt-2 text-xs leading-5 text-neutral-500 dark:text-neutral-400">
+                        Informe o valor que o cliente vai pagar para o motoboy
+                        saber quanto troco levar. Se não precisar de troco,
+                        informe o valor exato do pedido.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div>
                 <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
                   Observação do pedido
@@ -2342,7 +2604,7 @@ export default function PublicMenuPage() {
                   value={orderNotes}
                   onChange={(e) => setOrderNotes(e.target.value)}
                   rows={3}
-                  className="w-full resize-none rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
+                  className="w-full resize-none rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-[var(--menuzi-brand)] dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
                 />
               </div>
 
@@ -2372,13 +2634,39 @@ export default function PublicMenuPage() {
                     </div>
                   )}
 
+                  {orderType === "delivery" && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm text-neutral-500 dark:text-neutral-400">
+                        Pagamento
+                      </span>
+
+                      <span className="text-sm font-semibold text-neutral-950 dark:text-neutral-50">
+                        {getRequestedPaymentMethodLabel(requestedPaymentMethod)}
+                      </span>
+                    </div>
+                  )}
+
+                  {orderType === "delivery" &&
+                    requestedPaymentMethod === "money" &&
+                    cashChangeFor && (
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm text-neutral-500 dark:text-neutral-400">
+                          Troco para
+                        </span>
+
+                        <span className="text-sm font-semibold text-neutral-950 dark:text-neutral-50">
+                          {formatMoney(parseMoneyInput(cashChangeFor) || 0)}
+                        </span>
+                      </div>
+                    )}
+
                   <div className="border-t border-neutral-200 pt-2 dark:border-neutral-800">
                     <div className="flex items-center justify-between">
                       <span className="text-sm text-neutral-500 dark:text-neutral-400">
                         Total
                       </span>
 
-                      <span className="text-xl font-semibold text-orange-600 dark:text-orange-400">
+                      <span className="text-xl font-semibold text-[var(--menuzi-brand-text)] dark:text-[var(--menuzi-brand-text)]">
                         {formatMoney(checkoutTotal)}
                       </span>
                     </div>
@@ -2399,7 +2687,7 @@ export default function PublicMenuPage() {
                   pickupMinimumMissing ||
                   (orderType === "delivery" && !deliveryCalculated)
                 }
-                className="inline-flex h-12 w-full items-center justify-center rounded-2xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-60"
+                className="inline-flex h-12 w-full items-center justify-center rounded-2xl bg-[var(--menuzi-brand)] px-4 text-sm font-semibold text-white transition hover:bg-[var(--menuzi-brand-hover)] disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {submittingOrder ? "Enviando pedido..." : "Confirmar pedido"}
               </button>
@@ -2418,7 +2706,7 @@ export default function PublicMenuPage() {
           <div className="absolute inset-x-4 top-24 mx-auto max-w-md rounded-[2rem] bg-white p-5 shadow-2xl dark:bg-neutral-950">
             <div className="flex items-start justify-between gap-4">
               <div className="flex items-start gap-3">
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-orange-500">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-[var(--menuzi-brand)]">
                   {company.logo_url ? (
                     <img
                       src={company.logo_url}
@@ -2449,12 +2737,12 @@ export default function PublicMenuPage() {
 
             <div className="mt-5 space-y-3">
               {company.public_message && (
-                <div className="rounded-2xl border border-orange-200 bg-orange-50 p-4 dark:border-orange-500/20 dark:bg-orange-500/10">
-                  <p className="text-xs text-orange-700 dark:text-orange-400">
+                <div className="rounded-2xl border border-[var(--menuzi-brand-border)] bg-[var(--menuzi-brand-soft)] p-4 dark:border-[var(--menuzi-brand-border)] dark:bg-[var(--menuzi-brand-soft)]">
+                  <p className="text-xs text-[var(--menuzi-brand-text)] dark:text-[var(--menuzi-brand-text)]">
                     Mensagem
                   </p>
 
-                  <p className="mt-1 text-sm font-medium text-orange-700 dark:text-orange-300">
+                  <p className="mt-1 text-sm font-medium text-[var(--menuzi-brand-text)] dark:text-[var(--menuzi-brand-text)]">
                     {company.public_message}
                   </p>
                 </div>
@@ -2706,7 +2994,7 @@ function OrderHistoryModal({
         <div className="flex items-start justify-between gap-4 border-b border-neutral-200 p-5 dark:border-neutral-800">
           <div>
             <div className="flex items-center gap-2">
-              <ReceiptText className="h-5 w-5 text-orange-500" />
+              <ReceiptText className="h-5 w-5 text-[var(--menuzi-brand-text)]" />
               <h3 className="text-lg font-semibold text-neutral-950 dark:text-neutral-50">
                 Histórico de pedidos
               </h3>
@@ -2739,7 +3027,7 @@ function OrderHistoryModal({
                   Nome usado no pedido
                 </label>
 
-                <div className="flex h-11 items-center gap-2 rounded-xl border border-neutral-300 bg-white px-3 transition focus-within:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950">
+                <div className="flex h-11 items-center gap-2 rounded-xl border border-neutral-300 bg-white px-3 transition focus-within:border-[var(--menuzi-brand)] dark:border-neutral-700 dark:bg-neutral-950">
                   <User className="h-4 w-4 shrink-0 text-neutral-400" />
 
                   <input
@@ -2757,7 +3045,7 @@ function OrderHistoryModal({
                   Telefone / WhatsApp
                 </label>
 
-                <div className="flex h-11 items-center gap-2 rounded-xl border border-neutral-300 bg-white px-3 transition focus-within:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950">
+                <div className="flex h-11 items-center gap-2 rounded-xl border border-neutral-300 bg-white px-3 transition focus-within:border-[var(--menuzi-brand)] dark:border-neutral-700 dark:bg-neutral-950">
                   <Phone className="h-4 w-4 shrink-0 text-neutral-400" />
 
                   <input
@@ -2783,7 +3071,7 @@ function OrderHistoryModal({
             <button
               type="submit"
               disabled={loading}
-              className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-60"
+              className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--menuzi-brand)] px-4 text-sm font-semibold text-white transition hover:bg-[var(--menuzi-brand-hover)] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {loading ? (
                 <>
@@ -2838,7 +3126,7 @@ function OrderHistoryModal({
                       <summary className="flex cursor-pointer list-none items-start justify-between gap-4 p-4">
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="rounded-full bg-orange-50 px-3 py-1 text-xs font-bold text-orange-600 dark:bg-orange-500/10 dark:text-orange-400">
+                            <span className="rounded-full bg-[var(--menuzi-brand-soft)] px-3 py-1 text-xs font-bold text-[var(--menuzi-brand-text)] dark:bg-[var(--menuzi-brand-soft)] dark:text-[var(--menuzi-brand-text)]">
                               Pedido #{order.orderNumber || "-"}
                             </span>
 
@@ -2863,7 +3151,7 @@ function OrderHistoryModal({
                         </div>
 
                         <div className="shrink-0 text-right">
-                          <p className="font-semibold text-orange-600 dark:text-orange-400">
+                          <p className="font-semibold text-[var(--menuzi-brand-text)] dark:text-[var(--menuzi-brand-text)]">
                             {getOrderHistoryMoney(order.total)}
                           </p>
 
@@ -2964,6 +3252,7 @@ function FeaturedProductCard({
   formatMoney,
   disabled,
   hasOptions,
+  brandColor,
 }: {
   product: Product;
   index: number;
@@ -2971,6 +3260,7 @@ function FeaturedProductCard({
   formatMoney: (value: number | null | undefined) => string;
   disabled?: boolean;
   hasOptions?: boolean;
+  brandColor: string;
 }) {
   return (
     <button
@@ -2987,7 +3277,10 @@ function FeaturedProductCard({
             className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
           />
         ) : (
-          <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_30%_20%,rgba(249,115,22,0.35),transparent_35%),linear-gradient(135deg,#171717,#404040)]">
+          <div
+                    className="flex h-full w-full items-center justify-center"
+                    style={getProductImageFallbackStyle(brandColor)}
+                  >
             <ShoppingBag className="h-8 w-8 text-white/70" />
           </div>
         )}
@@ -3031,6 +3324,7 @@ function ProductCard({
   getCategoryName,
   disabled,
   hasOptions,
+  brandColor,
 }: {
   product: Product;
   onAdd: () => void;
@@ -3038,6 +3332,7 @@ function ProductCard({
   getCategoryName: (product: Product) => string;
   disabled?: boolean;
   hasOptions?: boolean;
+  brandColor: string;
 }) {
   return (
     <button
@@ -3071,7 +3366,7 @@ function ProductCard({
           )}
 
           <div className="flex items-center gap-2">
-            <p className="text-base font-semibold text-neutral-950 dark:text-neutral-50">
+            <p className="text-base font-semibold text-[var(--menuzi-brand-text)] dark:text-[var(--menuzi-brand-text)]">
               {formatMoney(product.price)}
             </p>
 
@@ -3092,12 +3387,15 @@ function ProductCard({
             className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
           />
         ) : (
-          <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_30%_20%,rgba(249,115,22,0.35),transparent_35%),linear-gradient(135deg,#171717,#404040)]">
+          <div
+                    className="flex h-full w-full items-center justify-center"
+                    style={getProductImageFallbackStyle(brandColor)}
+                  >
             <ShoppingBag className="h-8 w-8 text-white/70" />
           </div>
         )}
 
-        <span className="absolute bottom-2 right-2 flex h-8 w-8 items-center justify-center rounded-full bg-white text-neutral-950 shadow-lg transition group-hover:bg-orange-500 group-hover:text-white dark:bg-neutral-950 dark:text-neutral-50">
+        <span className="absolute bottom-2 right-2 flex h-8 w-8 items-center justify-center rounded-full bg-white text-neutral-950 shadow-lg transition group-hover:bg-[var(--menuzi-brand-hover)] group-hover:text-white dark:bg-neutral-950 dark:text-neutral-50">
           <Plus className="h-4 w-4" />
         </span>
       </div>
