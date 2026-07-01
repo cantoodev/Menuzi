@@ -446,20 +446,20 @@ export default function DeliveryPage() {
   ];
 
   return (
-    <div>
+    <div className="min-w-0 space-y-6 overflow-x-hidden">
       <PageHeader
         title="Delivery"
         description="Configure faixas de entrega por raio, taxa de frete, pedido mínimo e tempo estimado."
       />
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid min-w-0 gap-4 sm:grid-cols-2 2xl:grid-cols-4">
         {stats.map((stat) => {
           const Icon = stat.icon;
 
           return (
             <div
               key={stat.title}
-              className="rounded-2xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900"
+              className="min-w-0 rounded-2xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900"
             >
               <div className="flex items-start justify-between gap-4">
                 <div>
@@ -527,8 +527,8 @@ export default function DeliveryPage() {
         </div>
       )}
 
-      <div className="mt-6 grid gap-6 xl:grid-cols-[1fr_400px]">
-        <div className="space-y-6">
+      <div className="mt-6 grid min-w-0 gap-6 2xl:grid-cols-[minmax(0,1fr)_minmax(320px,400px)]">
+        <div className="min-w-0 space-y-6">
           <ContentCard
             title="Nova faixa de entrega"
             description="Defina uma faixa de distância, taxa de entrega, pedido mínimo e tempo estimado."
@@ -544,7 +544,7 @@ export default function DeliveryPage() {
                   placeholder="Ex: Próximo, Médio, Longe"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
+                  className="h-11 w-full min-w-0 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
                   required
                 />
               </div>
@@ -560,7 +560,7 @@ export default function DeliveryPage() {
                     placeholder="Ex: 0"
                     value={minDistanceKm}
                     onChange={(e) => setMinDistanceKm(e.target.value)}
-                    className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
+                    className="h-11 w-full min-w-0 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
                     required
                   />
                 </div>
@@ -575,7 +575,7 @@ export default function DeliveryPage() {
                     placeholder="Ex: 2"
                     value={maxDistanceKm}
                     onChange={(e) => setMaxDistanceKm(e.target.value)}
-                    className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
+                    className="h-11 w-full min-w-0 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
                     required
                   />
                 </div>
@@ -592,7 +592,7 @@ export default function DeliveryPage() {
                     placeholder="Ex: 5,00"
                     value={deliveryFee}
                     onChange={(e) => setDeliveryFee(e.target.value)}
-                    className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
+                    className="h-11 w-full min-w-0 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
                     required
                   />
                 </div>
@@ -607,7 +607,7 @@ export default function DeliveryPage() {
                     placeholder="Ex: 20,00"
                     value={minimumOrder}
                     onChange={(e) => setMinimumOrder(e.target.value)}
-                    className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
+                    className="h-11 w-full min-w-0 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
                   />
                 </div>
               </div>
@@ -622,13 +622,13 @@ export default function DeliveryPage() {
                   placeholder="Ex: 30 a 45 min"
                   value={estimatedTime}
                   onChange={(e) => setEstimatedTime(e.target.value)}
-                  className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
+                  className="h-11 w-full min-w-0 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
                 />
               </div>
 
               <button
                 type="submit"
-                className="inline-flex h-10 items-center gap-2 rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600"
+                className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600 sm:w-auto"
               >
                 <Plus className="h-4 w-4" />
                 Cadastrar faixa
@@ -647,8 +647,8 @@ export default function DeliveryPage() {
                 description="Cadastre faixas de entrega para definir taxas por distância."
               />
             ) : (
-              <div className="overflow-hidden rounded-2xl border border-neutral-200 dark:border-neutral-800">
-                <div className="hidden grid-cols-[1.2fr_130px_120px_120px_120px_70px] gap-4 border-b border-neutral-200 bg-neutral-50 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400 md:grid">
+              <div className="min-w-0 overflow-hidden rounded-2xl border border-neutral-200 dark:border-neutral-800">
+                <div className="hidden grid-cols-[minmax(0,1.2fr)_minmax(96px,130px)_minmax(80px,120px)_minmax(80px,120px)_minmax(80px,120px)_56px] gap-4 border-b border-neutral-200 bg-neutral-50 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400 lg:grid">
                   <span>Faixa</span>
                   <span>Distância</span>
                   <span className="text-right">Taxa</span>
@@ -661,10 +661,10 @@ export default function DeliveryPage() {
                   {rules.map((rule) => (
                     <div
                       key={rule.id}
-                      className="grid gap-4 p-4 md:grid-cols-[1.2fr_130px_120px_120px_120px_70px] md:items-center"
+                      className="grid min-w-0 gap-4 p-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.2fr)_minmax(96px,130px)_minmax(80px,120px)_minmax(80px,120px)_minmax(80px,120px)_56px] lg:items-center"
                     >
-                      <div>
-                        <p className="font-semibold text-neutral-950 dark:text-neutral-50">
+                      <div className="min-w-0 sm:col-span-2 lg:col-span-1">
+                        <p className="truncate font-semibold text-neutral-950 dark:text-neutral-50">
                           {rule.name}
                         </p>
 
@@ -674,7 +674,7 @@ export default function DeliveryPage() {
                       </div>
 
                       <div>
-                        <p className="text-xs font-medium uppercase tracking-wide text-neutral-400 md:hidden">
+                        <p className="text-xs font-medium uppercase tracking-wide text-neutral-400 lg:hidden">
                           Distância
                         </p>
 
@@ -687,7 +687,7 @@ export default function DeliveryPage() {
                       </div>
 
                       <div className="md:text-right">
-                        <p className="text-xs font-medium uppercase tracking-wide text-neutral-400 md:hidden">
+                        <p className="text-xs font-medium uppercase tracking-wide text-neutral-400 lg:hidden">
                           Taxa
                         </p>
 
@@ -697,7 +697,7 @@ export default function DeliveryPage() {
                       </div>
 
                       <div className="md:text-right">
-                        <p className="text-xs font-medium uppercase tracking-wide text-neutral-400 md:hidden">
+                        <p className="text-xs font-medium uppercase tracking-wide text-neutral-400 lg:hidden">
                           Pedido mínimo
                         </p>
 
@@ -707,7 +707,7 @@ export default function DeliveryPage() {
                       </div>
 
                       <div>
-                        <p className="text-xs font-medium uppercase tracking-wide text-neutral-400 md:hidden">
+                        <p className="text-xs font-medium uppercase tracking-wide text-neutral-400 lg:hidden">
                           Tempo
                         </p>
 
@@ -734,7 +734,7 @@ export default function DeliveryPage() {
           </ContentCard>
         </div>
 
-        <div className="space-y-6 xl:sticky xl:top-24 xl:self-start">
+        <div className="min-w-0 space-y-6 2xl:sticky 2xl:top-24 2xl:self-start">
           <ContentCard
             title="Simular frete"
             description="Digite uma distância em km para testar qual faixa será aplicada."
@@ -745,16 +745,16 @@ export default function DeliveryPage() {
                   Distância do cliente
                 </label>
 
-                <div className="flex items-center gap-2">
+                <div className="flex min-w-0 items-center gap-2">
                   <input
                     type="text"
                     placeholder="Ex: 3,5"
                     value={simulationDistance}
                     onChange={(e) => setSimulationDistance(e.target.value)}
-                    className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
+                    className="h-11 w-full min-w-0 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50 dark:placeholder:text-neutral-500"
                   />
 
-                  <span className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm font-medium text-neutral-500 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400">
+                  <span className="shrink-0 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm font-medium text-neutral-500 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400">
                     km
                   </span>
                 </div>
@@ -776,7 +776,7 @@ export default function DeliveryPage() {
                         Aguardando distância
                       </p>
 
-                      <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
+                      <p className="mt-1 break-words text-sm text-neutral-500 dark:text-neutral-400">
                         Informe uma distância para visualizar taxa, pedido
                         mínimo e tempo estimado.
                       </p>
@@ -901,12 +901,12 @@ export default function DeliveryPage() {
                   <MapPin className="h-5 w-5 text-orange-500" />
                 </div>
 
-                <div>
+                <div className="min-w-0">
                   <p className="text-sm font-semibold text-neutral-950 dark:text-neutral-50">
                     Estabelecimento
                   </p>
 
-                  <p className="mt-1 text-sm leading-6 text-neutral-500 dark:text-neutral-400">
+                  <p className="mt-1 break-words text-sm leading-6 text-neutral-500 dark:text-neutral-400">
                     {getFullAddress()}
                   </p>
                 </div>
@@ -915,12 +915,12 @@ export default function DeliveryPage() {
 
             <div className="mt-4 rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div>
+                <div className="min-w-0">
                   <p className="text-sm font-semibold text-neutral-950 dark:text-neutral-50">
                     Coordenadas da loja
                   </p>
 
-                  <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
+                  <p className="mt-1 break-words text-sm text-neutral-500 dark:text-neutral-400">
                     {hasCoordinatesConfigured
                       ? `Latitude: ${company?.latitude} • Longitude: ${company?.longitude}`
                       : "Ainda não configuradas."}
@@ -931,7 +931,7 @@ export default function DeliveryPage() {
                   type="button"
                   onClick={handleUpdateCompanyCoordinates}
                   disabled={updatingCoordinates || !hasAddressConfigured}
-                  className="inline-flex h-10 items-center justify-center rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="inline-flex h-10 w-full shrink-0 items-center justify-center rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
                 >
                   {updatingCoordinates
                     ? "Atualizando..."

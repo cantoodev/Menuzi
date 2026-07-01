@@ -138,16 +138,18 @@ export default function CadastroPage() {
   return (
     <AuthShell
       title="Crie sua conta"
-      description="Comece seu teste grátis e configure sua loja em poucos passos pelo onboarding do Menuzi."
-      sideTitle="Organize seu restaurante em poucos minutos."
-      sideDescription="Crie sua conta, configure sua operação inicial e entre no painel com loja, mesas e cardápio prontos para começar."
+      description="Comece seu teste grátis e configure sua loja em poucos passos."
+      sideTitle="Menuzi para restaurantes"
+      sideDescription="Configure sua operação, cardápio, pedidos, mesas, caixa e WhatsApp em um único painel."
       footerText="Já possui uma conta?"
       footerLinkText="Entrar"
       footerLinkHref="/login"
+      visualSrc="/auth/register-visual.png"
+      visualAlt="Prévia visual do cadastro no Menuzi"
     >
       <form onSubmit={handleRegister} className="space-y-4">
         <div>
-          <label className="mb-2 block text-sm font-medium text-neutral-700">
+          <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
             Seu nome
           </label>
 
@@ -156,12 +158,12 @@ export default function CadastroPage() {
             placeholder="Ex: Lucas Henrique"
             value={ownerName}
             onChange={(e) => setOwnerName(e.target.value)}
-            className="h-12 w-full rounded-2xl border border-neutral-200 bg-white px-4 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 focus:ring-4 focus:ring-orange-500/10"
+            className="h-12 w-full rounded-2xl border border-neutral-200 bg-white px-4 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 focus:ring-4 focus:ring-orange-500/10 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-50 dark:placeholder:text-neutral-500"
           />
         </div>
 
         <div>
-          <label className="mb-2 block text-sm font-medium text-neutral-700">
+          <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
             E-mail
           </label>
 
@@ -170,28 +172,28 @@ export default function CadastroPage() {
             placeholder="Digite seu e-mail"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            className="h-12 w-full rounded-2xl border border-neutral-200 bg-white px-4 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 focus:ring-4 focus:ring-orange-500/10"
+            className="h-12 w-full rounded-2xl border border-neutral-200 bg-white px-4 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-orange-500 focus:ring-4 focus:ring-orange-500/10 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-50 dark:placeholder:text-neutral-500"
           />
         </div>
 
         <div>
-          <label className="mb-2 block text-sm font-medium text-neutral-700">
+          <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
             Senha
           </label>
 
-          <div className="flex h-12 items-center rounded-2xl border border-neutral-200 bg-white px-4 transition focus-within:border-orange-500 focus-within:ring-4 focus-within:ring-orange-500/10">
+          <div className="flex h-12 items-center rounded-2xl border border-neutral-200 bg-white px-4 transition focus-within:border-orange-500 focus-within:ring-4 focus-within:ring-orange-500/10 dark:border-neutral-800 dark:bg-neutral-900">
             <input
               type={showPassword ? "text" : "password"}
               placeholder="Mínimo de 6 caracteres"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full bg-transparent text-sm text-neutral-950 outline-none placeholder:text-neutral-400"
+              className="w-full bg-transparent text-sm text-neutral-950 outline-none placeholder:text-neutral-400 dark:text-neutral-50 dark:placeholder:text-neutral-500"
             />
 
             <button
               type="button"
               onClick={() => setShowPassword(!showPassword)}
-              className="text-neutral-400 transition hover:text-neutral-700"
+              className="text-neutral-400 transition hover:text-neutral-700 dark:hover:text-neutral-200"
               aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}
             >
               {showPassword ? (
@@ -202,17 +204,17 @@ export default function CadastroPage() {
             </button>
           </div>
 
-          <p className="mt-2 text-xs text-neutral-500">
+          <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">
             Use pelo menos 6 caracteres.
           </p>
         </div>
 
-        <div className="rounded-2xl border border-orange-200 bg-orange-50 px-4 py-3">
-          <p className="text-sm font-medium text-orange-700">
+        <div className="rounded-2xl border border-orange-200 bg-orange-50 px-4 py-3 dark:border-orange-500/20 dark:bg-orange-500/10">
+          <p className="text-sm font-medium text-orange-700 dark:text-orange-400">
             Teste grátis por 10 dias
           </p>
 
-          <p className="mt-1 text-xs leading-5 text-orange-700/80">
+          <p className="mt-1 text-xs leading-5 text-orange-700/80 dark:text-orange-300">
             Depois do cadastro, você será guiado para configurar sua loja em
             poucos passos.
           </p>

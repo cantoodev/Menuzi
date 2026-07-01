@@ -2902,6 +2902,210 @@ function getOrderHistoryTypeLabel(orderType: string | null | undefined) {
   return labels[orderType] || orderType;
 }
 
+
+type OrderHistoryTimelineStep = {
+  label: string;
+  completed: boolean;
+  current: boolean;
+};
+
+function isPublicHistoryOrderCanceled(order: PublicOrderHistoryOrder) {
+  return (
+    order.status === "canceled" ||
+    order.status === "refused" ||
+    order.paymentStatus === "canceled" ||
+    order.paymentStatus === "refunded" ||
+    order.kitchenStatus === "canceled"
+  );
+}
+
+function isStatusIn(value: string | null | undefined, statuses: string[]) {
+  return Boolean(value && statuses.includes(value));
+}
+
+function getOrderHistoryTimelineSteps(
+  order: PublicOrderHistoryOrder,
+): OrderHistoryTimelineStep[] {
+  if (isPublicHistoryOrderCanceled(order)) {
+    return [];
+  }
+
+  const isDelivery = order.orderType === "delivery";
+
+  const confirmed =
+    isStatusIn(order.status, [
+      "accepted",
+      "confirmed",
+      "preparing",
+      "ready",
+      "out_for_delivery",
+      "delivered",
+      "finished",
+      "closed",
+    ]) ||
+    isStatusIn(order.kitchenStatus, [
+      "pending",
+      "preparing",
+      "ready",
+      "delivered",
+    ]);
+
+  const paymentApproved =
+    order.paymentStatus === "paid" ||
+    isStatusIn(order.status, ["delivered", "finished", "closed"]);
+
+  const prepared =
+    isStatusIn(order.kitchenStatus, ["preparing", "ready", "delivered"]) ||
+    isStatusIn(order.status, [
+      "preparing",
+      "ready",
+      "out_for_delivery",
+      "delivered",
+      "finished",
+      "closed",
+    ]);
+
+  const dispatched = isDelivery
+    ? isStatusIn(order.status, ["out_for_delivery", "delivered", "finished", "closed"])
+    : isStatusIn(order.kitchenStatus, ["ready", "delivered"]) ||
+      isStatusIn(order.status, ["ready", "delivered", "finished", "closed"]);
+
+  const finished =
+    isStatusIn(order.status, ["delivered", "finished", "closed"]) ||
+    order.kitchenStatus === "delivered";
+
+  const baseSteps = [
+    {
+      label: "Pedido confirmado",
+      completed: confirmed,
+    },
+    {
+      label: "Pagamento aprovado",
+      completed: paymentApproved,
+    },
+    {
+      label: "Pedido preparado",
+      completed: prepared,
+    },
+    {
+      label: isDelivery ? "Enviando pedido" : "Pedido pronto",
+      completed: dispatched,
+    },
+    {
+      label: isDelivery ? "Entregar pedido" : "Finalizar pedido",
+      completed: finished,
+    },
+  ];
+
+  const currentIndex = Math.max(
+    0,
+    baseSteps.findIndex((step) => !step.completed),
+  );
+
+  return baseSteps.map((step, index) => ({
+    ...step,
+    current:
+      baseSteps.every((currentStep) => currentStep.completed) &&
+      index === baseSteps.length - 1
+        ? true
+        : index === currentIndex,
+  }));
+}
+
+function OrderHistoryStatusTimeline({
+  order,
+}: {
+  order: PublicOrderHistoryOrder;
+}) {
+  if (isPublicHistoryOrderCanceled(order)) {
+    return (
+      <div className="mt-4 border border-red-200 bg-white px-5 py-5 dark:border-red-500/20 dark:bg-neutral-950">
+        <p className="text-xs font-bold uppercase tracking-[0.34em] text-neutral-800 dark:text-neutral-100">
+          Status do pedido
+        </p>
+
+        <div className="mt-5 flex items-start gap-2 text-sm text-red-700 dark:text-red-300">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+
+          <div>
+            <p className="font-semibold">
+              {getOrderHistoryStatusLabel(order.status)}
+            </p>
+
+            <p className="mt-1 text-xs leading-5">
+              Entre em contato com o estabelecimento caso precise de mais
+              informações sobre este pedido.
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const steps = getOrderHistoryTimelineSteps(order);
+
+  return (
+    <div className="mt-4 border border-neutral-200 bg-white px-5 py-6 dark:border-neutral-800 dark:bg-neutral-950">
+      <p className="text-xs font-bold uppercase tracking-[0.34em] text-neutral-800 dark:text-neutral-100">
+        Status do pedido
+      </p>
+
+      <div className="mt-9 overflow-x-auto pb-2">
+        <div className="flex min-w-[820px] items-start px-2">
+          {steps.map((step, index) => {
+            const isLast = index === steps.length - 1;
+            const isActive = step.completed || step.current;
+            const nextStep = steps[index + 1];
+            const nextIsActive = Boolean(nextStep?.completed || nextStep?.current);
+
+            return (
+              <div
+                key={`${order.id}-status-timeline-page-${step.label}`}
+                className="flex min-w-0 flex-1 items-start"
+              >
+                <div className="flex w-[122px] shrink-0 flex-col items-center text-center">
+                  <span
+                    className={`relative flex h-5 w-5 items-center justify-center rounded-full ${
+                      isActive
+                        ? "bg-[var(--menuzi-brand)]"
+                        : "bg-neutral-300 dark:bg-neutral-700"
+                    }`}
+                  >
+                    {step.current && (
+                      <span className="absolute -inset-[5px] rounded-full border-2 border-[var(--menuzi-brand)]" />
+                    )}
+                  </span>
+
+                  <span
+                    className={`mt-7 block max-w-[112px] text-sm font-medium leading-5 ${
+                      isActive
+                        ? "text-neutral-800 dark:text-neutral-100"
+                        : "text-neutral-300 dark:text-neutral-600"
+                    }`}
+                  >
+                    {step.label}
+                  </span>
+                </div>
+
+                {!isLast && (
+                  <div
+                    className={`mt-2.5 h-px flex-1 ${
+                      nextIsActive
+                        ? "bg-[var(--menuzi-brand)]"
+                        : "bg-neutral-200 dark:bg-neutral-800"
+                    }`}
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+
 function getDigitsOnly(value: string) {
   return value.replace(/\D/g, "");
 }
@@ -3160,7 +3364,9 @@ function OrderHistoryModal({
                       </summary>
 
                       <div className="border-t border-neutral-100 p-4 dark:border-neutral-800">
-                        <div className="space-y-3">
+                        <OrderHistoryStatusTimeline order={order} />
+
+                        <div className="mt-4 space-y-3">
                           {order.items.map((item) => (
                             <div
                               key={item.id}

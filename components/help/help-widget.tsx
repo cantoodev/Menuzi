@@ -16,7 +16,7 @@ import { helpTutorials, type HelpTutorial } from "@/lib/help-tutorials";
 
 const defaultThemeIds = [
   "first-settings",
-  "create-product",
+  "cardapio-products",
   "accept-order",
   "use-pdv",
   "use-kds",
@@ -28,35 +28,35 @@ const contextualThemesByRoute: {
 }[] = [
   {
     startsWith: "/configuracoes",
-    tutorialIds: ["first-settings", "configure-delivery", "print-vias"],
+    tutorialIds: ["first-settings", "visual-settings", "configure-delivery"],
   },
   {
     startsWith: "/cardapio",
-    tutorialIds: ["create-product", "create-category", "use-pdv"],
-  },
-  {
-    startsWith: "/cardapio",
-    tutorialIds: ["create-category", "create-product", "first-settings"],
+    tutorialIds: [
+      "cardapio-products",
+      "cardapio-categories",
+      "cardapio-options",
+    ],
   },
   {
     startsWith: "/pedidos",
-    tutorialIds: ["accept-order", "print-vias", "open-cash"],
+    tutorialIds: ["accept-order", "order-status", "print-vias"],
   },
   {
     startsWith: "/cozinha",
-    tutorialIds: ["use-kds", "print-vias", "accept-order"],
+    tutorialIds: ["use-kds", "print-vias", "cardapio-products"],
   },
   {
     startsWith: "/financeiro",
-    tutorialIds: ["open-cash", "use-pdv", "accept-order"],
+    tutorialIds: ["open-cash", "use-pdv", "reports"],
   },
   {
     startsWith: "/vendas",
-    tutorialIds: ["use-pdv", "open-cash", "create-product"],
+    tutorialIds: ["use-pdv", "open-cash", "cardapio-options"],
   },
   {
     startsWith: "/garcom",
-    tutorialIds: ["waiter-mobile", "tables", "create-product"],
+    tutorialIds: ["waiter-mobile", "tables", "cardapio-options"],
   },
   {
     startsWith: "/mesas",
@@ -64,7 +64,15 @@ const contextualThemesByRoute: {
   },
   {
     startsWith: "/delivery",
-    tutorialIds: ["configure-delivery", "first-settings", "accept-order"],
+    tutorialIds: ["configure-delivery", "accept-order", "order-status"],
+  },
+  {
+    startsWith: "/estoque",
+    tutorialIds: ["stock", "cardapio-products", "reports"],
+  },
+  {
+    startsWith: "/relatorios",
+    tutorialIds: ["reports", "open-cash", "use-pdv"],
   },
 ];
 
@@ -129,24 +137,40 @@ function findTutorialByText(value: string) {
 }
 
 function getInitialMessage(pathname: string) {
+  if (pathname.startsWith("/cardapio")) {
+    return "Você está em Cardápio. Aqui você gerencia categorias, produtos, imagens, acréscimos, observações rápidas e envio ao KDS.";
+  }
+
   if (pathname.startsWith("/pedidos")) {
-    return "Você está em Pedidos. Escolha um tema abaixo para ver o passo a passo.";
+    return "Você está em Pedidos. Escolha um tema para aceitar pedidos, mudar status, imprimir vias ou acompanhar pagamentos.";
   }
 
   if (pathname.startsWith("/cozinha")) {
-    return "Você está no KDS. Posso te ajudar com preparo, vias e avanço de pedidos.";
+    return "Você está no KDS. Posso te ajudar com preparo, via da cozinha e avanço dos pedidos.";
   }
 
   if (pathname.startsWith("/vendas")) {
-    return "Você está no PDV. Posso te ajudar com venda, pagamento e caixa.";
+    return "Você está no PDV. Posso te ajudar com venda rápida, opções do produto, pagamento e caixa.";
   }
 
   if (pathname.startsWith("/garcom")) {
-    return "Você está no Garçom Mobile. Posso te ajudar a lançar itens na mesa.";
+    return "Você está no Garçom Mobile. Posso te ajudar a abrir comanda, lançar itens e enviar para a cozinha.";
+  }
+
+  if (pathname.startsWith("/mesas")) {
+    return "Você está em Mesas. Posso te ajudar com comandas, itens, divisão e fechamento.";
+  }
+
+  if (pathname.startsWith("/estoque")) {
+    return "Você está em Estoque. Posso te ajudar com insumos, ficha técnica e baixa automática.";
+  }
+
+  if (pathname.startsWith("/financeiro")) {
+    return "Você está no Financeiro. Posso te ajudar a abrir caixa, registrar sangria/reforço e fechar o expediente.";
   }
 
   if (pathname.startsWith("/configuracoes")) {
-    return "Você está em Configurações. Posso te ajudar a configurar loja, visual e operação.";
+    return "Você está em Configurações. Posso te ajudar com dados da loja, visual, recibo, delivery e operação.";
   }
 
   return "Escolha um tema abaixo ou digite sua dúvida.";
@@ -233,7 +257,7 @@ export function HelpWidget() {
   const [notFoundMessage, setNotFoundMessage] = useState("");
 
   const themeSuggestions = useMemo(() => {
-    return getThemeSuggestions(pathname).slice(0, 7);
+    return getThemeSuggestions(pathname).slice(0, 8);
   }, [pathname]);
 
   const initialMessage = useMemo(() => {
@@ -265,7 +289,7 @@ export function HelpWidget() {
 
     if (message.trim()) {
       setNotFoundMessage(
-        "Não encontrei esse tutorial ainda. Escolha um dos temas abaixo ou tente buscar por produto, pedido, caixa, KDS, delivery ou mesa.",
+        "Não encontrei esse tutorial ainda. Escolha um dos temas abaixo ou tente buscar por cardápio, produto, categoria, pedido, caixa, KDS, delivery, garçom, mesa, estoque ou WhatsApp.",
       );
       setMessage("");
     }

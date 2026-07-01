@@ -111,6 +111,7 @@ type FinishedSale = {
   totalPaid: number;
 };
 
+
 function getCategoryName(product: Product) {
   if (!product.categories) return "Sem categoria";
 

@@ -123,6 +123,7 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [loadingNotifications, setLoadingNotifications] = useState(false);
+  const [cashStatusRefreshKey, setCashStatusRefreshKey] = useState(0);
 
   const unreadCount = useMemo(() => {
     return notifications.filter((notification) => !notification.read_at).length;
@@ -211,6 +212,10 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
 
     getAudioContext();
   }, [getAudioContext]);
+
+  const refreshCashStatusHeader = useCallback(() => {
+    setCashStatusRefreshKey((currentValue) => currentValue + 1);
+  }, []);
 
   async function handleNotificationClick(notification: NotificationItem) {
     if (!notification.read_at) {
@@ -387,6 +392,55 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
     supabase,
   ]);
 
+  useEffect(() => {
+    if (!companyId) return;
+
+    let active = true;
+
+    const channel = supabase
+      .channel(`menuzi-cash-status-header-${companyId}-${realtimeId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "cash_registers",
+          filter: `company_id=eq.${companyId}`,
+        },
+        () => {
+          if (!active) return;
+
+          refreshCashStatusHeader();
+        },
+      )
+      .subscribe();
+
+    return () => {
+      active = false;
+      supabase.removeChannel(channel);
+    };
+  }, [companyId, realtimeId, refreshCashStatusHeader, supabase]);
+
+  useEffect(() => {
+    function handleFocus() {
+      refreshCashStatusHeader();
+    }
+
+    function handleVisibilityChange() {
+      if (document.visibilityState === "visible") {
+        refreshCashStatusHeader();
+      }
+    }
+
+    window.addEventListener("focus", handleFocus);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      window.removeEventListener("focus", handleFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [refreshCashStatusHeader]);
+
   return (
     <header className="mx-auto w-full max-w-5xl">
       <div className="flex min-h-16 items-center justify-between gap-3 rounded-[1.75rem] border border-white/80 bg-white/55 px-4 py-3 shadow-xl shadow-neutral-950/10 backdrop-blur-2xl backdrop-saturate-150 transition-all duration-300 dark:border-white/10 dark:bg-neutral-950/55 dark:shadow-black/30 sm:px-5">
@@ -452,7 +506,7 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
         </div>
 
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-        <CashStatusHeader />
+        <CashStatusHeader key={cashStatusRefreshKey} />
           <div className="relative">
             <button
               type="button"
@@ -473,81 +527,90 @@ export function DashboardHeader({ planType, planLabel }: DashboardHeaderProps) {
             </button>
 
             {notificationsOpen && (
-              <div className="absolute right-0 top-12 z-50 w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-xl shadow-neutral-950/10 dark:border-neutral-800 dark:bg-neutral-900 dark:shadow-black/30">
-                <div className="flex items-center justify-between gap-3 border-b border-neutral-200 px-4 py-3 dark:border-neutral-800">
-                  <div>
-                    <p className="text-sm font-bold text-neutral-950 dark:text-neutral-50">
-                      Notificações
-                    </p>
+              <>
+                <button
+                  type="button"
+                  aria-label="Fechar notificações"
+                  onClick={() => setNotificationsOpen(false)}
+                  className="fixed inset-0 z-40 cursor-default bg-transparent md:hidden"
+                />
 
-                    <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                      {unreadCount > 0
-                        ? `${unreadCount} não lida(s)`
-                        : "Tudo em dia"}
-                    </p>
+                <div className="fixed inset-x-3 top-[5.25rem] z-50 max-h-[calc(100vh-6rem)] overflow-hidden rounded-[1.5rem] border border-neutral-200 bg-white shadow-2xl shadow-neutral-950/20 dark:border-neutral-800 dark:bg-neutral-900 dark:shadow-black/40 md:absolute md:inset-x-auto md:right-0 md:top-12 md:w-[min(22rem,calc(100vw-2rem))] md:max-h-none md:rounded-2xl md:shadow-xl md:shadow-neutral-950/10 md:dark:shadow-black/30">
+                  <div className="flex items-center justify-between gap-3 border-b border-neutral-200 px-4 py-3 dark:border-neutral-800">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-bold text-neutral-950 dark:text-neutral-50">
+                        Notificações
+                      </p>
+
+                      <p className="truncate text-xs text-neutral-500 dark:text-neutral-400">
+                        {unreadCount > 0
+                          ? `${unreadCount} não lida(s)`
+                          : "Tudo em dia"}
+                      </p>
+                    </div>
+
+                    {unreadCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleMarkAllAsRead}
+                        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-neutral-100 px-3 text-xs font-semibold text-neutral-700 transition hover:bg-neutral-200 dark:bg-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-700"
+                      >
+                        <CheckCheck className="h-3.5 w-3.5" />
+                        Ler tudo
+                      </button>
+                    )}
                   </div>
 
-                  {unreadCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={handleMarkAllAsRead}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-neutral-100 px-3 py-1.5 text-xs font-semibold text-neutral-700 transition hover:bg-neutral-200 dark:bg-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-700"
-                    >
-                      <CheckCheck className="h-3.5 w-3.5" />
-                      Ler tudo
-                    </button>
-                  )}
-                </div>
+                  <div className="max-h-[calc(100vh-12rem)] overflow-y-auto overscroll-contain md:max-h-96">
+                    {loadingNotifications ? (
+                      <div className="px-4 py-8 text-center text-sm text-neutral-500 dark:text-neutral-400">
+                        Carregando notificações...
+                      </div>
+                    ) : notifications.length === 0 ? (
+                      <div className="px-4 py-8 text-center text-sm text-neutral-500 dark:text-neutral-400">
+                        Nenhuma notificação por enquanto.
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-neutral-200 dark:divide-neutral-800">
+                        {notifications.map((notification) => (
+                          <button
+                            key={notification.id}
+                            type="button"
+                            onClick={() => handleNotificationClick(notification)}
+                            className="flex w-full gap-3 px-4 py-3 text-left transition hover:bg-neutral-50 dark:hover:bg-neutral-800/70"
+                          >
+                            <span
+                              className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${
+                                notification.read_at
+                                  ? "bg-neutral-300 dark:bg-neutral-700"
+                                  : "bg-orange-500"
+                              }`}
+                            />
 
-                <div className="max-h-96 overflow-y-auto">
-                  {loadingNotifications ? (
-                    <div className="px-4 py-8 text-center text-sm text-neutral-500 dark:text-neutral-400">
-                      Carregando notificações...
-                    </div>
-                  ) : notifications.length === 0 ? (
-                    <div className="px-4 py-8 text-center text-sm text-neutral-500 dark:text-neutral-400">
-                      Nenhuma notificação por enquanto.
-                    </div>
-                  ) : (
-                    <div className="divide-y divide-neutral-200 dark:divide-neutral-800">
-                      {notifications.map((notification) => (
-                        <button
-                          key={notification.id}
-                          type="button"
-                          onClick={() => handleNotificationClick(notification)}
-                          className="flex w-full gap-3 px-4 py-3 text-left transition hover:bg-neutral-50 dark:hover:bg-neutral-800/70"
-                        >
-                          <span
-                            className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${
-                              notification.read_at
-                                ? "bg-neutral-300 dark:bg-neutral-700"
-                                : "bg-orange-500"
-                            }`}
-                          />
-
-                          <span className="min-w-0">
-                            <span className="block text-sm font-semibold text-neutral-950 dark:text-neutral-50">
-                              {notification.title}
-                            </span>
-
-                            {notification.message && (
-                              <span className="mt-1 line-clamp-2 block text-xs leading-5 text-neutral-500 dark:text-neutral-400">
-                                {notification.message}
+                            <span className="min-w-0">
+                              <span className="block truncate text-sm font-semibold text-neutral-950 dark:text-neutral-50">
+                                {notification.title}
                               </span>
-                            )}
 
-                            <span className="mt-1 block text-[11px] font-medium text-neutral-400 dark:text-neutral-500">
-                              {formatNotificationDate(
-                                notification.created_at,
+                              {notification.message && (
+                                <span className="mt-1 line-clamp-2 block text-xs leading-5 text-neutral-500 dark:text-neutral-400">
+                                  {notification.message}
+                                </span>
                               )}
+
+                              <span className="mt-1 block text-[11px] font-medium text-neutral-400 dark:text-neutral-500">
+                                {formatNotificationDate(
+                                  notification.created_at,
+                                )}
+                              </span>
                             </span>
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
+              </>
             )}
           </div>
 

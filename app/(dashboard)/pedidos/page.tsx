@@ -30,9 +30,7 @@ import {
 } from "lucide-react";
 
 import { createClient } from "@/lib/supabase/client";
-import { ContentCard } from "@/components/layout/content-card";
 import { EmptyState } from "@/components/layout/empty-state";
-import { PageHeader } from "@/components/layout/page-header";
 import {
   openKitchenOrderPrintWindow,
   printKitchenOrderTicket,
@@ -249,6 +247,42 @@ function getRequestedPaymentDetails(order: Order) {
 
 function canMarkOutForDelivery(order: Order) {
   return order.order_type === "delivery" && order.status === "ready";
+}
+
+function canStartOrderPreparation(order: Order) {
+  if (
+    order.status === "pending" ||
+    order.status === "ready" ||
+    order.status === "out_for_delivery" ||
+    order.status === "delivered" ||
+    order.status === "finished" ||
+    order.status === "closed" ||
+    order.status === "canceled"
+  ) {
+    return false;
+  }
+
+  return (
+    order.status === "confirmed" ||
+    order.status === "open" ||
+    order.kitchen_status === "pending"
+  );
+}
+
+function canMarkOrderReady(order: Order) {
+  if (
+    order.status === "pending" ||
+    order.status === "ready" ||
+    order.status === "out_for_delivery" ||
+    order.status === "delivered" ||
+    order.status === "finished" ||
+    order.status === "closed" ||
+    order.status === "canceled"
+  ) {
+    return false;
+  }
+
+  return order.status === "in_progress" || order.kitchen_status === "preparing";
 }
 
 function getPaymentSummary(order: Order) {
@@ -604,6 +638,9 @@ export default function PedidosPage() {
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [acceptingOrderId, setAcceptingOrderId] = useState<string | null>(null);
   const [deliveryActionLoadingId, setDeliveryActionLoadingId] = useState<
+    string | null
+  >(null);
+  const [statusActionLoadingId, setStatusActionLoadingId] = useState<
     string | null
   >(null);
   const [filter, setFilter] = useState<FilterType>("all");
@@ -1005,6 +1042,57 @@ export default function PedidosPage() {
     setAcceptingOrderId(null);
   }
 
+  async function handleUpdateOrderOperationalStatus(
+    order: Order,
+    nextStatus: "in_progress" | "ready",
+  ) {
+    const nextKitchenStatus: KitchenStatus =
+      nextStatus === "in_progress" ? "preparing" : "ready";
+
+    const statusLabel =
+      nextStatus === "in_progress" ? "em preparo" : "pronto";
+
+    setStatusActionLoadingId(order.id);
+
+    const { error: orderError } = await supabase
+      .from("orders")
+      .update({
+        status: nextStatus,
+        kitchen_status: nextKitchenStatus,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", order.id);
+
+    if (orderError) {
+      toast.error(orderError.message);
+      setStatusActionLoadingId(null);
+      return;
+    }
+
+    const { error: itemsError } = await supabase
+      .from("order_items")
+      .update({
+        kitchen_status: nextKitchenStatus,
+      })
+      .eq("order_id", order.id)
+      .eq("canceled", false)
+      .eq("send_to_kitchen", true);
+
+    if (itemsError) {
+      toast.error(itemsError.message);
+      setStatusActionLoadingId(null);
+      return;
+    }
+
+    await loadOrders();
+
+    toast.success(
+      `Pedido #${order.order_number || ""} marcado como ${statusLabel}.`,
+    );
+
+    setStatusActionLoadingId(null);
+  }
+
   async function handleMarkOutForDelivery(order: Order) {
     if (!canMarkOutForDelivery(order)) {
       toast.warning("Marque o pedido como pronto antes de sair para entrega.");
@@ -1325,14 +1413,175 @@ export default function PedidosPage() {
   }, [orders]);
 
   return (
-    <div>
-      <PageHeader
-        title="Pedidos"
-        description="Acompanhe pedidos do PDV, mesas, delivery, WhatsApp, QR Code, cozinha e pagamentos em um só lugar."
-      />
+    <div className="space-y-6">
+      <section className="overflow-hidden rounded-[2rem] border border-neutral-200 bg-white shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
+        <div className="relative overflow-hidden bg-neutral-950 p-6 text-white dark:bg-neutral-900 sm:p-7">
+          <div className="pointer-events-none absolute -right-16 -top-16 h-52 w-52 rounded-full bg-orange-500/25 blur-3xl" />
+          <div className="pointer-events-none absolute -bottom-20 left-10 h-48 w-48 rounded-full bg-green-500/20 blur-3xl" />
+
+          <div className="relative flex flex-col gap-6 xl:flex-row xl:items-end xl:justify-between">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1.5 text-xs font-semibold text-white/80 ring-1 ring-white/10">
+                  <ClipboardList className="h-3.5 w-3.5" />
+                  Central de pedidos
+                </span>
+
+                {pendingOrdersCount > 0 && (
+                  <span className="inline-flex items-center gap-2 rounded-full bg-orange-400/15 px-3 py-1.5 text-xs font-semibold text-orange-200 ring-1 ring-orange-400/20">
+                    <span className="h-2 w-2 rounded-full bg-orange-400" />
+                    {pendingOrdersCount} aguardando confirmação
+                  </span>
+                )}
+
+                {soundEnabled && (
+                  <span className="inline-flex items-center gap-2 rounded-full bg-green-400/15 px-3 py-1.5 text-xs font-semibold text-green-200 ring-1 ring-green-400/20">
+                    <BellRing className="h-3.5 w-3.5" />
+                    Alerta ativo
+                  </span>
+                )}
+              </div>
+
+              <p className="mt-6 text-sm font-medium text-white/55">
+                Pedidos, cozinha, delivery e pagamentos
+              </p>
+
+              <h1 className="mt-2 text-4xl font-semibold tracking-tight sm:text-5xl">
+                {loading ? "..." : filteredOrders.length}
+              </h1>
+
+              <p className="mt-3 max-w-2xl text-sm leading-6 text-white/60">
+                pedido(s) exibido(s) no filtro atual • {orders.length} pedido(s)
+                carregado(s) no sistema.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-4 gap-2 rounded-3xl bg-white/10 p-2 ring-1 ring-white/10 backdrop-blur max-sm:grid-cols-2">
+              <div className="rounded-2xl bg-white/10 px-4 py-3">
+                <p className="text-[11px] font-medium text-white/55">
+                  Ativos
+                </p>
+
+                <p className="mt-1 text-sm font-semibold text-white">
+                  {loading ? "..." : stats.active}
+                </p>
+              </div>
+
+              <div className="rounded-2xl bg-white/10 px-4 py-3">
+                <p className="text-[11px] font-medium text-white/55">
+                  Cozinha
+                </p>
+
+                <p className="mt-1 text-sm font-semibold text-white">
+                  {loading ? "..." : stats.inKitchen}
+                </p>
+              </div>
+
+              <div className="rounded-2xl bg-white/10 px-4 py-3">
+                <p className="text-[11px] font-medium text-white/55">
+                  Pagos
+                </p>
+
+                <p className="mt-1 text-sm font-semibold text-white">
+                  {loading ? "..." : stats.paid}
+                </p>
+              </div>
+
+              <div className="rounded-2xl bg-white/10 px-4 py-3">
+                <p className="text-[11px] font-medium text-white/55">
+                  Pendentes
+                </p>
+
+                <p className="mt-1 text-sm font-semibold text-white">
+                  {loading ? "..." : stats.pendingPayment}
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="border-t border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900">
+          <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+            <div className="flex min-w-0 flex-1 items-center gap-3 rounded-2xl border border-neutral-200 bg-neutral-50 px-4 py-3 transition focus-within:border-orange-500 focus-within:bg-white dark:border-neutral-800 dark:bg-neutral-950 dark:focus-within:border-orange-500">
+              <Search className="h-4 w-4 shrink-0 text-neutral-400" />
+
+              <input
+                type="text"
+                placeholder="Buscar por número, cliente, origem, telefone, endereço, frete ou item..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="w-full bg-transparent text-sm text-neutral-950 outline-none placeholder:text-neutral-400 dark:text-neutral-50 dark:placeholder:text-neutral-500"
+              />
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={toggleNewOrderSound}
+                title={
+                  soundEnabled
+                    ? "Alerta sonoro de pedidos ativado"
+                    : "Ativar alerta sonoro de pedidos"
+                }
+                className={`inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-2xl px-4 text-sm font-semibold transition ${
+                  soundEnabled
+                    ? "bg-green-50 text-green-700 ring-1 ring-green-200 dark:bg-green-500/10 dark:text-green-400 dark:ring-green-500/20"
+                    : "bg-neutral-100 text-neutral-600 ring-1 ring-neutral-200 hover:bg-neutral-200 hover:text-neutral-950 dark:bg-neutral-950 dark:text-neutral-400 dark:ring-neutral-800 dark:hover:bg-neutral-800 dark:hover:text-neutral-50"
+                }`}
+              >
+                <BellRing className="h-4 w-4" />
+                {soundEnabled ? "Alerta ativo" : "Ativar alerta"}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void loadOrders()}
+                disabled={loading}
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-2xl bg-neutral-950 px-4 text-sm font-semibold text-white transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-neutral-50 dark:text-neutral-950 dark:hover:bg-neutral-200"
+              >
+                <Clock className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+                Atualizar
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-4 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="flex w-max gap-2">
+              {filters.map((item) => (
+                <button
+                  key={item.value}
+                  type="button"
+                  onClick={() => setFilter(item.value)}
+                  className={`inline-flex h-10 shrink-0 items-center rounded-2xl px-4 text-sm font-semibold transition ${
+                    filter === item.value
+                      ? "bg-neutral-950 text-white shadow-sm dark:bg-neutral-50 dark:text-neutral-950"
+                      : item.value === "pending" && pendingOrdersCount > 0
+                        ? "bg-orange-50 text-orange-700 ring-1 ring-orange-200 hover:bg-orange-100 dark:bg-orange-500/10 dark:text-orange-400 dark:ring-orange-500/20 dark:hover:bg-orange-500/20"
+                        : "bg-neutral-100 text-neutral-600 ring-1 ring-neutral-200 hover:bg-neutral-200 hover:text-neutral-950 dark:bg-neutral-950 dark:text-neutral-400 dark:ring-neutral-800 dark:hover:bg-neutral-800 dark:hover:text-neutral-50"
+                  }`}
+                >
+                  {item.label}
+
+                  {item.value === "pending" && pendingOrdersCount > 0 && (
+                    <span
+                      className={`ml-2 inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-bold ${
+                        filter === item.value
+                          ? "bg-white text-neutral-950 dark:bg-neutral-950 dark:text-white"
+                          : "bg-orange-500 text-white"
+                      }`}
+                    >
+                      {pendingOrdersCount}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
 
       {newOrderNotice && (
-        <div className="mb-6 rounded-3xl border border-green-200 bg-green-50 p-5 dark:border-green-500/20 dark:bg-green-500/10">
+        <div className="rounded-[1.75rem] border border-green-200 bg-green-50 p-5 dark:border-green-500/20 dark:bg-green-500/10">
           <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
             <div>
               <p className="flex items-center gap-2 text-sm font-bold text-green-700 dark:text-green-400">
@@ -1357,7 +1606,7 @@ export default function PedidosPage() {
                 setFilter("pending");
                 setNewOrderNotice(null);
               }}
-              className="inline-flex h-10 items-center justify-center rounded-xl bg-green-600 px-4 text-sm font-semibold text-white transition hover:bg-green-700"
+              className="inline-flex h-10 items-center justify-center rounded-2xl bg-green-600 px-4 text-sm font-semibold text-white transition hover:bg-green-700"
             >
               Ver pedido
             </button>
@@ -1366,7 +1615,7 @@ export default function PedidosPage() {
       )}
 
       {pendingOrdersCount > 0 && (
-        <div className="mb-6 rounded-3xl border border-orange-200 bg-orange-50 p-5 dark:border-orange-500/20 dark:bg-orange-500/10">
+        <div className="rounded-[1.75rem] border border-orange-200 bg-orange-50 p-5 dark:border-orange-500/20 dark:bg-orange-500/10">
           <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
             <div>
               <p className="flex items-center gap-2 text-sm font-bold text-orange-700 dark:text-orange-400">
@@ -1383,7 +1632,7 @@ export default function PedidosPage() {
             <button
               type="button"
               onClick={() => setFilter("pending")}
-              className="inline-flex h-10 items-center justify-center rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600"
+              className="inline-flex h-10 items-center justify-center rounded-2xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600"
             >
               Ver pendentes
             </button>
@@ -1391,157 +1640,33 @@ export default function PedidosPage() {
         </div>
       )}
 
-      <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="rounded-2xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <p className="text-sm font-medium text-neutral-500 dark:text-neutral-400">
-                Ativos
-              </p>
-
-              <h2 className="mt-3 text-2xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
-                {loading ? "..." : stats.active}
-              </h2>
-            </div>
-
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 dark:bg-blue-500/10">
-              <ClipboardList className="h-5 w-5 text-blue-600 dark:text-blue-400" />
-            </div>
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <p className="text-sm font-medium text-neutral-500 dark:text-neutral-400">
-                Na cozinha
-              </p>
-
-              <h2 className="mt-3 text-2xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
-                {loading ? "..." : stats.inKitchen}
-              </h2>
-            </div>
-
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-orange-50 dark:bg-orange-500/10">
-              <ChefHat className="h-5 w-5 text-orange-600 dark:text-orange-400" />
-            </div>
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <p className="text-sm font-medium text-neutral-500 dark:text-neutral-400">
-                Pagos
-              </p>
-
-              <h2 className="mt-3 text-2xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
-                {loading ? "..." : stats.paid}
-              </h2>
-            </div>
-
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-green-50 dark:bg-green-500/10">
-              <CheckCircle2 className="h-5 w-5 text-green-600 dark:text-green-400" />
-            </div>
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <p className="text-sm font-medium text-neutral-500 dark:text-neutral-400">
-                Pendentes
-              </p>
-
-              <h2 className="mt-3 text-2xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
-                {loading ? "..." : stats.pendingPayment}
-              </h2>
-            </div>
-
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-yellow-50 dark:bg-yellow-500/10">
-              <CreditCard className="h-5 w-5 text-yellow-600 dark:text-yellow-400" />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div className="mb-6 flex flex-col gap-4">
-        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-          <div className="flex flex-wrap gap-2">
-            {filters.map((item) => (
-              <button
-                key={item.value}
-                type="button"
-                onClick={() => setFilter(item.value)}
-                className={`inline-flex items-center rounded-xl px-4 py-2 text-sm font-medium transition ${
-                  filter === item.value
-                    ? "bg-orange-500 text-white"
-                    : item.value === "pending" && pendingOrdersCount > 0
-                      ? "border border-orange-200 bg-orange-50 text-orange-700 hover:bg-orange-100 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400 dark:hover:bg-orange-500/20"
-                      : "border border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-50"
-                }`}
-              >
-                {item.label}
-
-                {item.value === "pending" && pendingOrdersCount > 0 && (
-                  <span
-                    className={`ml-2 inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-bold ${
-                      filter === item.value
-                        ? "bg-white text-orange-600"
-                        : "bg-orange-500 text-white"
-                    }`}
-                  >
-                    {pendingOrdersCount}
-                  </span>
-                )}
-              </button>
-            ))}
-          </div>
-
-          <button
-            type="button"
-            onClick={toggleNewOrderSound}
-            title={
-              soundEnabled
-                ? "Alerta sonoro de pedidos ativado"
-                : "Ativar alerta sonoro de pedidos"
-            }
-            className={`inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl border px-3 text-sm font-medium transition ${
-              soundEnabled
-                ? "border-green-200 bg-green-50 text-green-700 dark:border-green-500/20 dark:bg-green-500/10 dark:text-green-400"
-                : "border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-50"
-            }`}
-          >
-            <BellRing className="h-4 w-4" />
-            {soundEnabled ? "Alerta ativo" : "Ativar alerta"}
-          </button>
-        </div>
-
-        <div className="flex items-center gap-3 rounded-xl border border-neutral-300 bg-white px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950">
-          <Search className="h-4 w-4 text-neutral-400" />
-
-          <input
-            type="text"
-            placeholder="Buscar por número, cliente, origem, telefone, endereço, frete ou item..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full bg-transparent text-sm text-neutral-950 outline-none placeholder:text-neutral-400 dark:text-neutral-50 dark:placeholder:text-neutral-500"
-          />
-        </div>
-      </div>
-
-      <ContentCard
-        title="Central de pedidos"
-        description="Lista de pedidos registrados no sistema com status operacional, cozinha e pagamento."
-      >
-        {filteredOrders.length === 0 ? (
+      {filteredOrders.length === 0 ? (
+        <div className="rounded-[1.75rem] border border-neutral-200 bg-white p-8 shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
           <EmptyState
             icon={ClipboardList}
             title="Nenhum pedido encontrado"
             description="Os pedidos aparecerão aqui conforme o atendimento acontecer."
           />
-        ) : (
-          <div className="space-y-3">
+        </div>
+      ) : (
+        <section>
+          <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <h2 className="text-lg font-semibold tracking-tight text-neutral-950 dark:text-neutral-50">
+                Pedidos
+              </h2>
+
+              <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
+                Acompanhe os pedidos em tempo real.
+              </p>
+            </div>
+
+            <p className="text-sm font-medium text-neutral-500 dark:text-neutral-400">
+              Exibindo {filteredOrders.length} de {orders.length}
+            </p>
+          </div>
+
+          <div className="grid gap-4 xl:grid-cols-2 2xl:grid-cols-3">
             {filteredOrders.map((order) => {
               const paymentDetails = getPayments(order)
                 .map((payment) => getPaymentMethodLabel(payment.payment_method))
@@ -1549,178 +1674,317 @@ export default function PedidosPage() {
 
               const paymentTotal = getPaymentTotal(order);
               const items = getOrderItems(order);
+              const activeItems = getActiveItems(order);
               const kitchenItems = getKitchenItems(order);
+              const visibleItems = activeItems.slice(0, 3);
+              const hiddenItemsCount = Math.max(activeItems.length - visibleItems.length, 0);
               const isPendingOrder = order.status === "pending";
               const deliveryAddressSummary = getDeliveryAddressSummary(order);
               const deliveryInfoText = getDeliveryInfoText(order);
               const requestedPaymentDetails = getRequestedPaymentDetails(order);
               const isAcceptingCurrentOrder = acceptingOrderId === order.id;
+              const canStartPreparation = canStartOrderPreparation(order);
+              const canSetOrderReady = canMarkOrderReady(order);
               const canSendDelivery = canMarkOutForDelivery(order);
+              const isStatusActionLoading = statusActionLoadingId === order.id;
               const isDeliveryActionLoading = deliveryActionLoadingId === order.id;
 
               return (
-                <div
+                <article
                   key={order.id}
-                  className={`relative overflow-hidden rounded-2xl border p-4 transition ${
+                  className={`group relative flex min-h-[360px] flex-col overflow-hidden rounded-[1.75rem] border bg-white p-4 shadow-sm transition hover:-translate-y-0.5 hover:shadow-xl hover:shadow-neutral-950/10 dark:bg-neutral-900 dark:hover:shadow-black/30 ${
                     isPendingOrder
-                      ? "border-orange-200 bg-orange-50/70 shadow-sm dark:border-orange-500/20 dark:bg-orange-500/10"
-                      : "border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-950"
+                      ? "border-orange-300 ring-4 ring-orange-500/10 dark:border-orange-500/40"
+                      : "border-neutral-200 dark:border-neutral-800"
                   }`}
                 >
                   {isPendingOrder && (
-                    <div className="absolute right-0 top-0 h-24 w-24 rounded-bl-full bg-orange-500/10" />
+                    <div className="absolute inset-x-0 top-0 h-1 bg-orange-500" />
                   )}
 
-                  <div className="relative flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-                    <div className="flex items-start gap-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-start gap-3">
                       <div
-                        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ring-1 ${
+                        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ring-1 ${
                           isPendingOrder
-                            ? "bg-white ring-orange-200 dark:bg-neutral-950 dark:ring-orange-500/20"
-                            : "bg-white ring-neutral-200 dark:bg-neutral-900 dark:ring-neutral-800"
+                            ? "bg-orange-50 ring-orange-200 dark:bg-orange-500/10 dark:ring-orange-500/20"
+                            : "bg-neutral-100 ring-neutral-200 dark:bg-neutral-800 dark:ring-neutral-700"
                         }`}
                       >
                         {getMainIcon(order)}
                       </div>
 
-                      <div>
+                      <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="font-semibold text-neutral-950 dark:text-neutral-50">
-                            Pedido #{order.order_number || "-"} ·{" "}
-                            {getOrderTitle(order)}
-                          </h3>
-
-                          {isPendingOrder && (
-                            <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-500 px-3 py-1 text-xs font-bold uppercase tracking-wide text-white shadow-sm shadow-orange-500/20">
-                              Novo pedido
-                            </span>
-                          )}
+                          <span className="rounded-full bg-neutral-100 px-2.5 py-1 text-xs font-bold text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
+                            #{order.order_number || "-"}
+                          </span>
 
                           <span
-                            className={`rounded-full px-3 py-1 text-xs font-medium ${getStatusClass(
+                            className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${getStatusClass(
                               order.status,
                             )}`}
                           >
                             {getStatusLabel(order.status)}
                           </span>
-
-                          <span
-                            className={`rounded-full px-3 py-1 text-xs font-medium ${getOrderTypeClass(
-                              order.order_type,
-                            )}`}
-                          >
-                            {getOrderTypeLabel(order.order_type)}
-                          </span>
-
-                          <span
-                            className={`rounded-full px-3 py-1 text-xs font-medium ${getKitchenStatusClass(
-                              order.kitchen_status,
-                            )}`}
-                          >
-                            Cozinha:{" "}
-                            {getKitchenStatusLabel(order.kitchen_status)}
-                          </span>
-
-                          <span
-                            className={`rounded-full px-3 py-1 text-xs font-medium ${getPaymentStatusClass(
-                              order.payment_status,
-                            )}`}
-                          >
-                            Pagamento: {getPaymentSummary(order)}
-                          </span>
                         </div>
 
-                        <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
-                          Origem: {getOriginLabel(order.origin)}
+                        <h3 className="mt-3 line-clamp-1 text-base font-semibold text-neutral-950 dark:text-neutral-50">
+                          {getOrderTitle(order)}
+                        </h3>
+
+                        <p className="mt-1 line-clamp-1 text-xs text-neutral-500 dark:text-neutral-400">
+                          {getOriginLabel(order.origin)} •{" "}
+                          {getOrderTypeLabel(order.order_type)}
                           {order.customer_phone
-                            ? ` · Tel: ${order.customer_phone}`
+                            ? ` • ${order.customer_phone}`
                             : ""}
                         </p>
-
-                        {deliveryAddressSummary && (
-                          <p className="mt-1 text-sm text-blue-600 dark:text-blue-400">
-                            Entrega: {deliveryAddressSummary}
-                          </p>
-                        )}
-
-                        {deliveryInfoText && (
-                          <p className="mt-1 text-sm text-blue-600 dark:text-blue-400">
-                            {deliveryInfoText}
-                          </p>
-                        )}
-
-                        <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
-                          Criado em{" "}
-                          {new Date(order.created_at).toLocaleDateString(
-                            "pt-BR",
-                            {
-                              day: "2-digit",
-                              month: "2-digit",
-                              year: "numeric",
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            },
-                          )}
-                        </p>
-
-                        <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
-                          Itens: {items.length} · Itens na cozinha:{" "}
-                          {kitchenItems.length}
-                        </p>
-
-                        {paymentDetails && (
-                          <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                            Pagamento: {paymentDetails}
-                          </p>
-                        )}
-
-                        {paymentTotal > 0 && (
-                          <p className="mt-1 text-xs text-green-600 dark:text-green-400">
-                            Recebido: {formatMoney(paymentTotal)}
-                          </p>
-                        )}
                       </div>
                     </div>
 
-                    <div className="flex flex-col gap-3 xl:w-72 xl:items-end">
-                      <div className="flex w-full flex-col gap-3 sm:flex-row sm:items-start sm:justify-between xl:flex-col xl:items-end">
-                        <div className="text-left xl:text-right">
-                          {order.order_type === "delivery" && (
-                            <div className="mb-2 rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 dark:border-blue-500/20 dark:bg-blue-500/10">
-                              <p className="text-xs font-medium text-blue-700 dark:text-blue-400">
-                                Subtotal: {formatMoney(order.subtotal)}
+                    <p className="shrink-0 text-right text-lg font-semibold text-orange-600 dark:text-orange-400">
+                      {formatMoney(order.total)}
+                    </p>
+                  </div>
+
+                  {isPendingOrder && (
+                    <div className="mt-4 rounded-2xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm font-medium text-orange-700 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-300">
+                      Novo pedido aguardando confirmação.
+                    </div>
+                  )}
+
+                  <div className="mt-4 grid grid-cols-3 gap-2">
+                    <div className="rounded-2xl bg-neutral-50 px-3 py-2 dark:bg-neutral-950">
+                      <p className="text-[11px] text-neutral-400">
+                        Cozinha
+                      </p>
+
+                      <p className="mt-1 truncate text-xs font-semibold text-neutral-700 dark:text-neutral-200">
+                        {getKitchenStatusLabel(order.kitchen_status)}
+                      </p>
+                    </div>
+
+                    <div className="rounded-2xl bg-neutral-50 px-3 py-2 dark:bg-neutral-950">
+                      <p className="text-[11px] text-neutral-400">
+                        Pagamento
+                      </p>
+
+                      <p className="mt-1 truncate text-xs font-semibold text-neutral-700 dark:text-neutral-200">
+                        {getPaymentSummary(order)}
+                      </p>
+                    </div>
+
+                    <div className="rounded-2xl bg-neutral-50 px-3 py-2 dark:bg-neutral-950">
+                      <p className="text-[11px] text-neutral-400">
+                        Itens
+                      </p>
+
+                      <p className="mt-1 truncate text-xs font-semibold text-neutral-700 dark:text-neutral-200">
+                        {activeItems.length} • KDS {kitchenItems.length}
+                      </p>
+                    </div>
+                  </div>
+
+                  {(deliveryAddressSummary || deliveryInfoText || requestedPaymentDetails) && (
+                    <div className="mt-3 rounded-2xl border border-blue-200 bg-blue-50 p-3 dark:border-blue-500/20 dark:bg-blue-500/10">
+                      {deliveryAddressSummary && (
+                        <p className="line-clamp-2 text-xs font-medium text-blue-700 dark:text-blue-300">
+                          Entrega: {deliveryAddressSummary}
+                        </p>
+                      )}
+
+                      {deliveryInfoText && (
+                        <p className="mt-1 text-xs text-blue-700/80 dark:text-blue-300/80">
+                          {deliveryInfoText}
+                        </p>
+                      )}
+
+                      {requestedPaymentDetails && (
+                        <p className="mt-1 text-xs font-semibold text-green-700 dark:text-green-400">
+                          {requestedPaymentDetails}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="mt-4 flex-1 rounded-2xl border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-950">
+                    {visibleItems.length === 0 ? (
+                      <p className="text-sm text-neutral-500 dark:text-neutral-400">
+                        Nenhum item ativo neste pedido.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {visibleItems.map((item) => (
+                          <div
+                            key={item.id}
+                            className="flex items-start justify-between gap-3 text-sm"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-semibold text-neutral-950 dark:text-neutral-50">
+                                {item.quantity}x {item.product_name || "Produto"}
                               </p>
 
-                              <p className="mt-1 text-xs font-medium text-blue-700 dark:text-blue-400">
-                                Frete: {formatMoney(order.delivery_fee)}
-                              </p>
+                              {item.order_item_options && item.order_item_options.length > 0 && (
+                                <div className="mt-1 space-y-0.5 text-xs text-neutral-500 dark:text-neutral-400">
+                                  {item.order_item_options.slice(0, 2).map((option) => (
+                                    <p key={option.id}>
+                                      + {option.option_name}
+                                      {Number(option.price_delta || 0) > 0
+                                        ? ` (${formatMoney(option.price_delta)})`
+                                        : ""}
+                                    </p>
+                                  ))}
+                                </div>
+                              )}
 
-                              {requestedPaymentDetails && (
-                                <p className="mt-1 text-xs font-semibold text-green-700 dark:text-green-400">
-                                  {requestedPaymentDetails}
+                              {item.notes && (
+                                <p className="mt-1 line-clamp-1 text-xs text-orange-600 dark:text-orange-400">
+                                  Obs: {item.notes}
                                 </p>
                               )}
                             </div>
-                          )}
 
-                          <p className="text-xl font-semibold text-orange-600 dark:text-orange-400">
-                            {formatMoney(order.total)}
+                            <p className="shrink-0 font-semibold text-neutral-950 dark:text-neutral-50">
+                              {formatMoney(item.total ?? item.price)}
+                            </p>
+                          </div>
+                        ))}
+
+                        {hiddenItemsCount > 0 && (
+                          <p className="pt-1 text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                            + {hiddenItemsCount} item(ns). Abra os detalhes para ver tudo.
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="mt-4 border-t border-neutral-200 pt-4 dark:border-neutral-800">
+                    <div className="mb-3 flex items-center justify-between gap-3 text-xs text-neutral-500 dark:text-neutral-400">
+                      <span>
+                        Criado em{" "}
+                        {new Date(order.created_at).toLocaleDateString("pt-BR", {
+                          day: "2-digit",
+                          month: "2-digit",
+                          year: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </span>
+
+                      {paymentDetails && <span>{paymentDetails}</span>}
+                    </div>
+
+                    <div className="mb-3 grid grid-cols-2 gap-2 text-xs">
+                      {order.order_type === "delivery" && (
+                        <>
+                          <div className="rounded-xl bg-neutral-50 px-3 py-2 dark:bg-neutral-950">
+                            <p className="text-neutral-400">Subtotal</p>
+                            <p className="font-semibold text-neutral-700 dark:text-neutral-200">
+                              {formatMoney(order.subtotal)}
+                            </p>
+                          </div>
+
+                          <div className="rounded-xl bg-neutral-50 px-3 py-2 dark:bg-neutral-950">
+                            <p className="text-neutral-400">Frete</p>
+                            <p className="font-semibold text-neutral-700 dark:text-neutral-200">
+                              {formatMoney(order.delivery_fee)}
+                            </p>
+                          </div>
+                        </>
+                      )}
+
+                      {paymentTotal > 0 && (
+                        <div className="rounded-xl bg-green-50 px-3 py-2 dark:bg-green-500/10">
+                          <p className="text-green-700/70 dark:text-green-300/70">
+                            Recebido
+                          </p>
+                          <p className="font-semibold text-green-700 dark:text-green-400">
+                            {formatMoney(paymentTotal)}
                           </p>
                         </div>
+                      )}
+                    </div>
 
-                        <details className="group relative w-full sm:w-auto xl:w-full">
-                          <summary className="inline-flex h-10 w-full cursor-pointer list-none items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-4 text-sm font-semibold text-neutral-700 transition hover:bg-neutral-100 group-open:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800 dark:group-open:bg-neutral-800 sm:w-auto xl:w-full [&::-webkit-details-marker]:hidden">
+                    <div className="grid gap-2">
+                      {isPendingOrder && (
+                        <button
+                          type="button"
+                          onClick={() => handleAcceptOrder(order)}
+                          disabled={!!acceptingOrderId || !!deliveryActionLoadingId || !!statusActionLoadingId}
+                          className="inline-flex h-10 items-center justify-center gap-2 rounded-2xl bg-green-600 px-4 text-sm font-semibold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          <CheckCircle2 className="h-4 w-4" />
+                          {isAcceptingCurrentOrder
+                            ? "Aceitando..."
+                            : "Aceitar pedido"}
+                        </button>
+                      )}
+
+                      {canStartPreparation && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleUpdateOrderOperationalStatus(
+                              order,
+                              "in_progress",
+                            )
+                          }
+                          disabled={!!acceptingOrderId || !!deliveryActionLoadingId || !!statusActionLoadingId}
+                          className="inline-flex h-10 items-center justify-center gap-2 rounded-2xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          <ChefHat className="h-4 w-4" />
+                          {isStatusActionLoading
+                            ? "Atualizando..."
+                            : "Em preparo"}
+                        </button>
+                      )}
+
+                      {canSetOrderReady && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleUpdateOrderOperationalStatus(order, "ready")
+                          }
+                          disabled={!!acceptingOrderId || !!deliveryActionLoadingId || !!statusActionLoadingId}
+                          className="inline-flex h-10 items-center justify-center gap-2 rounded-2xl bg-green-600 px-4 text-sm font-semibold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          <PackageCheck className="h-4 w-4" />
+                          {isStatusActionLoading
+                            ? "Atualizando..."
+                            : "Pedido pronto"}
+                        </button>
+                      )}
+
+                      {canSendDelivery && (
+                        <button
+                          type="button"
+                          onClick={() => handleMarkOutForDelivery(order)}
+                          disabled={!!acceptingOrderId || !!deliveryActionLoadingId || !!statusActionLoadingId}
+                          className="inline-flex h-10 items-center justify-center gap-2 rounded-2xl bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          <Truck className="h-4 w-4" />
+                          {isDeliveryActionLoading
+                            ? "Enviando..."
+                            : "Saiu para entrega"}
+                        </button>
+                      )}
+
+                      <div className="grid grid-cols-[1fr_1fr] gap-2">
+                        <details className="group relative">
+                          <summary className="inline-flex h-10 w-full cursor-pointer list-none items-center justify-center gap-2 rounded-2xl border border-neutral-200 bg-white px-4 text-sm font-semibold text-neutral-700 transition hover:bg-neutral-100 group-open:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800 dark:group-open:bg-neutral-800 [&::-webkit-details-marker]:hidden">
                             <Printer className="h-4 w-4" />
                             Vias
                             <ChevronDown className="h-4 w-4 transition group-open:rotate-180" />
                           </summary>
 
-                          <div className="mt-2 grid gap-1 rounded-xl border border-neutral-200 bg-white p-2 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 sm:absolute sm:right-0 sm:z-20 sm:w-56 xl:static xl:w-full">
+                          <div className="absolute bottom-11 left-0 z-30 grid w-56 gap-1 rounded-2xl border border-neutral-200 bg-white p-2 shadow-xl shadow-neutral-950/10 dark:border-neutral-800 dark:bg-neutral-900 dark:shadow-black/30">
                             <button
                               type="button"
                               onClick={() => handlePrintOrderVia(order, "kitchen")}
-                              disabled={!!acceptingOrderId || !!deliveryActionLoadingId}
-                              className="inline-flex h-9 items-center justify-start gap-2 rounded-lg px-3 text-sm font-medium text-neutral-700 transition hover:bg-orange-50 hover:text-orange-700 disabled:cursor-not-allowed disabled:opacity-60 dark:text-neutral-300 dark:hover:bg-orange-500/10 dark:hover:text-orange-400"
+                              disabled={!!acceptingOrderId || !!deliveryActionLoadingId || !!statusActionLoadingId}
+                              className="inline-flex h-9 items-center justify-start gap-2 rounded-xl px-3 text-sm font-medium text-neutral-700 transition hover:bg-orange-50 hover:text-orange-700 disabled:cursor-not-allowed disabled:opacity-60 dark:text-neutral-300 dark:hover:bg-orange-500/10 dark:hover:text-orange-400"
                             >
                               <ChefHat className="h-4 w-4" />
                               Via da cozinha
@@ -1729,8 +1993,8 @@ export default function PedidosPage() {
                             <button
                               type="button"
                               onClick={() => handlePrintOrderVia(order, "delivery")}
-                              disabled={!!acceptingOrderId || !!deliveryActionLoadingId}
-                              className="inline-flex h-9 items-center justify-start gap-2 rounded-lg px-3 text-sm font-medium text-neutral-700 transition hover:bg-blue-50 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-60 dark:text-neutral-300 dark:hover:bg-blue-500/10 dark:hover:text-blue-400"
+                              disabled={!!acceptingOrderId || !!deliveryActionLoadingId || !!statusActionLoadingId}
+                              className="inline-flex h-9 items-center justify-start gap-2 rounded-xl px-3 text-sm font-medium text-neutral-700 transition hover:bg-blue-50 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-60 dark:text-neutral-300 dark:hover:bg-blue-500/10 dark:hover:text-blue-400"
                             >
                               <Truck className="h-4 w-4" />
                               Via do entregador
@@ -1739,61 +2003,31 @@ export default function PedidosPage() {
                             <button
                               type="button"
                               onClick={() => handlePrintOrderVia(order, "customer")}
-                              disabled={!!acceptingOrderId || !!deliveryActionLoadingId}
-                              className="inline-flex h-9 items-center justify-start gap-2 rounded-lg px-3 text-sm font-medium text-neutral-700 transition hover:bg-green-50 hover:text-green-700 disabled:cursor-not-allowed disabled:opacity-60 dark:text-neutral-300 dark:hover:bg-green-500/10 dark:hover:text-green-400"
+                              disabled={!!acceptingOrderId || !!deliveryActionLoadingId || !!statusActionLoadingId}
+                              className="inline-flex h-9 items-center justify-start gap-2 rounded-xl px-3 text-sm font-medium text-neutral-700 transition hover:bg-green-50 hover:text-green-700 disabled:cursor-not-allowed disabled:opacity-60 dark:text-neutral-300 dark:hover:bg-green-500/10 dark:hover:text-green-400"
                             >
                               <ReceiptText className="h-4 w-4" />
                               Via do cliente
                             </button>
                           </div>
                         </details>
-                      </div>
-
-                      <div className="grid w-full gap-2">
-                        {isPendingOrder && (
-                          <button
-                            type="button"
-                            onClick={() => handleAcceptOrder(order)}
-                            disabled={!!acceptingOrderId || !!deliveryActionLoadingId}
-                            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-green-600 px-4 text-sm font-semibold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-60"
-                          >
-                            <CheckCircle2 className="h-4 w-4" />
-                            {isAcceptingCurrentOrder
-                              ? "Aceitando..."
-                              : "Aceitar pedido"}
-                          </button>
-                        )}
-
-                        {canSendDelivery && (
-                          <button
-                            type="button"
-                            onClick={() => handleMarkOutForDelivery(order)}
-                            disabled={!!acceptingOrderId || !!deliveryActionLoadingId}
-                            className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 text-sm font-semibold text-blue-700 transition hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-400 dark:hover:bg-blue-500/20"
-                          >
-                            <Truck className="h-4 w-4" />
-                            {isDeliveryActionLoading
-                              ? "Enviando..."
-                              : "Saiu para entrega"}
-                          </button>
-                        )}
 
                         <Link
                           href={`/pedidos/${order.id}`}
-                          className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-4 text-sm font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                          className="inline-flex h-10 items-center justify-center gap-2 rounded-2xl border border-neutral-200 bg-white px-4 text-sm font-semibold text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
                         >
                           <ReceiptText className="h-4 w-4" />
-                          Ver detalhes
+                          Detalhes
                         </Link>
                       </div>
                     </div>
                   </div>
-                </div>
+                </article>
               );
             })}
           </div>
-        )}
-      </ContentCard>
+        </section>
+      )}
     </div>
   );
 }

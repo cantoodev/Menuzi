@@ -1,7 +1,10 @@
+"use client";
+
+import Image from "next/image";
 import Link from "next/link";
 import { MenuziLogo } from "@/components/brand/menuzi-logo";
 import { HowItWorksSlider } from "@/components/landing/how-it-works-slider";
-import type { ElementType, ReactNode } from "react";
+import { useEffect, useState, type ElementType, type ReactNode } from "react";
 import {
   ArrowRight,
   BadgeCheck,
@@ -31,54 +34,54 @@ import {
 import { Reveal, SpotlightCard } from "@/components/landing/reveal";
 
 const supportWhatsappUrl =
-  "https://wa.me/5500000000000?text=Ol%C3%A1%2C%20tenho%20interesse%20em%20conhecer%20o%20Menuzi.";
+  "https://wa.me/5531971554059?text=Ol%C3%A1%2C%20tenho%20interesse%20em%20conhecer%20o%20Menuzi.";
 
 const companyInfo = {
   name: "Menuzi",
-  description: "Sistema de gestão para restaurantes, lanchonetes e deliverys.",
+  description: "Gestão simples para restaurantes, lanchonetes e operações de delivery.",
   email: "contato@menuzi.com.br",
-  phone: "(31) 97543-3150",
+  phone: "(31) 97155-4059",
   address: "Belo Horizonte - MG",
-  instagram: "https://instagram.com",
-  facebook: "https://facebook.com",
-  website: "https://menuzi.vercel.app",
+  instagram: "https://instagram.com/menuziapp",
+  facebook: "https://facebook.com/menuziapp",
+  website: "https://menuzi.app",
 };
 
 const services = [
   {
     title: "PDV e vendas",
     description:
-      "Venda no balcão, registre pagamentos, aplique descontos e acompanhe as vendas do dia.",
+      "Venda no balcão sem complicação, registre pagamentos e veja o movimento do dia com clareza.",
     icon: CreditCard,
   },
   {
     title: "Mesas e comandas",
     description:
-      "Controle mesas abertas, pedidos por comanda, divisão de conta e fechamento do atendimento.",
+      "Abra comandas, lance pedidos na mesa e feche a conta sem depender de papel ou improviso.",
     icon: Table2,
   },
   {
     title: "Cardápio digital",
     description:
-      "Tenha um link público para seu cardápio, com produtos, categorias e pedido pelo WhatsApp.",
+      "Mostre seus produtos em um cardápio bonito, fácil de acessar por link ou QR Code.",
     icon: QrCode,
   },
   {
     title: "Delivery",
     description:
-      "Organize pedidos de entrega, retirada, taxa, pedido mínimo e dados do cliente.",
+      "Receba pedidos de retirada e entrega com endereço, taxa, pedido mínimo e dados do cliente no lugar certo.",
     icon: Truck,
   },
   {
     title: "Estoque",
     description:
-      "Cadastre insumos, acompanhe quantidades, custos e ficha técnica dos produtos.",
+      "Controle insumos, custos e ficha técnica para entender melhor o que entra e sai da cozinha.",
     icon: Boxes,
   },
   {
     title: "Relatórios",
     description:
-      "Veja vendas, ticket médio, formas de pagamento e produtos mais vendidos.",
+      "Acompanhe o que vende mais, como os clientes pagam e onde sua operação pode melhorar.",
     icon: BarChart3,
   },
 ];
@@ -96,19 +99,19 @@ const authorityItems = [
   {
     title: "Operação mais organizada",
     description:
-      "Menos planilhas soltas e mais controle sobre pedidos, pagamentos, mesas e estoque.",
+      "Pedidos, pagamentos, mesas e estoque em um só lugar, sem depender de várias planilhas abertas.",
     icon: BadgeCheck,
   },
   {
     title: "Atendimento mais rápido",
     description:
-      "A equipe lança pedidos, acompanha comandas e fecha contas com mais agilidade.",
+      "Sua equipe ganha tempo no balcão, no salão e na cozinha, principalmente nos horários de pico.",
     icon: Zap,
   },
   {
     title: "Painel responsivo",
     description:
-      "Acesse no computador, tablet ou celular, sem instalação complicada.",
+      "Use pelo navegador no computador, tablet ou celular. Entrou, acessou, começou a operar.",
     icon: MonitorSmartphone,
   },
 ];
@@ -132,32 +135,32 @@ const faqs = [
   {
     question: "O Menuzi tem teste grátis?",
     answer:
-      "Sim. Você pode testar o Menuzi por 10 dias grátis, sem precisar cadastrar cartão de crédito.",
+      "Sim. Você testa por 10 dias, mexe no painel, cadastra produtos e valida se faz sentido para sua loja antes de contratar.",
   },
   {
     question: "Preciso instalar algum programa?",
     answer:
-      "Não. O Menuzi funciona pelo navegador e pode ser acessado no computador, tablet ou celular.",
+      "Não precisa instalar nada. O Menuzi roda no navegador e pode ser usado no computador, tablet ou celular.",
   },
   {
     question: "Posso cancelar quando quiser?",
     answer:
-      "Sim. Não existe fidelidade. Você pode cancelar quando quiser, sem multa ou burocracia.",
+      "Sim. Sem contrato longo e sem burocracia. Se não fizer sentido para sua operação, você pode cancelar.",
   },
   {
     question: "O sistema funciona para delivery?",
     answer:
-      "Sim. O Menuzi possui recursos para pedidos, retirada, delivery, dados do cliente e acompanhamento da operação.",
+      "Sim. Dá para trabalhar com retirada e delivery, mantendo dados do cliente, endereço, taxa e status do pedido organizados.",
   },
   {
     question: "O cardápio digital já vem incluso?",
     answer:
-      "Sim. Você pode configurar seu cardápio, compartilhar o link e utilizar QR Code para os clientes acessarem.",
+      "Sim. Você monta o cardápio, compartilha o link ou QR Code e o cliente consegue fazer o pedido pelo próprio celular.",
   },
   {
     question: "Consigo falar com suporte?",
     answer:
-      "Sim. A landing possui botão direto para falar com o suporte e tirar dúvidas antes de começar.",
+      "Sim. Você pode chamar no WhatsApp, tirar dúvidas e entender o melhor jeito de começar a configurar sua loja.",
   },
 ];
 
@@ -175,29 +178,60 @@ const segments = [
 ];
 
 export default function HomePage() {
+  const [headerScrolled, setHeaderScrolled] = useState(false);
+
+  useEffect(() => {
+    function handleScroll() {
+      setHeaderScrolled(window.scrollY > 8);
+    }
+
+    handleScroll();
+
+    window.addEventListener("scroll", handleScroll, { passive: true });
+
+    return () => {
+      window.removeEventListener("scroll", handleScroll);
+    };
+  }, []);
+
   return (
     <main className="min-h-screen overflow-hidden bg-white text-neutral-950">
-      <header className="menuzi-glass-nav fixed left-0 right-0 top-0 z-50">
+      <header
+        className={`fixed left-0 right-0 top-0 z-50 transition-all duration-300 ${
+          headerScrolled
+            ? "border-b border-white/10 bg-neutral-950/90 shadow-lg shadow-black/20 backdrop-blur-2xl"
+            : "border-b border-white/10 bg-neutral-950/75 backdrop-blur-xl"
+        }`}
+      >
         <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6 sm:py-4 lg:px-8">
-          <MenuziLogo size="md" />
+          <Link href="/" className="relative block h-9 w-[132px] shrink-0">
+            <Image
+              src="/brand/menuzi-logo-white.svg"
+              alt="Menuzi"
+              fill
+              priority
+              sizes="132px"
+              className="object-contain"
+            />
+          </Link>
 
-          <nav className="hidden items-center gap-7 text-sm font-medium text-neutral-500 lg:flex">
-            <a href="#servicos" className="transition hover:text-orange-600">
+          <nav className="hidden items-center gap-7 text-sm font-medium text-neutral-300 lg:flex">
+            <a href="#servicos" className="transition hover:text-orange-400">
               Serviços
             </a>
-            <a href="#sistema" className="transition hover:text-orange-600">
+            <a href="#sistema" className="transition hover:text-orange-400">
               Sistema
             </a>
             <a
               href="#como-funciona"
-              className="transition hover:text-orange-600"
+              className="transition hover:text-orange-400"
             >
               Como funciona
             </a>
-            <a href="#precos" className="transition hover:text-orange-600">
+            <a href="#precos" className="transition hover:text-orange-400">
               Preços
             </a>
-            <a href="#faq" className="transition hover:text-orange-600">
+            <a href="#faq" className="transition hover:text-orange-400">
               FAQ
             </a>
           </nav>
@@ -207,7 +241,7 @@ export default function HomePage() {
               href={supportWhatsappUrl}
               target="_blank"
               rel="noreferrer"
-              className="hidden h-10 items-center justify-center gap-2 rounded-xl border border-neutral-200 bg-white px-4 text-sm font-semibold text-neutral-700 transition hover:bg-neutral-50 hover:text-neutral-950 md:inline-flex"
+              className="hidden h-10 items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/10 px-4 text-sm font-semibold text-white transition hover:bg-white/15 md:inline-flex"
             >
               <MessageCircle className="h-4 w-4" />
               Suporte
@@ -215,14 +249,14 @@ export default function HomePage() {
 
             <Link
               href="/login"
-              className="inline-flex h-9 items-center justify-center rounded-xl border border-neutral-200 bg-white px-3 text-xs font-semibold text-neutral-700 transition hover:bg-neutral-50 hover:text-neutral-950 sm:h-10 sm:px-4 sm:text-sm"
+              className="inline-flex h-9 items-center justify-center rounded-xl border border-white/10 bg-white/10 px-3 text-xs font-semibold text-white transition hover:bg-white/15 sm:h-10 sm:px-4 sm:text-sm"
             >
               Entrar
             </Link>
 
             <Link
               href="/cadastro"
-              className="inline-flex h-9 items-center justify-center rounded-xl bg-neutral-950 px-3 text-xs font-semibold text-white transition hover:bg-neutral-800 sm:h-10 sm:px-4 sm:text-sm"
+              className="inline-flex h-9 items-center justify-center rounded-xl bg-orange-500 px-3 text-xs font-semibold text-white shadow-xl shadow-orange-500/25 transition hover:-translate-y-0.5 hover:bg-orange-600 sm:h-10 sm:px-4 sm:text-sm"
             >
               Testar grátis
             </Link>
@@ -239,27 +273,20 @@ export default function HomePage() {
 
         <div className="relative mx-auto grid w-full max-w-7xl gap-10 px-4 py-12 sm:px-6 sm:py-20 lg:grid-cols-[1fr_1.02fr] lg:px-8 lg:py-28">
           <div className="flex flex-col justify-center">
-            <Reveal direction="left">
-              <div className="menuzi-glass-soft inline-flex w-fit items-center gap-2 rounded-full px-3 py-2 text-xs font-semibold text-orange-700 sm:px-4 sm:text-sm">
-                <Sparkles className="h-4 w-4" />
-                10 dias grátis • sem cartão
-              </div>
-            </Reveal>
-
             <Reveal direction="left" delay={120}>
-              <h1 className="mt-6 max-w-4xl text-4xl font-semibold tracking-tight text-neutral-950 sm:mt-7 sm:text-6xl lg:text-7xl">
-                Organize seu restaurante com um{" "}
+              <h1 className="max-w-4xl text-4xl font-semibold tracking-tight text-neutral-950 sm:text-6xl lg:text-7xl">
+                Menos correria na operação.{" "}
                 <span className="menuzi-gradient-text font-bold">
-                  sistema simples de usar.
+                  Mais controle no seu restaurante.
                 </span>
               </h1>
             </Reveal>
 
             <Reveal direction="left" delay={220}>
               <p className="mt-5 max-w-2xl text-base leading-7 text-neutral-600 sm:mt-6 sm:text-lg sm:leading-8">
-                O Menuzi reúne vendas, mesas, comandas, cardápio digital,
-                delivery, estoque, caixa e relatórios em uma experiência moderna
-                para a rotina do seu restaurante.
+                O Menuzi ajuda sua loja a vender, atender, controlar caixa,
+                acompanhar pedidos e entender os números do dia sem transformar
+                tudo em planilha, papel e conversa perdida no WhatsApp.
               </p>
             </Reveal>
 
@@ -310,7 +337,7 @@ export default function HomePage() {
         </div>
       </section>
 
-      <section className="border-y border-neutral-200 bg-neutral-50 py-4 sm:py-5">
+      <section className="bg-neutral-50 py-4 sm:py-5">
         <div className="relative overflow-hidden">
           <div className="menuzi-marquee flex w-max gap-2 sm:gap-3">
             {[...segments, ...segments].map((segment, index) => (
@@ -334,8 +361,8 @@ export default function HomePage() {
           <Reveal>
             <SectionHeader
               eyebrow="Serviços e funcionalidades"
-              title="Tudo que sua operação precisa em um só painel."
-              description="Ferramentas para vender, atender, controlar caixa, acompanhar pedidos e entender melhor o desempenho da loja."
+              title="As rotinas da loja no mesmo lugar."
+              description="Do pedido ao caixa, o Menuzi organiza o que costuma ficar espalhado entre papel, planilha e mensagens."
               theme="light"
               center
             />
@@ -382,12 +409,13 @@ export default function HomePage() {
               </span>
 
               <h2 className="mt-4 text-3xl font-semibold tracking-tight text-white sm:text-5xl">
-                Uma visão clara das principais rotinas do restaurante.
+                Um painel feito para acompanhar o dia da loja de verdade.
               </h2>
 
               <p className="mt-5 text-sm leading-7 text-neutral-400">
-                O painel mostra os indicadores do dia, status do caixa, vendas,
-                pedidos, mesas, produtos e atalhos importantes para a operação.
+                Veja pedidos entrando, caixa aberto, vendas do dia, mesas em
+                atendimento e atalhos importantes sem precisar procurar informação
+                em várias telas.
               </p>
 
               <div className="mt-7 grid gap-2 sm:mt-8 sm:gap-3">
@@ -415,8 +443,8 @@ export default function HomePage() {
           <Reveal>
             <SectionHeader
               eyebrow="Autoridade"
-              title="Mais controle para uma operação que não pode parar."
-              description="O Menuzi ajuda sua equipe a reduzir improvisos e acompanhar as informações mais importantes do dia."
+              title="Para quem precisa de controle sem complicar o atendimento."
+              description="O Menuzi foi pensado para a rotina corrida de loja: vender rápido, acompanhar pedidos e fechar o dia com mais segurança."
               theme="light"
               center
             />
@@ -465,13 +493,13 @@ export default function HomePage() {
               </span>
 
               <h2 className="mt-4 text-3xl font-semibold tracking-tight text-neutral-950 sm:text-5xl">
-                Comece grátis. Continue quando fizer sentido.
+                Teste na sua rotina antes de decidir.
               </h2>
 
               <p className="mx-auto mt-5 max-w-2xl text-sm leading-7 text-neutral-600">
-                Teste o Menuzi por 10 dias, sem cartão de crédito. Configure sua
-                loja, cadastre produtos, simule pedidos e veja se o sistema
-                encaixa na sua operação.
+                Use o Menuzi por 10 dias, cadastre sua loja, teste pedidos,
+                simule o atendimento e veja na prática se ele combina com sua
+                operação.
               </p>
             </div>
           </Reveal>
@@ -492,8 +520,8 @@ export default function HomePage() {
                       </h3>
 
                       <p className="mt-3 max-w-xl text-sm leading-7 text-neutral-600">
-                        Comece sem compromisso. Não precisa cadastrar cartão de
-                        crédito e você pode cancelar quando quiser.
+                        Comece com calma, explore o painel e configure sua loja
+                        antes de decidir se quer continuar.
                       </p>
                     </div>
 
@@ -560,7 +588,7 @@ export default function HomePage() {
                   <div className="mt-7 grid gap-3 sm:mt-8 sm:grid-cols-2">
                     <Link
                       href="/cadastro"
-                      className="inline-flex h-12 items-center justify-center gap-2 rounded-2xl bg-orange-500 px-6 text-sm font-bold text-white transition hover:bg-orange-600"
+                      className="inline-flex h-12 items-center justify-center gap-2 rounded-2xl bg-orange-500 px-6 text-sm font-bold text-white shadow-xl shadow-orange-500/25 transition hover:-translate-y-0.5 hover:bg-orange-600"
                     >
                       Começar 10 dias grátis
                       <ArrowRight className="h-4 w-4" />
@@ -588,12 +616,12 @@ export default function HomePage() {
                   </span>
 
                   <h3 className="mt-3 text-2xl font-semibold tracking-tight text-neutral-950 sm:text-3xl">
-                    Veja se o Menuzi resolve a rotina da sua loja.
+                    Valide o Menuzi no dia a dia da sua loja.
                   </h3>
 
                   <p className="mt-3 text-sm leading-7 text-neutral-600">
-                    O teste foi pensado para você validar o sistema na prática
-                    antes de tomar qualquer decisão.
+                    A ideia é simples: você testa com sua operação real, entende
+                    o fluxo e só continua se fizer sentido.
                   </p>
                 </div>
 
@@ -601,25 +629,25 @@ export default function HomePage() {
                   <PriceReason
                     number="01"
                     title="Comece sem compromisso"
-                    description="Você testa por 10 dias sem cartão de crédito, sem contrato e sem fidelidade."
+                    description="Entre, mexa no sistema e avalie com calma, sem contrato longo ou compromisso escondido."
                   />
 
                   <PriceReason
                     number="02"
                     title="Configure sua operação"
-                    description="Cadastre produtos, mesas, horários, cardápio e dados da loja para simular o uso real."
+                    description="Coloque os dados da sua loja, cadastre produtos e veja como o Menuzi se comporta na sua rotina."
                   />
 
                   <PriceReason
                     number="03"
                     title="Teste as principais rotinas"
-                    description="Use PDV, mesas, pedidos, caixa, delivery, estoque e relatórios antes de contratar."
+                    description="Passe pelos principais pontos da operação: venda, pedido, caixa, delivery, estoque e relatórios."
                   />
 
                   <PriceReason
                     number="04"
                     title="Decida com segurança"
-                    description="Se fizer sentido para sua loja, continue usando. Se não gostar, basta cancelar."
+                    description="Gostou do fluxo? Continue. Não encaixou? Você não fica preso a nada."
                   />
                 </div>
 
@@ -633,8 +661,8 @@ export default function HomePage() {
                       </p>
 
                       <p className="mt-1 text-sm leading-6 text-orange-800/80">
-                        10 dias grátis, sem cartão de crédito e com liberdade
-                        para cancelar quando quiser.
+                        Você testa primeiro, entende o sistema e só depois decide
+                        se quer seguir com o Menuzi.
                       </p>
                     </div>
                   </div>
@@ -653,8 +681,8 @@ export default function HomePage() {
           <Reveal>
             <SectionHeader
               eyebrow="FAQ"
-              title="Perguntas frequentes"
-              description="Respostas rápidas para entender como o Menuzi funciona antes de começar."
+              title="Dúvidas antes de começar?"
+              description="Separei as perguntas que normalmente aparecem antes de testar o Menuzi."
               theme="light"
               center
             />
@@ -701,19 +729,19 @@ export default function HomePage() {
               </p>
 
               <h2 className="mt-3 text-3xl font-semibold tracking-tight text-white sm:text-4xl">
-                Pronto para organizar sua operação?
+                Vamos colocar sua operação em ordem?
               </h2>
 
               <p className="mt-3 max-w-2xl text-sm leading-7 text-neutral-400">
-                Crie sua conta e teste o Menuzi por 10 dias grátis, sem cartão
-                de crédito.
+                Crie sua conta, configure sua loja e veja como o Menuzi pode
+                ajudar na rotina do seu atendimento.
               </p>
             </div>
 
             <div className="grid gap-3 sm:flex sm:flex-row">
               <Link
                 href="/cadastro"
-                className="inline-flex h-12 items-center justify-center gap-2 rounded-2xl bg-orange-500 px-7 text-sm font-semibold text-white transition hover:-translate-y-0.5 hover:bg-orange-600"
+                className="inline-flex h-12 items-center justify-center gap-2 rounded-2xl bg-orange-500 px-7 text-sm font-semibold text-white shadow-xl shadow-orange-500/25 transition hover:-translate-y-0.5 hover:bg-orange-600"
               >
                 Criar conta grátis
                 <ArrowRight className="h-4 w-4" />

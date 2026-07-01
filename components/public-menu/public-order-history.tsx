@@ -198,6 +198,239 @@ function getOrderTypeLabel(orderType: string | null | undefined) {
   return labels[orderType] || orderType;
 }
 
+
+type OrderTimelineStep = {
+  label: string;
+  completed: boolean;
+  current: boolean;
+};
+
+function isOrderCanceled(order: PublicOrderHistoryOrder) {
+  return (
+    order.status === "canceled" ||
+    order.status === "refused" ||
+    order.paymentStatus === "canceled" ||
+    order.paymentStatus === "refunded"
+  );
+}
+
+function isOrderConfirmed(order: PublicOrderHistoryOrder) {
+  return [
+    "accepted",
+    "confirmed",
+    "in_progress",
+    "preparing",
+    "ready",
+    "out_for_delivery",
+    "delivered",
+    "finished",
+    "closed",
+  ].includes(String(order.status || ""));
+}
+
+function isPaymentApproved(order: PublicOrderHistoryOrder) {
+  return order.paymentStatus === "paid" || order.paymentStatus === "partial";
+}
+
+function isOrderPreparing(order: PublicOrderHistoryOrder) {
+  return (
+    ["preparing", "ready", "delivered"].includes(
+      String(order.kitchenStatus || ""),
+    ) ||
+    ["in_progress", "preparing", "ready", "out_for_delivery", "delivered", "finished", "closed"].includes(
+      String(order.status || ""),
+    )
+  );
+}
+
+function isOrderReady(order: PublicOrderHistoryOrder) {
+  return (
+    order.kitchenStatus === "ready" ||
+    ["ready", "out_for_delivery", "delivered", "finished", "closed"].includes(
+      String(order.status || ""),
+    )
+  );
+}
+
+function isOutForDelivery(order: PublicOrderHistoryOrder) {
+  return ["out_for_delivery", "delivered", "finished", "closed"].includes(
+    String(order.status || ""),
+  );
+}
+
+function isOrderDeliveredOrFinished(order: PublicOrderHistoryOrder) {
+  return (
+    order.kitchenStatus === "delivered" ||
+    ["delivered", "finished", "closed"].includes(String(order.status || ""))
+  );
+}
+
+function buildOrderTimelineSteps(order: PublicOrderHistoryOrder) {
+  const isDelivery = order.orderType === "delivery";
+
+  const baseSteps = isDelivery
+    ? [
+        {
+          label: "Pedido recebido",
+          completed: true,
+        },
+        {
+          label: "Pedido confirmado",
+          completed: isOrderConfirmed(order),
+        },
+        {
+          label: "Pagamento aprovado",
+          completed: isPaymentApproved(order),
+        },
+        {
+          label: "Em preparo",
+          completed: isOrderPreparing(order),
+        },
+        {
+          label: "Saiu para entrega",
+          completed: isOutForDelivery(order),
+        },
+        {
+          label: "Entregue",
+          completed: isOrderDeliveredOrFinished(order),
+        },
+      ]
+    : [
+        {
+          label: "Pedido recebido",
+          completed: true,
+        },
+        {
+          label: "Pedido confirmado",
+          completed: isOrderConfirmed(order),
+        },
+        {
+          label: "Pagamento aprovado",
+          completed: isPaymentApproved(order),
+        },
+        {
+          label: "Em preparo",
+          completed: isOrderPreparing(order),
+        },
+        {
+          label: "Pronto para retirada",
+          completed: isOrderReady(order),
+        },
+        {
+          label: "Finalizado",
+          completed: isOrderDeliveredOrFinished(order),
+        },
+      ];
+
+  const firstPendingIndex = baseSteps.findIndex((step) => !step.completed);
+  const currentIndex =
+    firstPendingIndex === -1 ? baseSteps.length - 1 : Math.max(0, firstPendingIndex);
+
+  return baseSteps.map((step, index) => ({
+    ...step,
+    current: index === currentIndex,
+  }));
+}
+
+function getCurrentTimelineLabel(order: PublicOrderHistoryOrder) {
+  if (isOrderCanceled(order)) {
+    return order.paymentStatus === "refunded"
+      ? "Pedido estornado"
+      : "Pedido cancelado";
+  }
+
+  const currentStep = buildOrderTimelineSteps(order).find((step) => step.current);
+
+  return currentStep?.label || getOrderStatusLabel(order.status);
+}
+
+function OrderStatusTimeline({ order }: { order: PublicOrderHistoryOrder }) {
+  if (isOrderCanceled(order)) {
+    return (
+      <div className="mt-4 border border-red-200 bg-white px-6 py-6 dark:border-red-500/20 dark:bg-neutral-950">
+        <p className="text-xs font-bold uppercase tracking-[0.34em] text-neutral-800 dark:text-neutral-100">
+          Status do pedido
+        </p>
+
+        <div className="mt-6 flex items-start gap-2 text-sm text-red-700 dark:text-red-300">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+
+          <div>
+            <p className="font-semibold">{getCurrentTimelineLabel(order)}</p>
+
+            <p className="mt-1 text-xs leading-5">
+              Entre em contato com o estabelecimento caso precise de mais
+              informações sobre este pedido.
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const steps = buildOrderTimelineSteps(order);
+
+  return (
+    <div className="mt-4 border border-neutral-200 bg-white px-6 py-7 dark:border-neutral-800 dark:bg-neutral-950">
+      <p className="text-xs font-bold uppercase tracking-[0.34em] text-neutral-800 dark:text-neutral-100">
+        Status do pedido
+      </p>
+
+      <div className="mt-10 overflow-x-auto pb-2">
+        <div className="flex min-w-[820px] items-start px-2">
+          {steps.map((step, index) => {
+            const isLast = index === steps.length - 1;
+            const isActive = step.completed || step.current;
+            const nextStep = steps[index + 1];
+            const nextIsActive = Boolean(nextStep?.completed || nextStep?.current);
+
+            return (
+              <div
+                key={`${order.id}-status-reference-v2-${step.label}`}
+                className="flex min-w-0 flex-1 items-start"
+              >
+                <div className="flex w-[122px] shrink-0 flex-col items-center text-center">
+                  <span
+                    className={`relative flex h-5 w-5 items-center justify-center rounded-full ${
+                      isActive
+                        ? "bg-[var(--menuzi-brand)]"
+                        : "bg-neutral-300 dark:bg-neutral-700"
+                    }`}
+                  >
+                    {step.current && (
+                      <span className="absolute -inset-[5px] rounded-full border-2 border-[var(--menuzi-brand)]" />
+                    )}
+                  </span>
+
+                  <span
+                    className={`mt-7 block max-w-[112px] text-sm font-medium leading-5 ${
+                      isActive
+                        ? "text-neutral-800 dark:text-neutral-100"
+                        : "text-neutral-300 dark:text-neutral-600"
+                    }`}
+                  >
+                    {step.label}
+                  </span>
+                </div>
+
+                {!isLast && (
+                  <div
+                    className={`mt-2.5 h-px flex-1 ${
+                      nextIsActive
+                        ? "bg-[var(--menuzi-brand)]"
+                        : "bg-neutral-200 dark:bg-neutral-800"
+                    }`}
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function getDigitsOnly(value: string) {
   return value.replace(/\D/g, "");
 }
@@ -482,7 +715,7 @@ export function PublicOrderHistory({
                               </div>
 
                               <p className="mt-3 font-semibold text-neutral-950 dark:text-neutral-50">
-                                {getOrderStatusLabel(order.status)}
+                                {getCurrentTimelineLabel(order)}
                               </p>
 
                               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-neutral-500 dark:text-neutral-400">
@@ -494,6 +727,8 @@ export function PublicOrderHistory({
                                 {kitchenStatus && <span>{kitchenStatus}</span>}
                                 {paymentStatus && <span>{paymentStatus}</span>}
                               </div>
+
+                              <OrderStatusTimeline order={order} />
                             </div>
 
                             <div className="shrink-0 text-right">

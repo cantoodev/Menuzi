@@ -18,7 +18,6 @@ import {
   Save,
   Search,
   Settings,
-  Trophy,
   UserRound,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -477,18 +476,6 @@ export default function FidelidadePage() {
     }, 0);
   }, [customersWithBalance]);
 
-  const totalAddedPoints = useMemo(() => {
-    return movements
-      .filter((movement) => movement.type === "add")
-      .reduce((acc, movement) => acc + Number(movement.points), 0);
-  }, [movements]);
-
-  const totalRedeemedPoints = useMemo(() => {
-    return movements
-      .filter((movement) => movement.type === "redeem")
-      .reduce((acc, movement) => acc + Number(movement.points), 0);
-  }, [movements]);
-
   const customersWithPoints = useMemo(() => {
     return customersWithBalance.filter((customer) => customer.pointsBalance > 0)
       .length;
@@ -504,77 +491,94 @@ export default function FidelidadePage() {
     return movements.slice(0, 8);
   }, [movements]);
 
-  const stats = [
-    {
-      title: "Pontos ativos",
-      value: String(totalPointsInCirculation),
-      icon: Trophy,
-      color: "text-orange-600 dark:text-orange-400",
-      bg: "bg-orange-50 dark:bg-orange-500/10",
-    },
-    {
-      title: "Clientes com pontos",
-      value: String(customersWithPoints),
-      icon: UserRound,
-      color: "text-blue-600 dark:text-blue-400",
-      bg: "bg-blue-50 dark:bg-blue-500/10",
-    },
-    {
-      title: "Pontos adicionados",
-      value: String(totalAddedPoints),
-      icon: ArrowUpCircle,
-      color: "text-green-600 dark:text-green-400",
-      bg: "bg-green-50 dark:bg-green-500/10",
-    },
-    {
-      title: "Pontos resgatados",
-      value: String(totalRedeemedPoints),
-      icon: ArrowDownCircle,
-      color: "text-red-600 dark:text-red-400",
-      bg: "bg-red-50 dark:bg-red-500/10",
-    },
-  ];
-
   return (
-    <div>
+    <div className="min-w-0 space-y-6 overflow-x-hidden">
       <PageHeader
         title="Programa de Fidelidade"
-        description="Configure regras, gerencie pontos dos clientes, resgates e histórico de movimentações."
+        description="Configure regras, acompanhe clientes, gerencie pontos e resgates sem sair do painel."
       />
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {stats.map((stat) => {
-          const Icon = stat.icon;
+      <section className="overflow-hidden rounded-[2rem] border border-neutral-200 bg-white shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
+        <div className="relative overflow-hidden bg-neutral-950 p-6 text-white dark:bg-neutral-900 sm:p-7">
+          <div className="pointer-events-none absolute -right-16 -top-16 h-52 w-52 rounded-full bg-orange-500/25 blur-3xl" />
+          <div className="pointer-events-none absolute -bottom-20 left-10 h-48 w-48 rounded-full bg-green-500/20 blur-3xl" />
 
-          return (
-            <div
-              key={stat.title}
-              className="rounded-2xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900"
-            >
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <p className="text-sm font-medium text-neutral-500 dark:text-neutral-400">
-                    {stat.title}
-                  </p>
+          <div className="relative flex flex-col gap-6 xl:flex-row xl:items-end xl:justify-between">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1.5 text-xs font-semibold text-white/80 ring-1 ring-white/10">
+                  <Gift className="h-3.5 w-3.5" />
+                  Fidelidade Menuzi
+                </span>
 
-                  <h2 className="mt-3 text-2xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
-                    {loading ? "..." : stat.value}
-                  </h2>
-                </div>
-
-                <div
-                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${stat.bg}`}
+                <span
+                  className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ${
+                    programActive
+                      ? "bg-green-400/15 text-green-200 ring-green-400/20"
+                      : "bg-orange-400/15 text-orange-200 ring-orange-400/20"
+                  }`}
                 >
-                  <Icon className={`h-5 w-5 ${stat.color}`} />
-                </div>
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      programActive ? "bg-green-400" : "bg-orange-400"
+                    }`}
+                  />
+                  {programActive ? "Programa ativo" : "Programa desativado"}
+                </span>
+              </div>
+
+              <p className="mt-6 text-sm font-medium text-white/55">
+                Pontos disponíveis
+              </p>
+
+              <h1 className="mt-2 text-4xl font-semibold tracking-tight sm:text-5xl">
+                {loading ? "..." : `${totalPointsInCirculation} pts`}
+              </h1>
+
+              <p className="mt-3 max-w-2xl text-sm leading-6 text-white/60">
+                Acompanhe clientes participantes, saldo de pontos, resgates e
+                movimentações do programa.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 rounded-3xl bg-white/10 p-2 ring-1 ring-white/10 backdrop-blur max-sm:grid-cols-1">
+              <div className="rounded-2xl bg-white/10 px-4 py-3">
+                <p className="text-[11px] font-medium text-white/55">
+                  Conversão
+                </p>
+
+                <p className="mt-1 text-sm font-semibold text-white">
+                  {formatMoney(moneyPerPoint)} = 1 pt
+                </p>
+              </div>
+
+              <div className="rounded-2xl bg-white/10 px-4 py-3">
+                <p className="text-[11px] font-medium text-white/55">
+                  Resgate
+                </p>
+
+                <p className="mt-1 text-sm font-semibold text-white">
+                  {pointsToRedeem || 0} pts
+                </p>
+              </div>
+
+              <div className="rounded-2xl bg-white/10 px-4 py-3">
+                <p className="text-[11px] font-medium text-white/55">
+                  Desconto
+                </p>
+
+                <p className="mt-1 text-sm font-semibold text-white">
+                  {formatMoney(discountValue)}
+                </p>
               </div>
             </div>
-          );
-        })}
-      </div>
+          </div>
+        </div>
 
-      <div className="mt-6 grid gap-6 xl:grid-cols-[1fr_390px]">
-        <div className="space-y-6">
+      </section>
+
+      <div className="grid min-w-0 gap-6 2xl:grid-cols-[minmax(0,1fr)_minmax(320px,390px)]">
+        <div className="min-w-0 space-y-6">
           <ContentCard
             title="Clientes fidelidade"
             description="Busque clientes e gerencie pontos manualmente."
@@ -592,15 +596,15 @@ export default function FidelidadePage() {
               </div>
             )}
 
-            <div className="mb-5 flex items-center gap-3 rounded-xl border border-neutral-300 bg-white px-3 py-2 dark:border-neutral-700 dark:bg-neutral-950">
-              <Search className="h-4 w-4 text-neutral-400" />
+            <div className="mb-5 flex h-11 min-w-0 items-center gap-3 rounded-2xl border border-neutral-200 bg-neutral-50 px-4 transition focus-within:border-orange-500 focus-within:bg-white dark:border-neutral-800 dark:bg-neutral-950 dark:focus-within:border-orange-500">
+              <Search className="h-4 w-4 shrink-0 text-neutral-400" />
 
               <input
                 type="text"
-                placeholder="Buscar cliente..."
+                placeholder="Buscar por nome, WhatsApp ou e-mail..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                className="w-full bg-transparent text-sm text-neutral-950 outline-none placeholder:text-neutral-400 dark:text-neutral-50 dark:placeholder:text-neutral-500"
+                className="min-w-0 flex-1 bg-transparent text-sm text-neutral-950 outline-none placeholder:text-neutral-400 dark:text-neutral-50 dark:placeholder:text-neutral-500"
               />
             </div>
 
@@ -608,92 +612,155 @@ export default function FidelidadePage() {
               <EmptyState
                 icon={Gift}
                 title="Nenhum cliente encontrado"
-                description="Cadastre clientes primeiro ou ajuste sua busca para encontrar resultados."
+                description="Clientes aparecem aqui quando forem cadastrados e tiverem vínculo com a empresa."
               />
             ) : (
-              <div className="overflow-hidden rounded-2xl border border-neutral-200 dark:border-neutral-800">
-                <div className="hidden grid-cols-[1.3fr_130px_130px_170px] gap-4 border-b border-neutral-200 bg-neutral-50 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400 md:grid">
-                  <span>Cliente</span>
-                  <span className="text-right">Saldo</span>
-                  <span className="text-right">Resgatados</span>
-                  <span className="text-right">Ações</span>
-                </div>
+              <div className="min-w-0 space-y-3">
+                {filteredCustomers.map((customer) => (
+                  <div
+                    key={customer.id}
+                    className="grid min-w-0 gap-4 rounded-2xl border border-neutral-200 bg-white p-4 transition hover:bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-950 dark:hover:bg-neutral-900 lg:grid-cols-[minmax(0,1.35fr)_110px_110px_auto] lg:items-center"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
+                          <UserRound className="h-4 w-4" />
+                        </div>
 
-                <div className="divide-y divide-neutral-200 dark:divide-neutral-800">
-                  {filteredCustomers.map((customer) => (
-                    <div
-                      key={customer.id}
-                      className="grid gap-4 p-4 md:grid-cols-[1.3fr_130px_130px_170px] md:items-center"
-                    >
-                      <div>
-                        <p className="font-semibold text-neutral-950 dark:text-neutral-50">
-                          {customer.name}
-                        </p>
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold text-neutral-950 dark:text-neutral-50">
+                            {customer.name}
+                          </p>
 
-                        <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
-                          {customer.whatsapp || customer.email || "Sem contato"}
-                        </p>
-                      </div>
-
-                      <div className="md:text-right">
-                        <p className="text-xs font-medium uppercase tracking-wide text-neutral-400 md:hidden">
-                          Saldo
-                        </p>
-
-                        <p className="text-lg font-bold text-orange-600 dark:text-orange-400">
-                          {customer.pointsBalance} pts
-                        </p>
-                      </div>
-
-                      <div className="md:text-right">
-                        <p className="text-xs font-medium uppercase tracking-wide text-neutral-400 md:hidden">
-                          Resgatados
-                        </p>
-
-                        <p className="text-sm font-medium text-neutral-600 dark:text-neutral-300">
-                          {customer.totalRedeemed} pts
-                        </p>
-                      </div>
-
-                      <div className="flex flex-wrap gap-2 md:justify-end">
-                        <button
-                          type="button"
-                          onClick={() => openMovementModal(customer, "add")}
-                          disabled={!programActive}
-                          className="inline-flex h-9 items-center justify-center gap-2 rounded-xl bg-green-600 px-3 text-xs font-semibold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                          Adicionar
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => openMovementModal(customer, "redeem")}
-                          disabled={
-                            !programActive || customer.pointsBalance <= 0
-                          }
-                          className="inline-flex h-9 items-center justify-center gap-2 rounded-xl border border-orange-200 bg-orange-50 px-3 text-xs font-semibold text-orange-700 transition hover:bg-orange-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400 dark:hover:bg-orange-500/20"
-                        >
-                          <Gift className="h-3.5 w-3.5" />
-                          Resgatar
-                        </button>
+                          <p className="mt-1 truncate text-sm text-neutral-500 dark:text-neutral-400">
+                            {customer.whatsapp || customer.email || "Sem contato"}
+                          </p>
+                        </div>
                       </div>
                     </div>
-                  ))}
-                </div>
+
+                    <div className="rounded-xl bg-orange-50 px-3 py-2 dark:bg-orange-500/10 lg:bg-transparent lg:px-0 lg:py-0 lg:text-right lg:dark:bg-transparent">
+                      <p className="text-xs font-medium uppercase tracking-wide text-orange-600/70 dark:text-orange-300/70 lg:hidden">
+                        Saldo
+                      </p>
+
+                      <p className="text-lg font-bold text-orange-600 dark:text-orange-400">
+                        {customer.pointsBalance} pts
+                      </p>
+                    </div>
+
+                    <div className="rounded-xl bg-neutral-50 px-3 py-2 dark:bg-neutral-900 lg:bg-transparent lg:px-0 lg:py-0 lg:text-right lg:dark:bg-transparent">
+                      <p className="text-xs font-medium uppercase tracking-wide text-neutral-400 lg:hidden">
+                        Resgatados
+                      </p>
+
+                      <p className="text-sm font-medium text-neutral-600 dark:text-neutral-300">
+                        {customer.totalRedeemed} pts
+                      </p>
+                    </div>
+
+                    <div className="flex flex-col gap-2 sm:flex-row lg:justify-end">
+                      <button
+                        type="button"
+                        onClick={() => openMovementModal(customer, "add")}
+                        disabled={!programActive}
+                        className="inline-flex h-9 items-center justify-center gap-2 rounded-xl bg-green-600 px-3 text-xs font-semibold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Adicionar
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => openMovementModal(customer, "redeem")}
+                        disabled={!programActive || customer.pointsBalance <= 0}
+                        className="inline-flex h-9 items-center justify-center gap-2 rounded-xl border border-orange-200 bg-orange-50 px-3 text-xs font-semibold text-orange-700 transition hover:bg-orange-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-400 dark:hover:bg-orange-500/20"
+                      >
+                        <Gift className="h-3.5 w-3.5" />
+                        Resgatar
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </ContentCard>
+
+          <ContentCard
+            title="Histórico de movimentações"
+            description="Últimos lançamentos de pontos adicionados e resgatados."
+          >
+            {recentMovements.length === 0 ? (
+              <EmptyState
+                icon={History}
+                title="Nenhuma movimentação"
+                description="Adicione ou resgate pontos para criar o histórico."
+              />
+            ) : (
+              <div className="space-y-3">
+                {recentMovements.map((movement) => {
+                  const isAdd = movement.type === "add";
+
+                  return (
+                    <div
+                      key={movement.id}
+                      className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950"
+                    >
+                      <div className="flex min-w-0 items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex min-w-0 items-center gap-2">
+                            {isAdd ? (
+                              <ArrowUpCircle className="h-4 w-4 shrink-0 text-green-600 dark:text-green-400" />
+                            ) : (
+                              <ArrowDownCircle className="h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
+                            )}
+
+                            <p className="truncate text-sm font-semibold text-neutral-950 dark:text-neutral-50">
+                              {getMovementCustomerName(movement)}
+                            </p>
+                          </div>
+
+                          <p className="mt-1 break-words text-xs text-neutral-500 dark:text-neutral-400">
+                            {movement.description ||
+                              (isAdd
+                                ? "Pontos adicionados"
+                                : "Pontos resgatados")}
+                          </p>
+
+                          <p className="mt-2 text-xs text-neutral-400">
+                            {new Date(movement.created_at).toLocaleString(
+                              "pt-BR",
+                            )}
+                          </p>
+                        </div>
+
+                        <p
+                          className={`shrink-0 text-sm font-bold ${
+                            isAdd
+                              ? "text-green-600 dark:text-green-400"
+                              : "text-red-600 dark:text-red-400"
+                          }`}
+                        >
+                          {isAdd ? "+" : "-"}
+                          {movement.points} pts
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </ContentCard>
         </div>
 
-        <div className="space-y-6 xl:sticky xl:top-24 xl:self-start">
+        <div className="min-w-0 space-y-6 2xl:sticky 2xl:top-24 2xl:self-start">
           <ContentCard
             title="Configurações"
             description="Defina a regra do programa de fidelidade."
           >
             <form onSubmit={handleSaveSettings} className="space-y-4">
               <div className="flex items-center justify-between gap-4 rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
-                <div>
+                <div className="min-w-0">
                   <p className="text-sm font-semibold text-neutral-950 dark:text-neutral-50">
                     Programa ativo
                   </p>
@@ -706,11 +773,16 @@ export default function FidelidadePage() {
                 <button
                   type="button"
                   onClick={() => setProgramActive(!programActive)}
-                  className={`relative h-7 w-12 rounded-full transition ${
+                  className={`relative h-7 w-12 shrink-0 rounded-full transition ${
                     programActive
                       ? "bg-orange-500"
                       : "bg-neutral-300 dark:bg-neutral-700"
                   }`}
+                  aria-label={
+                    programActive
+                      ? "Desativar programa"
+                      : "Ativar programa"
+                  }
                 >
                   <span
                     className={`absolute top-1 h-5 w-5 rounded-full bg-white transition ${
@@ -720,7 +792,7 @@ export default function FidelidadePage() {
                 </button>
               </div>
 
-              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-1">
+              <div className="grid gap-4 sm:grid-cols-2 2xl:grid-cols-1">
                 <div>
                   <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
                     Valor para 1 ponto
@@ -773,20 +845,6 @@ export default function FidelidadePage() {
                 </p>
               </div>
 
-              <div className="rounded-2xl border border-orange-200 bg-orange-50 p-4 dark:border-orange-500/20 dark:bg-orange-500/10">
-                <div className="mb-2 flex items-center gap-2">
-                  <Settings className="h-4 w-4 text-orange-600 dark:text-orange-400" />
-
-                  <p className="text-sm font-semibold text-orange-700 dark:text-orange-400">
-                    Regra atual
-                  </p>
-                </div>
-
-                <p className="text-sm leading-6 text-orange-700/90 dark:text-orange-300">
-                  {getDefaultRuleDescription()}
-                </p>
-              </div>
-
               <div>
                 <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
                   Descrição personalizada
@@ -836,95 +894,29 @@ export default function FidelidadePage() {
                 {topCustomers.map((customer, index) => (
                   <div
                     key={customer.id}
-                    className="flex items-center justify-between gap-3 rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950"
+                    className="flex min-w-0 items-center justify-between gap-3 rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950"
                   >
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-50 text-sm font-bold text-orange-600 dark:bg-orange-500/10 dark:text-orange-400">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-sm font-bold text-orange-600 dark:bg-orange-500/10 dark:text-orange-400">
                         {index + 1}
                       </div>
 
-                      <div>
-                        <p className="text-sm font-semibold text-neutral-950 dark:text-neutral-50">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-neutral-950 dark:text-neutral-50">
                           {customer.name}
                         </p>
 
-                        <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                        <p className="truncate text-xs text-neutral-500 dark:text-neutral-400">
                           {customer.totalAdded} pts acumulados
                         </p>
                       </div>
                     </div>
 
-                    <p className="text-sm font-bold text-orange-600 dark:text-orange-400">
+                    <p className="shrink-0 text-sm font-bold text-orange-600 dark:text-orange-400">
                       {customer.pointsBalance} pts
                     </p>
                   </div>
                 ))}
-              </div>
-            )}
-          </ContentCard>
-
-          <ContentCard
-            title="Histórico recente"
-            description="Últimas movimentações de pontos."
-          >
-            {recentMovements.length === 0 ? (
-              <EmptyState
-                icon={History}
-                title="Nenhuma movimentação"
-                description="Adicione ou resgate pontos para criar o histórico."
-              />
-            ) : (
-              <div className="space-y-3">
-                {recentMovements.map((movement) => {
-                  const isAdd = movement.type === "add";
-
-                  return (
-                    <div
-                      key={movement.id}
-                      className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950"
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div>
-                          <div className="flex items-center gap-2">
-                            {isAdd ? (
-                              <ArrowUpCircle className="h-4 w-4 text-green-600 dark:text-green-400" />
-                            ) : (
-                              <ArrowDownCircle className="h-4 w-4 text-red-600 dark:text-red-400" />
-                            )}
-
-                            <p className="text-sm font-semibold text-neutral-950 dark:text-neutral-50">
-                              {getMovementCustomerName(movement)}
-                            </p>
-                          </div>
-
-                          <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                            {movement.description ||
-                              (isAdd
-                                ? "Pontos adicionados"
-                                : "Pontos resgatados")}
-                          </p>
-
-                          <p className="mt-2 text-xs text-neutral-400">
-                            {new Date(movement.created_at).toLocaleString(
-                              "pt-BR"
-                            )}
-                          </p>
-                        </div>
-
-                        <p
-                          className={`text-sm font-bold ${
-                            isAdd
-                              ? "text-green-600 dark:text-green-400"
-                              : "text-red-600 dark:text-red-400"
-                          }`}
-                        >
-                          {isAdd ? "+" : "-"}
-                          {movement.points} pts
-                        </p>
-                      </div>
-                    </div>
-                  );
-                })}
               </div>
             )}
           </ContentCard>

@@ -353,6 +353,18 @@ function formatMoney(value: number | null | undefined) {
   });
 }
 
+function formatDateTime(value: string | null | undefined) {
+  if (!value) return "-";
+
+  return new Date(value).toLocaleDateString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 function ReportDropdown({
   title,
   description,
@@ -650,19 +662,73 @@ export default function RelatoriosPage() {
   ];
 
   return (
-    <div>
+    <div className="space-y-6">
       <PageHeader
         title="Relatórios de Vendas"
         description="Acompanhe faturamento, recebimentos, ticket médio, produtos mais vendidos e formas de pagamento por período."
       />
 
-      <div className="mb-6">
-        <ReportDropdown
-          title="Filtros do relatório"
-          description="Escolha o período e atualize os indicadores. Pedidos cancelados e estornados não entram nos cálculos."
-          icon={CalendarDays}
-          defaultOpen
-        >
+      <section className="overflow-hidden rounded-[2rem] border border-neutral-200 bg-white shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
+        <div className="relative overflow-hidden bg-neutral-950 p-6 text-white dark:bg-neutral-900 sm:p-7">
+          <div className="pointer-events-none absolute -right-16 -top-16 h-52 w-52 rounded-full bg-orange-500/25 blur-3xl" />
+          <div className="pointer-events-none absolute -bottom-20 left-10 h-48 w-48 rounded-full bg-blue-500/20 blur-3xl" />
+
+          <div className="relative flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
+            <div>
+              <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1.5 text-xs font-semibold text-white/80 ring-1 ring-white/10">
+                <BarChart3 className="h-3.5 w-3.5" />
+                {getPeriodLabel(period, startDate, endDate)}
+              </div>
+
+              <p className="mt-6 text-sm font-medium text-white/55">
+                Total vendido no período
+              </p>
+
+              <h2 className="mt-2 text-4xl font-semibold tracking-tight sm:text-5xl">
+                {loading ? "..." : formatMoney(totalSold)}
+              </h2>
+
+              <p className="mt-3 text-sm leading-6 text-white/60">
+                {orders.length} venda(s) consideradas • {formatMoney(totalPayments)} recebido(s)
+                {pendingAmount > 0 ? ` • ${formatMoney(pendingAmount)} pendente(s)` : ""}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 rounded-3xl bg-white/10 p-2 ring-1 ring-white/10 backdrop-blur">
+              <div className="rounded-2xl bg-white/10 px-4 py-3">
+                <p className="text-[11px] font-medium text-white/55">
+                  Vendas
+                </p>
+
+                <p className="mt-1 text-sm font-semibold text-white">
+                  {loading ? "..." : orders.length}
+                </p>
+              </div>
+
+              <div className="rounded-2xl bg-white/10 px-4 py-3">
+                <p className="text-[11px] font-medium text-white/55">
+                  Ticket
+                </p>
+
+                <p className="mt-1 text-sm font-semibold text-white">
+                  {loading ? "..." : formatMoney(averageTicket)}
+                </p>
+              </div>
+
+              <div className="rounded-2xl bg-white/10 px-4 py-3">
+                <p className="text-[11px] font-medium text-white/55">
+                  Produtos
+                </p>
+
+                <p className="mt-1 text-sm font-semibold text-white">
+                  {loading ? "..." : bestSellingProducts.length}
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="border-t border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900">
           <div className="grid gap-4 xl:grid-cols-[260px_1fr_auto] xl:items-end">
             <div>
               <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
@@ -672,7 +738,7 @@ export default function RelatoriosPage() {
               <select
                 value={period}
                 onChange={(event) => setPeriod(event.target.value as Period)}
-                className="h-11 w-full rounded-xl border border-neutral-300 bg-white px-3 text-sm font-medium text-neutral-950 outline-none transition focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50"
+                className="h-11 w-full rounded-2xl border border-neutral-200 bg-neutral-50 px-3 text-sm font-medium text-neutral-950 outline-none transition focus:border-orange-500 focus:bg-white dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-50"
               >
                 {periodOptions.map((option) => (
                   <option key={option.value} value={option.value}>
@@ -693,7 +759,7 @@ export default function RelatoriosPage() {
                     type="date"
                     value={startDate}
                     onChange={(event) => setStartDate(event.target.value)}
-                    className="h-11 w-full rounded-xl border border-neutral-300 bg-white px-3 text-sm text-neutral-950 outline-none transition focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50"
+                    className="h-11 w-full rounded-2xl border border-neutral-200 bg-neutral-50 px-3 text-sm text-neutral-950 outline-none transition focus:border-orange-500 focus:bg-white dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-50"
                   />
                 </div>
 
@@ -706,22 +772,14 @@ export default function RelatoriosPage() {
                     type="date"
                     value={endDate}
                     onChange={(event) => setEndDate(event.target.value)}
-                    className="h-11 w-full rounded-xl border border-neutral-300 bg-white px-3 text-sm text-neutral-950 outline-none transition focus:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-50"
+                    className="h-11 w-full rounded-2xl border border-neutral-200 bg-neutral-50 px-3 text-sm text-neutral-950 outline-none transition focus:border-orange-500 focus:bg-white dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-50"
                   />
                 </div>
               </div>
             ) : (
               <div className="rounded-2xl border border-neutral-200 bg-neutral-50 px-4 py-3 dark:border-neutral-800 dark:bg-neutral-950">
-                <p className="text-xs font-medium uppercase tracking-wide text-neutral-400">
-                  Período selecionado
-                </p>
-
                 <p className="mt-1 text-sm font-semibold text-neutral-950 dark:text-neutral-50">
-                  {getPeriodLabel(period, startDate, endDate)}
-                </p>
-
-                <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                  O relatório é atualizado automaticamente ao trocar períodos rápidos.
+                  Períodos rápidos atualizam automaticamente.
                 </p>
               </div>
             )}
@@ -730,14 +788,14 @@ export default function RelatoriosPage() {
               type="button"
               onClick={loadReports}
               disabled={loading}
-              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-orange-500 px-4 text-sm font-semibold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-60"
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-2xl bg-neutral-950 px-4 text-sm font-semibold text-white transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-neutral-50 dark:text-neutral-950 dark:hover:bg-neutral-200"
             >
               <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
               Atualizar
             </button>
           </div>
-        </ReportDropdown>
-      </div>
+        </div>
+      </section>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {reportCards.map((card) => {
@@ -746,15 +804,15 @@ export default function RelatoriosPage() {
           return (
             <div
               key={card.label}
-              className="rounded-3xl border border-neutral-200 bg-white p-5 shadow-sm dark:border-neutral-800 dark:bg-neutral-900"
+              className="rounded-[1.75rem] border border-neutral-200 bg-white p-5 shadow-sm transition hover:bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900 dark:hover:bg-neutral-800/60"
             >
               <div className="flex items-start justify-between gap-4">
-                <div>
-                  <p className="text-sm text-neutral-500 dark:text-neutral-400">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-neutral-500 dark:text-neutral-400">
                     {card.label}
                   </p>
 
-                  <h2 className="mt-3 text-2xl font-bold tracking-tight text-neutral-950 dark:text-neutral-50">
+                  <h2 className="mt-3 text-2xl font-semibold tracking-tight text-neutral-950 dark:text-neutral-50">
                     {card.value}
                   </h2>
 
@@ -764,7 +822,7 @@ export default function RelatoriosPage() {
                 </div>
 
                 <div
-                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${card.iconBoxClassName}`}
+                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${card.iconBoxClassName}`}
                 >
                   <Icon className={`h-5 w-5 ${card.iconClassName}`} />
                 </div>
@@ -774,15 +832,26 @@ export default function RelatoriosPage() {
         })}
       </div>
 
-      <div className="mt-6 grid gap-6 xl:grid-cols-[380px_1fr]">
+      <div className="grid gap-6 xl:grid-cols-[380px_1fr]">
         <div className="space-y-6">
-          <ReportDropdown
-            title="Formas de pagamento"
-            description="Recebimento por método, considerando pagamentos múltiplos."
-            icon={CreditCard}
-            defaultOpen
-          >
-            <div className="space-y-3">
+          <div className="rounded-[1.75rem] border border-neutral-200 bg-white p-5 shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
+            <div className="flex items-start gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-neutral-100 text-neutral-800 dark:bg-neutral-800 dark:text-neutral-200">
+                <CreditCard className="h-5 w-5" />
+              </div>
+
+              <div>
+                <h2 className="font-semibold text-neutral-950 dark:text-neutral-50">
+                  Formas de pagamento
+                </h2>
+
+                <p className="mt-1 text-sm leading-5 text-neutral-500 dark:text-neutral-400">
+                  Recebimento por método no período.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-5 space-y-4">
               {paymentMethods.map((method) => {
                 const methodTotal = calculatePaymentMethodTotal(
                   orders,
@@ -793,21 +862,18 @@ export default function RelatoriosPage() {
                   totalPayments > 0 ? (methodTotal / totalPayments) * 100 : 0;
 
                 return (
-                  <div
-                    key={method.value}
-                    className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950"
-                  >
-                    <div className="flex items-center justify-between gap-4">
+                  <div key={method.value}>
+                    <div className="mb-2 flex items-center justify-between gap-4">
                       <span className="text-sm font-medium text-neutral-600 dark:text-neutral-300">
                         {method.label}
                       </span>
 
-                      <span className="font-semibold text-neutral-950 dark:text-neutral-50">
+                      <span className="text-sm font-semibold text-neutral-950 dark:text-neutral-50">
                         {formatMoney(methodTotal)}
                       </span>
                     </div>
 
-                    <div className="mt-3 h-2 overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800">
+                    <div className="h-2 overflow-hidden rounded-full bg-neutral-100 dark:bg-neutral-800">
                       <div
                         className="h-full rounded-full bg-orange-500"
                         style={{
@@ -816,7 +882,7 @@ export default function RelatoriosPage() {
                       />
                     </div>
 
-                    <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">
+                    <p className="mt-1 text-xs text-neutral-400 dark:text-neutral-500">
                       {percentage.toLocaleString("pt-BR", {
                         minimumFractionDigits: 0,
                         maximumFractionDigits: 1,
@@ -827,175 +893,165 @@ export default function RelatoriosPage() {
                 );
               })}
             </div>
-          </ReportDropdown>
+          </div>
 
-          <ReportDropdown
-            title="Produtos mais vendidos"
-            description="Ranking por quantidade vendida no período."
-            icon={BarChart3}
-            defaultOpen
-          >
-            {bestSellingProducts.length === 0 ? (
+          <div className="rounded-[1.75rem] border border-neutral-200 bg-white p-5 shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
+            <div className="flex items-start gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-orange-50 text-orange-600 dark:bg-orange-500/10 dark:text-orange-400">
+                <BarChart3 className="h-5 w-5" />
+              </div>
+
+              <div>
+                <h2 className="font-semibold text-neutral-950 dark:text-neutral-50">
+                  Produtos mais vendidos
+                </h2>
+
+                <p className="mt-1 text-sm leading-5 text-neutral-500 dark:text-neutral-400">
+                  Ranking por quantidade vendida.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-5">
+              {bestSellingProducts.length === 0 ? (
+                <EmptyState
+                  icon={BarChart3}
+                  title="Nenhum produto vendido"
+                  description="Os produtos mais vendidos aparecerão aqui conforme as vendas forem registradas."
+                />
+              ) : (
+                <div className="space-y-3">
+                  {bestSellingProducts.map((product, index) => (
+                    <div
+                      key={product.id}
+                      className="flex items-center justify-between gap-4 rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-sm font-bold text-orange-600 dark:bg-orange-500/10 dark:text-orange-400">
+                          {index + 1}
+                        </div>
+
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-neutral-950 dark:text-neutral-50">
+                            {product.name}
+                          </p>
+
+                          <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                            {product.quantity} unidade(s)
+                          </p>
+                        </div>
+                      </div>
+
+                      <p className="shrink-0 text-sm font-semibold text-orange-600 dark:text-orange-400">
+                        {formatMoney(product.total)}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="rounded-[1.75rem] border border-neutral-200 bg-white p-5 shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
+          <div className="flex flex-col gap-3 border-b border-neutral-200 pb-5 dark:border-neutral-800 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-neutral-100 text-neutral-800 dark:bg-neutral-800 dark:text-neutral-200">
+                <ReceiptText className="h-5 w-5" />
+              </div>
+
+              <div>
+                <h2 className="font-semibold text-neutral-950 dark:text-neutral-50">
+                  Vendas recentes
+                </h2>
+
+                <p className="mt-1 text-sm leading-5 text-neutral-500 dark:text-neutral-400">
+                  Últimas vendas consideradas no período selecionado.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-5">
+            {loading ? (
+              <p className="text-sm text-neutral-500 dark:text-neutral-400">
+                Carregando relatório...
+              </p>
+            ) : orders.length === 0 ? (
               <EmptyState
                 icon={BarChart3}
-                title="Nenhum produto vendido"
-                description="Os produtos mais vendidos aparecerão aqui conforme as vendas forem registradas."
+                title="Nenhuma venda encontrada"
+                description="Não encontramos vendas pagas ou parcialmente pagas no período selecionado."
               />
             ) : (
               <div className="space-y-3">
-                {bestSellingProducts.map((product, index) => (
-                  <div
-                    key={product.id}
-                    className="flex items-center justify-between gap-4 rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-sm font-bold text-orange-600 dark:bg-orange-500/10 dark:text-orange-400">
-                        {index + 1}
-                      </div>
-
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-neutral-950 dark:text-neutral-50">
-                          {product.name}
-                        </p>
-
-                        <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                          {product.quantity} unidade(s)
-                        </p>
-                      </div>
-                    </div>
-
-                    <p className="shrink-0 text-sm font-semibold text-orange-600 dark:text-orange-400">
-                      {formatMoney(product.total)}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            )}
-          </ReportDropdown>
-        </div>
-
-        <ReportDropdown
-          title="Vendas recentes"
-          description="Últimas vendas consideradas no período selecionado."
-          icon={ReceiptText}
-          defaultOpen
-        >
-          {loading ? (
-            <p className="text-sm text-neutral-500 dark:text-neutral-400">
-              Carregando relatório...
-            </p>
-          ) : orders.length === 0 ? (
-            <EmptyState
-              icon={BarChart3}
-              title="Nenhuma venda encontrada"
-              description="Não encontramos vendas pagas ou parcialmente pagas no período selecionado."
-            />
-          ) : (
-            <div className="overflow-hidden rounded-2xl border border-neutral-200 dark:border-neutral-800">
-              <div className="hidden grid-cols-[1fr_1fr_1fr_120px_120px] gap-4 border-b border-neutral-200 bg-neutral-50 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400 md:grid">
-                <span>Pedido</span>
-                <span>Data</span>
-                <span>Pagamento</span>
-                <span className="text-right">Recebido</span>
-                <span className="text-right">Total</span>
-              </div>
-
-              <div className="divide-y divide-neutral-200 dark:divide-neutral-800">
                 {orders.map((order) => {
                   const paymentTotal = getOrderPaymentTotal(order);
 
                   return (
                     <div
                       key={order.id}
-                      className="grid gap-3 p-4 md:grid-cols-[1fr_1fr_1fr_120px_120px] md:items-center"
+                      className="grid gap-4 rounded-2xl border border-neutral-200 bg-neutral-50 p-4 transition hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-950 dark:hover:bg-neutral-800/70 md:grid-cols-[1fr_auto] md:items-center"
                     >
-                      <div>
-                        <p className="text-xs font-medium uppercase tracking-wide text-neutral-400 md:hidden">
-                          Pedido
-                        </p>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="text-sm font-semibold text-neutral-950 dark:text-neutral-50">
+                            {getOrderReference(order)}
+                          </p>
 
-                        <p className="text-sm font-semibold text-neutral-950 dark:text-neutral-50">
-                          {getOrderReference(order)}
+                          <span
+                            className={`inline-flex rounded-full px-2.5 py-1 text-[11px] font-medium ${getStatusClass(
+                              order.status,
+                            )}`}
+                          >
+                            {getStatusLabel(order.status)}
+                          </span>
+                        </div>
+
+                        <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                          {getOrderMainLabel(order)} • {formatDateTime(order.created_at)}
                         </p>
 
                         <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                          {getOrderMainLabel(order)}
-                        </p>
-
-                        <span
-                          className={`mt-2 inline-flex rounded-full px-2.5 py-1 text-[11px] font-medium ${getStatusClass(
-                            order.status,
-                          )}`}
-                        >
-                          {getStatusLabel(order.status)}
-                        </span>
-                      </div>
-
-                      <div>
-                        <p className="text-xs font-medium uppercase tracking-wide text-neutral-400 md:hidden">
-                          Data
-                        </p>
-
-                        <p className="text-sm text-neutral-600 dark:text-neutral-300">
-                          {new Date(order.created_at).toLocaleDateString(
-                            "pt-BR",
-                            {
-                              day: "2-digit",
-                              month: "2-digit",
-                              year: "numeric",
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            },
-                          )}
-                        </p>
-                      </div>
-
-                      <div>
-                        <p className="text-xs font-medium uppercase tracking-wide text-neutral-400 md:hidden">
-                          Pagamento
-                        </p>
-
-                        <p className="text-sm text-neutral-600 dark:text-neutral-300">
                           {getPaymentSummaryLabel(order)}
+                          {getPayments(order).length > 1
+                            ? ` • ${getPayments(order)
+                                .map((payment) =>
+                                  getPaymentMethodLabel(payment.payment_method),
+                                )
+                                .join(" + ")}`
+                            : ""}
                         </p>
+                      </div>
 
-                        {getPayments(order).length > 1 && (
-                          <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                            {getPayments(order)
-                              .map((payment) =>
-                                getPaymentMethodLabel(payment.payment_method),
-                              )
-                              .join(" + ")}
+                      <div className="grid grid-cols-2 gap-3 md:min-w-[210px]">
+                        <div className="rounded-xl bg-white px-3 py-2 text-right dark:bg-neutral-900">
+                          <p className="text-[11px] text-neutral-400">
+                            Recebido
                           </p>
-                        )}
-                      </div>
 
-                      <div className="md:text-right">
-                        <p className="text-xs font-medium uppercase tracking-wide text-neutral-400 md:hidden">
-                          Recebido
-                        </p>
+                          <p className="text-sm font-semibold text-green-600 dark:text-green-400">
+                            {formatMoney(paymentTotal)}
+                          </p>
+                        </div>
 
-                        <p className="text-sm font-semibold text-green-600 dark:text-green-400">
-                          {formatMoney(paymentTotal)}
-                        </p>
-                      </div>
+                        <div className="rounded-xl bg-white px-3 py-2 text-right dark:bg-neutral-900">
+                          <p className="text-[11px] text-neutral-400">
+                            Total
+                          </p>
 
-                      <div className="md:text-right">
-                        <p className="text-xs font-medium uppercase tracking-wide text-neutral-400 md:hidden">
-                          Total
-                        </p>
-
-                        <p className="text-sm font-semibold text-orange-600 dark:text-orange-400">
-                          {formatMoney(order.total)}
-                        </p>
+                          <p className="text-sm font-semibold text-orange-600 dark:text-orange-400">
+                            {formatMoney(order.total)}
+                          </p>
+                        </div>
                       </div>
                     </div>
                   );
                 })}
               </div>
-            </div>
-          )}
-        </ReportDropdown>
+            )}
+          </div>
+        </div>
       </div>
     </div>
   );

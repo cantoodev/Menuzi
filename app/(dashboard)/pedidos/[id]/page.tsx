@@ -79,6 +79,50 @@ type WhatsAppNotificationResponse = {
   error?: string;
 };
 
+
+type LoyaltyAwardResponse = {
+  success?: boolean;
+  awarded?: boolean;
+  alreadyAwarded?: boolean;
+  skipped?: boolean;
+  points?: number;
+  error?: string;
+};
+
+async function awardOrderLoyaltyPoints(orderId: string) {
+  try {
+    const response = await fetch("/api/loyalty/award-order-points", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        orderId,
+      }),
+    });
+
+    const result = (await response.json().catch(() => null)) as
+      | LoyaltyAwardResponse
+      | null;
+
+    if (!response.ok) {
+      toast.warning(
+        result?.error ||
+          "Pagamento registrado, mas não foi possível gerar pontos de fidelidade.",
+      );
+      return;
+    }
+
+    if (result?.awarded && Number(result.points || 0) > 0) {
+      toast.success(`${result.points} ponto(s) adicionados à fidelidade.`);
+    }
+  } catch {
+    toast.warning(
+      "Pagamento registrado, mas não foi possível gerar pontos de fidelidade.",
+    );
+  }
+}
+
 type Payment = {
   payment_method: string;
   amount: number;
@@ -1065,6 +1109,7 @@ export default function PedidoDetalhesPage() {
     );
 
     if (isFullyPaid) {
+      await awardOrderLoyaltyPoints(order.id);
       void sendOrderWhatsAppNotification("payment_confirmed", order.id);
     }
 
@@ -1081,6 +1126,27 @@ export default function PedidoDetalhesPage() {
 
     setWhatsAppOptionsOpen(false);
     window.open(url, "_blank", "noopener,noreferrer");
+  }
+
+  async function removeOrderLoyaltyPoints(currentOrder: Order) {
+    const { error } = await supabase
+      .from("loyalty_movements")
+      .delete()
+      .eq("company_id", currentOrder.company_id)
+      .eq("order_id", currentOrder.id)
+      .eq("type", "add");
+
+    if (error) {
+      return {
+        success: false,
+        error: error.message,
+      };
+    }
+
+    return {
+      success: true,
+      error: null,
+    };
   }
 
   async function removeOrderFinancialEntries(currentOrder: Order) {
@@ -1256,10 +1322,79 @@ export default function PedidoDetalhesPage() {
 
     toast.success("Status do pedido atualizado.");
 
+    if (
+      nextStatus === "closed" ||
+      nextStatus === "finished" ||
+      nextStatus === "delivered"
+    ) {
+      void awardOrderLoyaltyPoints(order.id);
+    }
+
     if (notificationEvent) {
       void sendOrderWhatsAppNotification(notificationEvent, order.id);
     }
 
+    setActionLoading(null);
+  }
+
+  async function handleRefundPayment() {
+    if (!order) return;
+
+    if (!hasRegisteredPayment(order)) {
+      toast.warning("Este pedido não possui pagamento registrado para estornar.");
+      return;
+    }
+
+    if (order.payment_status === "refunded") {
+      toast.info("Este pagamento já está marcado como estornado.");
+      return;
+    }
+
+    const confirmed = window.confirm(
+      "Tem certeza que deseja estornar o pagamento deste pedido? As entradas financeiras e pontos de fidelidade vinculados ao pedido serão removidos.",
+    );
+
+    if (!confirmed) return;
+
+    setActionLoading("payment-refunded");
+
+    const financialCleanupResult = await removeOrderFinancialEntries(order);
+
+    if (!financialCleanupResult.success) {
+      toast.error(
+        financialCleanupResult.error ||
+          "Não foi possível remover as entradas financeiras deste pedido.",
+      );
+      setActionLoading(null);
+      return;
+    }
+
+    const loyaltyCleanupResult = await removeOrderLoyaltyPoints(order);
+
+    if (!loyaltyCleanupResult.success) {
+      toast.warning(
+        loyaltyCleanupResult.error ||
+          "Pagamento estornado, mas não foi possível remover os pontos de fidelidade.",
+      );
+    }
+
+    const { error } = await supabase
+      .from("orders")
+      .update({
+        payment_status: "refunded",
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", order.id);
+
+    if (error) {
+      toast.error(error.message);
+      setActionLoading(null);
+      return;
+    }
+
+    await getOrder();
+
+    toast.success("Pagamento estornado e removido do financeiro.");
     setActionLoading(null);
   }
 
@@ -1268,6 +1403,20 @@ export default function PedidoDetalhesPage() {
 
     if (nextStatus === "paid") {
       handleOpenPaymentModal();
+      return;
+    }
+
+    if (nextStatus === "pending" && hasRegisteredPayment(order)) {
+      toast.warning(
+        "Este pedido já possui pagamento registrado. Para desfazer, use Estornar pagamento.",
+      );
+      return;
+    }
+
+    if (nextStatus === "pending" && order.payment_status === "refunded") {
+      toast.warning(
+        "Este pagamento já foi estornado. Registre um novo pagamento se necessário.",
+      );
       return;
     }
 
@@ -1741,7 +1890,7 @@ export default function PedidoDetalhesPage() {
                       Pagamento
                     </p>
 
-                    <div className="grid gap-2 sm:grid-cols-2">
+                    <div className="grid gap-2 sm:grid-cols-3">
                       <button
                         type="button"
                         onClick={() => handleChangePaymentStatus("paid")}
@@ -1759,10 +1908,29 @@ export default function PedidoDetalhesPage() {
                       <button
                         type="button"
                         onClick={() => handleChangePaymentStatus("pending")}
-                        disabled={!!actionLoading}
+                        disabled={
+                          !!actionLoading ||
+                          registeringPayment ||
+                          hasRegisteredPayment(order) ||
+                          order.payment_status === "refunded"
+                        }
                         className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-yellow-200 bg-yellow-50 px-3 text-xs font-semibold text-yellow-700 transition hover:bg-yellow-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-yellow-500/20 dark:bg-yellow-500/10 dark:text-yellow-400 dark:hover:bg-yellow-500/20"
                       >
                         Pendente
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleRefundPayment}
+                        disabled={
+                          !!actionLoading ||
+                          registeringPayment ||
+                          !hasRegisteredPayment(order) ||
+                          order.payment_status === "refunded"
+                        }
+                        className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3 text-xs font-semibold text-red-700 transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-400 dark:hover:bg-red-500/20"
+                      >
+                        Estornar
                       </button>
                     </div>
                   </div>
