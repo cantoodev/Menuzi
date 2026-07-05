@@ -10,6 +10,7 @@ import {
 import { useParams } from "next/navigation";
 import {
   AlertTriangle,
+  ArrowRight,
   Check,
   CheckCircle2,
   Banknote,
@@ -18,6 +19,7 @@ import {
   ChevronLeft,
   ChevronDown,
   Clock,
+  Gift,
   Heart,
   Info,
   Loader2,
@@ -114,6 +116,26 @@ type PublicMenuBanner = {
   ends_at: string | null;
 };
 
+type PublicStoreReview = {
+  id: string;
+  rating: number;
+  comment: string | null;
+  customerDisplayName: string;
+  createdAt: string;
+};
+
+type PublicStoreReviewSummary = {
+  average: number;
+  total: number;
+};
+
+type PublicStoreReviewsResponse = {
+  success: boolean;
+  error?: string;
+  summary?: PublicStoreReviewSummary;
+  reviews?: PublicStoreReview[];
+};
+
 type OptionItem = {
   id: string;
   group_id: string;
@@ -163,6 +185,7 @@ type PublicOrderHistoryOption = {
 
 type PublicOrderHistoryItem = {
   id: string;
+  productId?: string | null;
   productName: string | null;
   quantity: number | null;
   unitPrice: number | null;
@@ -187,10 +210,32 @@ type PublicOrderHistoryOrder = {
   items: PublicOrderHistoryItem[];
 };
 
+
+type PublicOrderHistoryLoyaltyOrderPoints = {
+  orderId: string | null;
+  points: number | null;
+};
+
+type PublicOrderHistoryLoyalty = {
+  enabled: boolean;
+  customerFound: boolean;
+  pointsBalance: number;
+  totalAddedPoints: number;
+  totalRedeemedPoints: number;
+  pointsToRedeem: number | null;
+  discountValue: number | null;
+  moneyPerPoint: number | null;
+  description: string | null;
+  pointsMissingToRedeem: number;
+  rewardAvailable: boolean;
+  orderPoints: PublicOrderHistoryLoyaltyOrderPoints[];
+};
+
 type PublicOrderHistoryResponse = {
   success: boolean;
   error?: string;
   orders?: PublicOrderHistoryOrder[];
+  loyalty?: PublicOrderHistoryLoyalty | null;
 };
 
 type OrderType = "pickup" | "delivery";
@@ -283,6 +328,29 @@ function getProductImageFallbackStyle(value: string | null | undefined) {
   };
 }
 
+function formatPublicReviewDate(value: string | null | undefined) {
+  if (!value) return "recentemente";
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "recentemente";
+  }
+
+  const diffInDays = Math.floor(
+    (Date.now() - date.getTime()) / (1000 * 60 * 60 * 24),
+  );
+
+  if (diffInDays <= 0) return "hoje";
+  if (diffInDays === 1) return "há 1 dia";
+  if (diffInDays < 30) return `há ${diffInDays} dias`;
+
+  return date.toLocaleDateString("pt-BR", {
+    month: "short",
+    year: "numeric",
+  });
+}
+
 
 
 export default function PublicMenuPage() {
@@ -296,6 +364,12 @@ export default function PublicMenuPage() {
   const [optionGroups, setOptionGroups] = useState<OptionGroup[]>([]);
   const [dailySpecials, setDailySpecials] = useState<ProductDailySpecial[]>([]);
   const [menuBanners, setMenuBanners] = useState<PublicMenuBanner[]>([]);
+  const [reviewsSummary, setReviewsSummary] =
+    useState<PublicStoreReviewSummary>({
+      average: 0,
+      total: 0,
+    });
+  const [storeReviews, setStoreReviews] = useState<PublicStoreReview[]>([]);
 
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [search, setSearch] = useState("");
@@ -310,6 +384,7 @@ export default function PublicMenuPage() {
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const [orderHistoryOpen, setOrderHistoryOpen] = useState(false);
+  const [reviewsOpen, setReviewsOpen] = useState(false);
 
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
@@ -342,6 +417,15 @@ export default function PublicMenuPage() {
   const [createdOrderNumber, setCreatedOrderNumber] = useState<number | null>(
     null,
   );
+
+  useEffect(() => {
+    if (!company?.name) {
+      document.title = "Menuzi";
+      return;
+    }
+
+    document.title = `${company.name} - Menuzi`;
+  }, [company?.name]);
 
   const [loading, setLoading] = useState(true);
 
@@ -420,6 +504,7 @@ export default function PublicMenuPage() {
       getOptionGroups(currentCompany.id),
       getDailySpecials(currentCompany.id),
       getMenuBanners(currentCompany.id),
+      getPublicReviews(currentCompany.slug),
     ]);
 
     setLoading(false);
@@ -547,6 +632,36 @@ export default function PublicMenuPage() {
     setMenuBanners((data || []) as PublicMenuBanner[]);
   }
 
+  async function getPublicReviews(companySlug: string) {
+    try {
+      const response = await fetch(
+        `/api/reviews/public?slug=${encodeURIComponent(companySlug)}`,
+        {
+          cache: "no-store",
+        },
+      );
+
+      const result = (await response.json()) as PublicStoreReviewsResponse;
+
+      if (!response.ok || !result.success) {
+        setReviewsSummary({ average: 0, total: 0 });
+        setStoreReviews([]);
+        return;
+      }
+
+      setReviewsSummary(
+        result.summary || {
+          average: 0,
+          total: 0,
+        },
+      );
+      setStoreReviews(result.reviews || []);
+    } catch {
+      setReviewsSummary({ average: 0, total: 0 });
+      setStoreReviews([]);
+    }
+  }
+
   function isMenuBannerVisible(banner: PublicMenuBanner) {
     const now = new Date().getTime();
 
@@ -645,6 +760,108 @@ export default function PublicMenuPage() {
       .join("|");
 
     return `${productId}__${optionKey || "sem-acrescimos"}`;
+  }
+
+
+  function normalizeReorderText(value: string | null | undefined) {
+    return String(value || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function findProductForReorder(item: PublicOrderHistoryItem) {
+    const productId = String(item.productId || "").trim();
+
+    if (productId) {
+      const productById = products.find(
+        (product) => product.id === productId && product.active,
+      );
+
+      if (productById) {
+        return productById;
+      }
+    }
+
+    const productName = normalizeReorderText(item.productName);
+
+    if (!productName) {
+      return null;
+    }
+
+    return (
+      products.find(
+        (product) => product.active && normalizeReorderText(product.name) === productName,
+      ) || null
+    );
+  }
+
+  function getReorderSelectedOptions(
+    product: Product,
+    item: PublicOrderHistoryItem,
+  ) {
+    const groups = getProductOptionGroups(product.id);
+
+    return item.options
+      .map((historyOption) => {
+        const optionName = normalizeReorderText(historyOption.optionName);
+        const groupName = normalizeReorderText(historyOption.groupName);
+
+        if (!optionName) {
+          return null;
+        }
+
+        const group =
+          groups.find((currentGroup) => {
+            return normalizeReorderText(currentGroup.name) === groupName;
+          }) ||
+          groups.find((currentGroup) => {
+            return Boolean(
+              currentGroup.product_option_items?.some((optionItem) => {
+                return normalizeReorderText(optionItem.name) === optionName;
+              }),
+            );
+          });
+
+        const optionItem = group?.product_option_items?.find((currentOption) => {
+          return normalizeReorderText(currentOption.name) === optionName;
+        });
+
+        if (!group || !optionItem) {
+          return null;
+        }
+
+        return {
+          groupId: group.id,
+          groupName: group.name,
+          optionItemId: optionItem.id,
+          optionName: optionItem.name,
+          priceDelta: Number(optionItem.price_delta || 0),
+          quantity: Math.max(1, Number(historyOption.quantity || 1)),
+        };
+      })
+      .filter((option): option is SelectedOption => Boolean(option));
+  }
+
+  function isReorderSelectionValid(product: Product, options: SelectedOption[]) {
+    const groups = getProductOptionGroups(product.id);
+
+    for (const group of groups) {
+      const selectedCount = options.filter((option) => {
+        return option.groupId === group.id;
+      }).length;
+
+      const minSelect = Number(group.min_select || 0);
+      const maxSelect = Number(group.max_select || 1);
+
+      if (selectedCount < minSelect || selectedCount > maxSelect) {
+        return false;
+      }
+    }
+
+    return true;
   }
 
   function getMinutesFromTime(time: string) {
@@ -909,6 +1126,94 @@ export default function PublicMenuPage() {
         },
       ];
     });
+  }
+
+
+  function handleReorderFromHistory(order: PublicOrderHistoryOrder) {
+    if (!isCompanyOpen()) {
+      toast.warning("O estabelecimento está fechado no momento.");
+      return;
+    }
+
+    const unavailableItems: string[] = [];
+    const recreatedItems: CartItem[] = [];
+
+    for (const item of order.items) {
+      const product = findProductForReorder(item);
+
+      if (!product) {
+        unavailableItems.push(item.productName || "Produto indisponível");
+        continue;
+      }
+
+      const selectedOptions = getReorderSelectedOptions(product, item);
+
+      if (!isReorderSelectionValid(product, selectedOptions)) {
+        unavailableItems.push(`${product.name} (opções alteradas)`);
+        continue;
+      }
+
+      const quantity = Math.max(1, Number(item.quantity || 1));
+      const cartId = getSelectionKey(product.id, selectedOptions);
+
+      recreatedItems.push({
+        cartId,
+        product,
+        quantity,
+        notes: item.notes || "",
+        selectedOptions,
+      });
+    }
+
+    if (recreatedItems.length === 0) {
+      toast.error(
+        "Não foi possível recriar esse pedido. Alguns produtos ou opções podem ter sido alterados.",
+      );
+      return;
+    }
+
+    setCreatedOrderNumber(null);
+    setOrderType(order.orderType === "delivery" ? "delivery" : "pickup");
+    resetDeliveryCalculation();
+    setCheckoutOpen(false);
+    setOrderHistoryOpen(false);
+    setCartOpen(true);
+
+    setCart((currentCart) => {
+      const nextCart = [...currentCart];
+
+      for (const recreatedItem of recreatedItems) {
+        const existingItemIndex = nextCart.findIndex((cartItem) => {
+          return cartItem.cartId === recreatedItem.cartId;
+        });
+
+        if (existingItemIndex >= 0) {
+          const existingItem = nextCart[existingItemIndex];
+
+          nextCart[existingItemIndex] = {
+            ...existingItem,
+            quantity: existingItem.quantity + recreatedItem.quantity,
+            notes: existingItem.notes || recreatedItem.notes,
+          };
+
+          continue;
+        }
+
+        nextCart.push(recreatedItem);
+      }
+
+      return nextCart;
+    });
+
+    const orderLabel = order.orderNumber ? `#${order.orderNumber}` : "selecionado";
+
+    toast.success(`Pedido ${orderLabel} adicionado ao carrinho.`);
+
+    if (unavailableItems.length > 0) {
+      toast.warning(
+        `${unavailableItems.length} item(ns) não foram adicionados porque mudaram ou não estão mais disponíveis.`,
+      );
+    }
   }
 
   function decreaseCartItem(cartId: string) {
@@ -1379,7 +1684,28 @@ export default function PublicMenuPage() {
           <div className="absolute inset-0 bg-gradient-to-b from-black/65 via-black/35 to-black/75" />
 
           <div className="absolute inset-x-0 top-0 z-10 mx-auto flex w-full max-w-3xl items-center justify-between px-4 pt-4">
-            <ChevronLeft className="h-5 w-5" />
+            {reviewsSummary.total > 0 ? (
+              <button
+                type="button"
+                onClick={() => setReviewsOpen(true)}
+                className="inline-flex h-10 items-center gap-2 rounded-full bg-black/45 px-3 text-white backdrop-blur-md transition hover:bg-black/60"
+                aria-label="Ver avaliações da loja"
+              >
+                <Star className="h-4 w-4 fill-yellow-400 text-yellow-400" />
+                <span className="text-sm font-bold">
+                  {reviewsSummary.average.toLocaleString("pt-BR", {
+                    minimumFractionDigits: 1,
+                    maximumFractionDigits: 1,
+                  })}
+                </span>
+                <span className="text-xs text-white/70">
+                  ({reviewsSummary.total})
+                </span>
+              </button>
+            ) : (
+              <span className="h-10 w-10" />
+            )}
+
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -1495,6 +1821,14 @@ export default function PublicMenuPage() {
                   Seu número de pedido é #{createdOrderNumber}. Aguarde a
                   confirmação do restaurante.
                 </p>
+
+                <button
+                  type="button"
+                  onClick={() => setOrderHistoryOpen(true)}
+                  className="mt-3 inline-flex h-9 items-center justify-center rounded-xl bg-green-600 px-4 text-xs font-bold text-white transition hover:bg-green-700"
+                >
+                  Acompanhar pedido
+                </button>
               </div>
             </div>
           </div>
@@ -1603,7 +1937,6 @@ export default function PublicMenuPage() {
 
                     <div className="relative min-h-36 p-5 text-white">
                       <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-3 py-1 text-[11px] font-bold uppercase tracking-wide backdrop-blur">
-                        <Sparkles className="h-3.5 w-3.5" />
                         {banner.badge_text || "Promoção"}
                       </span>
 
@@ -1720,19 +2053,21 @@ export default function PublicMenuPage() {
                 Destaques
               </h2>
 
-              <div className="grid grid-cols-3 gap-3">
-                {featuredProducts.map((product, index) => (
-                  <FeaturedProductCard
-                    key={product.id}
-                    product={product}
-                    index={index}
-                    onAdd={() => handleProductClick(product)}
-                    formatMoney={formatMoney}
-                    disabled={!openNow}
-                    hasOptions={getProductOptionGroups(product.id).length > 0}
-                    brandColor={brandColor}
-                  />
-                ))}
+              <div className="-mx-4 overflow-x-auto px-4 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <div className="flex gap-3">
+                  {featuredProducts.map((product, index) => (
+                    <FeaturedProductCard
+                      key={product.id}
+                      product={product}
+                      index={index}
+                      onAdd={() => handleProductClick(product)}
+                      formatMoney={formatMoney}
+                      disabled={!openNow}
+                      hasOptions={getProductOptionGroups(product.id).length > 0}
+                      brandColor={brandColor}
+                    />
+                  ))}
+                </div>
               </div>
             </div>
           )}
@@ -1765,13 +2100,12 @@ export default function PublicMenuPage() {
             <div className="space-y-8">
               {groupedProducts.map((group) => (
                 <div key={group.category.id}>
-                  <div className="mb-3 flex items-center gap-2">
+                  <div className="mb-3 flex items-center justify-between gap-3">
                     <h3 className="text-lg font-semibold">
                       {group.category.name}
                     </h3>
-                    <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-neutral-500 ring-1 ring-neutral-200 dark:bg-neutral-900 dark:ring-neutral-800">
-                      {group.products.length}
-                    </span>
+
+                    <span className="h-px flex-1 bg-neutral-200 dark:bg-neutral-800" />
                   </div>
 
                   <div className="space-y-3">
@@ -1817,6 +2151,15 @@ export default function PublicMenuPage() {
         onClose={() => setOrderHistoryOpen(false)}
         slug={slug}
         companyName={company.name}
+        onReorder={handleReorderFromHistory}
+      />
+
+      <PublicStoreReviewsModal
+        open={reviewsOpen}
+        onClose={() => setReviewsOpen(false)}
+        companyName={company.name}
+        summary={reviewsSummary}
+        reviews={storeReviews}
       />
 
       {cartItemsCount > 0 && (
@@ -2051,137 +2394,190 @@ export default function PublicMenuPage() {
         <div className="fixed inset-0 z-50">
           <div
             onClick={() => setCartOpen(false)}
-            className="absolute inset-0 bg-black/50 backdrop-blur-sm"
+            className="absolute inset-0 bg-black/45 backdrop-blur-sm"
           />
 
-          <div className="absolute inset-x-0 bottom-0 mx-auto max-h-[90vh] w-full max-w-2xl overflow-hidden rounded-t-[2rem] bg-white shadow-2xl dark:bg-neutral-950 sm:bottom-6 sm:rounded-[2rem]">
-            <div className="flex items-center justify-between border-b border-neutral-200 p-5 dark:border-neutral-800">
-              <div>
-                <h3 className="text-lg font-semibold">Seu pedido</h3>
-
-                <p className="text-sm text-neutral-500 dark:text-neutral-400">
-                  Revise os produtos antes de enviar.
-                </p>
-              </div>
-
-              <button
-                onClick={() => setCartOpen(false)}
-                className="flex h-10 w-10 items-center justify-center rounded-xl bg-neutral-100 text-neutral-500 transition hover:bg-neutral-200 dark:bg-neutral-900 dark:hover:bg-neutral-800"
-              >
-                <X className="h-5 w-5" />
-              </button>
+          <div className="absolute inset-x-0 bottom-0 mx-auto flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-[1.75rem] bg-white shadow-2xl dark:bg-neutral-950 sm:bottom-6 sm:rounded-[1.75rem]">
+            <div className="flex justify-center pt-3 sm:hidden">
+              <span className="h-1.5 w-12 rounded-full bg-neutral-300 dark:bg-neutral-700" />
             </div>
 
-            <div className="max-h-[55vh] space-y-3 overflow-y-auto p-5">
+            <div className="border-b border-neutral-200 px-5 pb-4 pt-4 dark:border-neutral-800 sm:px-6">
+              <div className="flex items-start justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <ShoppingBag className="h-5 w-5 text-[var(--menuzi-brand-text)]" />
+
+                    <h3 className="text-xl font-semibold tracking-tight text-neutral-950 dark:text-neutral-50">
+                      Carrinho
+                    </h3>
+
+                    {cartItemsCount > 0 && (
+                      <span className="rounded-full bg-[var(--menuzi-brand-soft)] px-2.5 py-1 text-xs font-bold text-[var(--menuzi-brand-text)]">
+                        {cartItemsCount} {cartItemsCount === 1 ? "item" : "itens"}
+                      </span>
+                    )}
+                  </div>
+
+                  <p className="mt-1 text-sm leading-6 text-neutral-500 dark:text-neutral-400">
+                    Confira seu pedido antes de finalizar.
+                  </p>
+                </div>
+
+                <button
+                  onClick={() => setCartOpen(false)}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-neutral-100 text-neutral-500 transition hover:bg-neutral-200 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                  aria-label="Fechar carrinho"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-neutral-50/70 p-4 dark:bg-neutral-950 sm:p-5">
               {cart.length === 0 ? (
-                <div className="rounded-3xl border border-dashed border-neutral-300 p-8 text-center dark:border-neutral-800">
+                <div className="rounded-3xl border border-dashed border-neutral-300 bg-white p-8 text-center dark:border-neutral-800 dark:bg-neutral-900">
                   <ShoppingBag className="mx-auto h-8 w-8 text-neutral-400" />
 
-                  <h4 className="mt-3 font-semibold">Carrinho vazio</h4>
+                  <h4 className="mt-3 font-semibold text-neutral-950 dark:text-neutral-50">
+                    Carrinho vazio
+                  </h4>
 
-                  <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
-                    Adicione produtos para montar seu pedido.
+                  <p className="mt-1 text-sm leading-6 text-neutral-500 dark:text-neutral-400">
+                    Escolha um produto no cardápio para começar seu pedido.
                   </p>
                 </div>
               ) : (
                 cart.map((item) => (
                   <div
                     key={item.cartId}
-                    className="rounded-3xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-900"
+                    className="rounded-3xl border border-neutral-200 bg-white p-3 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 sm:p-4"
                   >
-                    <div className="flex items-start justify-between gap-4">
-                      <div>
-                        <h4 className="font-semibold">{item.product.name}</h4>
+                    <div className="grid grid-cols-[64px_1fr_auto] gap-3">
+                      <div className="h-16 w-16 overflow-hidden rounded-2xl bg-neutral-200 dark:bg-neutral-800">
+                        {item.product.image_url ? (
+                          <img
+                            src={item.product.image_url}
+                            alt={item.product.name}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div
+                            className="flex h-full w-full items-center justify-center"
+                            style={getProductImageFallbackStyle(brandColor)}
+                          >
+                            <ShoppingBag className="h-5 w-5 text-white/75" />
+                          </div>
+                        )}
+                      </div>
 
-                        <p className="mt-1 text-sm text-[var(--menuzi-brand-text)] dark:text-[var(--menuzi-brand-text)]">
+                      <div className="min-w-0">
+                        <h4 className="line-clamp-2 text-sm font-semibold leading-5 text-neutral-950 dark:text-neutral-50">
+                          {item.product.name}
+                        </h4>
+
+                        <p className="mt-1 text-sm font-bold text-[var(--menuzi-brand-text)]">
                           {formatMoney(getCartItemUnitTotal(item))}
                         </p>
 
                         {item.selectedOptions.length > 0 && (
-                          <div className="mt-2 space-y-1 text-xs text-neutral-500 dark:text-neutral-400">
-                            {item.selectedOptions.map((option) => (
-                              <p key={option.optionItemId}>
-                                + {option.optionName}
-                                {option.priceDelta > 0
-                                  ? ` (${formatMoney(option.priceDelta)})`
-                                  : ""}
-                              </p>
+                          <div className="mt-2 flex flex-wrap gap-1">
+                            {item.selectedOptions.slice(0, 3).map((option) => (
+                              <span
+                                key={option.optionItemId}
+                                className="rounded-full bg-neutral-100 px-2 py-1 text-[10px] font-semibold text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400"
+                              >
+                                {option.optionName}
+                              </span>
                             ))}
+
+                            {item.selectedOptions.length > 3 && (
+                              <span className="rounded-full bg-neutral-100 px-2 py-1 text-[10px] font-semibold text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400">
+                                +{item.selectedOptions.length - 3}
+                              </span>
+                            )}
                           </div>
                         )}
                       </div>
 
                       <button
                         onClick={() => removeCartItem(item.cartId)}
-                        className="flex h-8 w-8 items-center justify-center rounded-xl text-red-500 transition hover:bg-red-50 dark:hover:bg-red-500/10"
+                        className="flex h-8 w-8 items-center justify-center rounded-xl text-neutral-400 transition hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-500/10"
+                        aria-label={`Remover ${item.product.name}`}
                       >
                         <X className="h-4 w-4" />
                       </button>
                     </div>
 
-                    <div className="mt-4 flex items-center justify-between">
-                      <div className="flex items-center gap-2">
+                    <div className="mt-3 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-1 rounded-2xl border border-neutral-200 bg-neutral-50 p-1 dark:border-neutral-800 dark:bg-neutral-950">
                         <button
                           onClick={() => decreaseCartItem(item.cartId)}
-                          className="flex h-9 w-9 items-center justify-center rounded-xl border border-neutral-300 bg-white transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:hover:bg-neutral-800"
+                          className="flex h-8 w-8 items-center justify-center rounded-xl bg-white text-neutral-700 shadow-sm transition hover:bg-neutral-100 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
+                          aria-label="Diminuir quantidade"
                         >
                           <Minus className="h-4 w-4" />
                         </button>
 
-                        <span className="min-w-6 text-center text-sm font-semibold">
+                        <span className="min-w-7 text-center text-sm font-bold text-neutral-950 dark:text-neutral-50">
                           {item.quantity}
                         </span>
 
                         <button
                           onClick={() => increaseCartItem(item.cartId)}
                           disabled={!openNow}
-                          className="flex h-9 w-9 items-center justify-center rounded-xl border border-neutral-300 bg-white transition hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-neutral-700 dark:bg-neutral-950 dark:hover:bg-neutral-800"
+                          className="flex h-8 w-8 items-center justify-center rounded-xl bg-white text-neutral-700 shadow-sm transition hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
+                          aria-label="Aumentar quantidade"
                         >
                           <Plus className="h-4 w-4" />
                         </button>
                       </div>
 
-                      <p className="font-semibold text-neutral-950 dark:text-neutral-50">
+                      <p className="text-sm font-bold text-neutral-950 dark:text-neutral-50">
                         {formatMoney(getCartItemTotal(item))}
                       </p>
                     </div>
 
                     <textarea
-                      placeholder="Observação. Ex: sem cebola, sem molho..."
+                      placeholder="Observação para este item"
                       value={item.notes}
                       onChange={(e) =>
                         updateCartItemNotes(item.cartId, e.target.value)
                       }
                       rows={2}
-                      className="mt-4 w-full resize-none rounded-2xl border border-neutral-300 bg-white px-3 py-2 text-sm outline-none transition placeholder:text-neutral-400 focus:border-[var(--menuzi-brand)] dark:border-neutral-700 dark:bg-neutral-950"
+                      className="mt-3 w-full resize-none rounded-2xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 outline-none transition placeholder:text-neutral-400 focus:border-[var(--menuzi-brand)] dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-50"
                     />
                   </div>
                 ))
               )}
             </div>
 
-            <div className="border-t border-neutral-200 p-5 dark:border-neutral-800">
-              <div className="mb-4 flex items-center justify-between">
-                <span className="text-sm font-medium text-neutral-500 dark:text-neutral-400">
-                  Total
-                </span>
+            <div className="border-t border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-950 sm:p-5">
+              <div className="mb-4 space-y-2 rounded-3xl bg-neutral-50 p-4 dark:bg-neutral-900">
+                <div className="flex items-center justify-between gap-4">
+                  <span className="text-sm text-neutral-500 dark:text-neutral-400">
+                    Subtotal
+                  </span>
 
-                <span className="text-2xl font-semibold text-[var(--menuzi-brand-text)] dark:text-[var(--menuzi-brand-text)]">
-                  {formatMoney(cartTotal)}
-                </span>
+                  <span className="text-base font-semibold text-neutral-950 dark:text-neutral-50">
+                    {formatMoney(cartTotal)}
+                  </span>
+                </div>
+
+                <p className="text-xs leading-5 text-neutral-500 dark:text-neutral-400">
+                  A taxa de entrega será calculada na próxima etapa, se você
+                  escolher delivery.
+                </p>
               </div>
 
               <button
                 onClick={() => setCheckoutOpen(true)}
                 disabled={cart.length === 0 || !openNow}
-                className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--menuzi-brand)] px-4 text-sm font-semibold text-white transition hover:bg-[var(--menuzi-brand-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--menuzi-brand)] px-4 text-sm font-bold text-white shadow-lg shadow-neutral-950/10 transition hover:bg-[var(--menuzi-brand-hover)] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {openNow ? "Finalizar pedido" : "Loja fechada"}
+                {openNow && <ArrowRight className="h-4 w-4" />}
               </button>
-
-              <p className="mt-3 text-center text-xs text-neutral-500 dark:text-neutral-400">
-                O pedido será enviado diretamente para o painel do restaurante.
-              </p>
             </div>
           </div>
         </div>
@@ -2194,25 +2590,34 @@ export default function PublicMenuPage() {
             className="fixed inset-0 bg-black/50 backdrop-blur-sm"
           />
 
-          <div className="relative z-10 mx-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-lg overflow-y-auto rounded-[2rem] bg-white p-5 shadow-2xl dark:bg-neutral-950 sm:max-h-[calc(100dvh-4rem)]">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h3 className="text-lg font-semibold">Finalizar pedido</h3>
+          <div className="relative z-10 mx-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-lg overflow-hidden rounded-[2rem] bg-white shadow-2xl dark:bg-neutral-950 sm:max-h-[calc(100dvh-4rem)]">
+            <div className="border-b border-neutral-200 px-5 pb-4 pt-5 dark:border-neutral-800 sm:px-6">
+              <div className="flex items-start justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <ReceiptText className="h-5 w-5 text-[var(--menuzi-brand-text)]" />
 
-                <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">
-                  Informe seus dados para enviar o pedido ao restaurante.
-                </p>
+                    <h3 className="text-xl font-semibold tracking-tight text-neutral-950 dark:text-neutral-50">
+                      Finalizar pedido
+                    </h3>
+                  </div>
+
+                  <p className="mt-1 text-sm leading-6 text-neutral-500 dark:text-neutral-400">
+                    Informe seus dados para o restaurante receber seu pedido.
+                  </p>
+                </div>
+
+                <button
+                  onClick={() => setCheckoutOpen(false)}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-neutral-100 text-neutral-500 transition hover:bg-neutral-200 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                  aria-label="Fechar finalização"
+                >
+                  <X className="h-5 w-5" />
+                </button>
               </div>
-
-              <button
-                onClick={() => setCheckoutOpen(false)}
-                className="flex h-9 w-9 items-center justify-center rounded-xl bg-neutral-100 text-neutral-500 transition hover:bg-neutral-200 dark:bg-neutral-900 dark:hover:bg-neutral-800"
-              >
-                <X className="h-4 w-4" />
-              </button>
             </div>
 
-            <div className="mt-5 space-y-4">
+            <div className="max-h-[calc(100dvh-10.5rem)] space-y-4 overflow-y-auto bg-neutral-50/70 p-5 dark:bg-neutral-950 sm:max-h-[calc(100dvh-13rem)]">
               <div>
                 <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
                   Nome
@@ -2241,21 +2646,21 @@ export default function PublicMenuPage() {
                 />
               </div>
 
-              <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-green-200 bg-green-50 p-4 transition hover:bg-green-100 dark:border-green-500/20 dark:bg-green-500/10 dark:hover:bg-green-500/15">
+              <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-neutral-200 bg-white p-4 transition hover:bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900 dark:hover:bg-neutral-800/70">
                 <input
                   type="checkbox"
                   checked={whatsappOptIn}
                   onChange={(e) => setWhatsappOptIn(e.target.checked)}
-                  className="mt-1 h-5 w-5 rounded border-green-300 accent-green-600"
+                  className="mt-1 h-5 w-5 rounded border-neutral-300 accent-[var(--menuzi-brand)]"
                 />
 
                 <span>
-                  <span className="block text-sm font-semibold text-green-800 dark:text-green-300">
-                    Quero receber atualizações deste pedido pelo WhatsApp.
+                  <span className="block text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                    Receber atualizações pelo WhatsApp
                   </span>
 
-                  <span className="mt-1 block text-xs leading-5 text-green-700/80 dark:text-green-300/80">
-                    O restaurante poderá enviar avisos como pedido aceito, em preparo, pronto e saiu para entrega.
+                  <span className="mt-1 block text-xs leading-5 text-neutral-500 dark:text-neutral-400">
+                    Avisos sobre confirmação, preparo e entrega do pedido.
                   </span>
                 </span>
               </label>
@@ -2499,7 +2904,7 @@ export default function PublicMenuPage() {
               )}
 
               {orderType === "delivery" && (
-                <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-900">
+                <div className="rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-900">
                   <div className="mb-3">
                     <p className="text-sm font-semibold text-neutral-950 dark:text-neutral-50">
                       Forma de pagamento
@@ -2687,9 +3092,19 @@ export default function PublicMenuPage() {
                   pickupMinimumMissing ||
                   (orderType === "delivery" && !deliveryCalculated)
                 }
-                className="inline-flex h-12 w-full items-center justify-center rounded-2xl bg-[var(--menuzi-brand)] px-4 text-sm font-semibold text-white transition hover:bg-[var(--menuzi-brand-hover)] disabled:cursor-not-allowed disabled:opacity-60"
+                className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--menuzi-brand)] px-4 text-sm font-bold text-white shadow-xl shadow-black/10 transition hover:-translate-y-0.5 hover:bg-[var(--menuzi-brand-hover)] disabled:cursor-not-allowed disabled:opacity-60"
               >
-                {submittingOrder ? "Enviando pedido..." : "Confirmar pedido"}
+                {submittingOrder ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Enviando pedido...
+                  </>
+                ) : (
+                  <>
+                    Confirmar pedido
+                    <ArrowRight className="h-4 w-4" />
+                  </>
+                )}
               </button>
             </div>
           </div>
@@ -2932,7 +3347,7 @@ function getOrderHistoryTimelineSteps(
 
   const isDelivery = order.orderType === "delivery";
 
-  const confirmed =
+  const accepted =
     isStatusIn(order.status, [
       "accepted",
       "confirmed",
@@ -2950,12 +3365,7 @@ function getOrderHistoryTimelineSteps(
       "delivered",
     ]);
 
-  const paymentApproved =
-    order.paymentStatus === "paid" ||
-    isStatusIn(order.status, ["delivered", "finished", "closed"]);
-
-  const prepared =
-    isStatusIn(order.kitchenStatus, ["preparing", "ready", "delivered"]) ||
+  const preparing =
     isStatusIn(order.status, [
       "preparing",
       "ready",
@@ -2963,53 +3373,92 @@ function getOrderHistoryTimelineSteps(
       "delivered",
       "finished",
       "closed",
-    ]);
+    ]) || isStatusIn(order.kitchenStatus, ["preparing", "ready", "delivered"]);
 
-  const dispatched = isDelivery
-    ? isStatusIn(order.status, ["out_for_delivery", "delivered", "finished", "closed"])
-    : isStatusIn(order.kitchenStatus, ["ready", "delivered"]) ||
-      isStatusIn(order.status, ["ready", "delivered", "finished", "closed"]);
+  const ready =
+    isStatusIn(order.status, [
+      "ready",
+      "out_for_delivery",
+      "delivered",
+      "finished",
+      "closed",
+    ]) || isStatusIn(order.kitchenStatus, ["ready", "delivered"]);
+
+  const outForDelivery = isStatusIn(order.status, [
+    "out_for_delivery",
+    "delivered",
+    "finished",
+    "closed",
+  ]);
 
   const finished =
     isStatusIn(order.status, ["delivered", "finished", "closed"]) ||
     order.kitchenStatus === "delivered";
 
-  const baseSteps = [
-    {
-      label: "Pedido confirmado",
-      completed: confirmed,
-    },
-    {
-      label: "Pagamento aprovado",
-      completed: paymentApproved,
-    },
-    {
-      label: "Pedido preparado",
-      completed: prepared,
-    },
-    {
-      label: isDelivery ? "Enviando pedido" : "Pedido pronto",
-      completed: dispatched,
-    },
-    {
-      label: isDelivery ? "Entregar pedido" : "Finalizar pedido",
-      completed: finished,
-    },
-  ];
+  const baseSteps = isDelivery
+    ? [
+        {
+          label: "Pedido aceito",
+          completed: accepted,
+        },
+        {
+          label: "Em preparo",
+          completed: preparing,
+        },
+        {
+          label: "Pedido pronto",
+          completed: ready,
+        },
+        {
+          label: "Saiu pra entrega",
+          completed: outForDelivery,
+        },
+        {
+          label: "Entregue",
+          completed: finished,
+        },
+      ]
+    : [
+        {
+          label: "Pedido aceito",
+          completed: accepted,
+        },
+        {
+          label: "Em preparo",
+          completed: preparing,
+        },
+        {
+          label: "Pedido pronto",
+          completed: ready,
+        },
+        {
+          label: "Finalizado",
+          completed: finished,
+        },
+      ];
 
-  const currentIndex = Math.max(
-    0,
-    baseSteps.findIndex((step) => !step.completed),
-  );
+  const firstPendingIndex = baseSteps.findIndex((step) => !step.completed);
+  const currentIndex =
+    firstPendingIndex === -1 ? baseSteps.length - 1 : firstPendingIndex;
 
   return baseSteps.map((step, index) => ({
     ...step,
-    current:
-      baseSteps.every((currentStep) => currentStep.completed) &&
-      index === baseSteps.length - 1
-        ? true
-        : index === currentIndex,
+    current: index === currentIndex,
   }));
+}
+
+function getOrderHistoryCurrentLabel(order: PublicOrderHistoryOrder) {
+  if (isPublicHistoryOrderCanceled(order)) {
+    if (order.paymentStatus === "refunded") return "Pagamento estornado";
+    if (order.status === "refused") return "Pedido recusado";
+
+    return "Pedido cancelado";
+  }
+
+  const steps = getOrderHistoryTimelineSteps(order);
+  const currentStep = steps.find((step) => step.current);
+
+  return currentStep?.label || getOrderHistoryStatusLabel(order.status);
 }
 
 function OrderHistoryStatusTimeline({
@@ -3019,22 +3468,20 @@ function OrderHistoryStatusTimeline({
 }) {
   if (isPublicHistoryOrderCanceled(order)) {
     return (
-      <div className="mt-4 border border-red-200 bg-white px-5 py-5 dark:border-red-500/20 dark:bg-neutral-950">
-        <p className="text-xs font-bold uppercase tracking-[0.34em] text-neutral-800 dark:text-neutral-100">
-          Status do pedido
-        </p>
+      <div className="mt-4 rounded-3xl border border-red-200 bg-red-50/70 p-4 dark:border-red-500/20 dark:bg-red-500/10">
+        <div className="flex items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-white text-red-600 shadow-sm dark:bg-neutral-950 dark:text-red-400">
+            <AlertTriangle className="h-5 w-5" />
+          </div>
 
-        <div className="mt-5 flex items-start gap-2 text-sm text-red-700 dark:text-red-300">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-
-          <div>
-            <p className="font-semibold">
-              {getOrderHistoryStatusLabel(order.status)}
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-red-700 dark:text-red-300">
+              {getOrderHistoryCurrentLabel(order)}
             </p>
 
-            <p className="mt-1 text-xs leading-5">
-              Entre em contato com o estabelecimento caso precise de mais
-              informações sobre este pedido.
+            <p className="mt-1 text-xs leading-5 text-red-700/80 dark:text-red-300/80">
+              O pedido não seguirá na linha do tempo. Entre em contato com o
+              estabelecimento caso precise de mais informações.
             </p>
           </div>
         </div>
@@ -3043,71 +3490,342 @@ function OrderHistoryStatusTimeline({
   }
 
   const steps = getOrderHistoryTimelineSteps(order);
+  const currentLabel = getOrderHistoryCurrentLabel(order);
 
   return (
-    <div className="mt-4 border border-neutral-200 bg-white px-5 py-6 dark:border-neutral-800 dark:bg-neutral-950">
-      <p className="text-xs font-bold uppercase tracking-[0.34em] text-neutral-800 dark:text-neutral-100">
-        Status do pedido
-      </p>
+    <div className="mt-4 rounded-3xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-neutral-950">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-[0.22em] text-neutral-400">
+            Status do pedido
+          </p>
 
-      <div className="mt-9 overflow-x-auto pb-2">
-        <div className="flex min-w-[820px] items-start px-2">
-          {steps.map((step, index) => {
-            const isLast = index === steps.length - 1;
-            const isActive = step.completed || step.current;
-            const nextStep = steps[index + 1];
-            const nextIsActive = Boolean(nextStep?.completed || nextStep?.current);
+          <p className="mt-1 text-base font-semibold text-neutral-950 dark:text-neutral-50">
+            {currentLabel}
+          </p>
+        </div>
 
-            return (
-              <div
-                key={`${order.id}-status-timeline-page-${step.label}`}
-                className="flex min-w-0 flex-1 items-start"
-              >
-                <div className="flex w-[122px] shrink-0 flex-col items-center text-center">
-                  <span
-                    className={`relative flex h-5 w-5 items-center justify-center rounded-full ${
-                      isActive
-                        ? "bg-[var(--menuzi-brand)]"
-                        : "bg-neutral-300 dark:bg-neutral-700"
-                    }`}
-                  >
-                    {step.current && (
-                      <span className="absolute -inset-[5px] rounded-full border-2 border-[var(--menuzi-brand)]" />
-                    )}
-                  </span>
+        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--menuzi-brand-soft)] px-3 py-1 text-xs font-bold text-[var(--menuzi-brand-text)]">
+          <Clock className="h-3.5 w-3.5" />
+          Em tempo real
+        </span>
+      </div>
 
-                  <span
-                    className={`mt-7 block max-w-[112px] text-sm font-medium leading-5 ${
-                      isActive
-                        ? "text-neutral-800 dark:text-neutral-100"
-                        : "text-neutral-300 dark:text-neutral-600"
-                    }`}
-                  >
-                    {step.label}
-                  </span>
-                </div>
+      <div className="mt-5 space-y-0">
+        {steps.map((step, index) => {
+          const isLast = index === steps.length - 1;
+          const isActive = step.completed || step.current;
+
+          return (
+            <div
+              key={`${order.id}-premium-status-${step.label}`}
+              className="grid grid-cols-[32px_1fr] gap-3"
+            >
+              <div className="flex flex-col items-center">
+                <span
+                  className={`flex h-8 w-8 items-center justify-center rounded-full ring-4 ring-white dark:ring-neutral-950 ${
+                    step.completed
+                      ? "bg-[var(--menuzi-brand)] text-white"
+                      : step.current
+                        ? "bg-white text-[var(--menuzi-brand-text)] ring-[var(--menuzi-brand-border)] dark:bg-neutral-950"
+                        : "bg-neutral-200 text-neutral-400 dark:bg-neutral-800 dark:text-neutral-500"
+                  }`}
+                >
+                  {step.completed ? (
+                    <CheckCircle2 className="h-4 w-4" />
+                  ) : (
+                    <span className="h-2 w-2 rounded-full bg-current" />
+                  )}
+                </span>
 
                 {!isLast && (
-                  <div
-                    className={`mt-2.5 h-px flex-1 ${
-                      nextIsActive
+                  <span
+                    className={`h-9 w-px ${
+                      isActive
                         ? "bg-[var(--menuzi-brand)]"
                         : "bg-neutral-200 dark:bg-neutral-800"
                     }`}
                   />
                 )}
               </div>
-            );
-          })}
-        </div>
+
+              <div className="pb-5">
+                <p
+                  className={`text-sm font-semibold ${
+                    isActive
+                      ? "text-neutral-950 dark:text-neutral-50"
+                      : "text-neutral-400 dark:text-neutral-600"
+                  }`}
+                >
+                  {step.label}
+                </p>
+
+                {step.current && (
+                  <p className="mt-1 text-xs leading-5 text-neutral-500 dark:text-neutral-400">
+                    Essa é a etapa atual do seu pedido.
+                  </p>
+                )}
+              </div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );
 }
 
 
+function getOrderLoyaltyPoints(
+  loyalty: PublicOrderHistoryLoyalty | null,
+  orderId: string,
+) {
+  if (!loyalty?.orderPoints?.length) return 0;
+
+  const currentOrder = loyalty.orderPoints.find(
+    (orderPoint) => orderPoint.orderId === orderId,
+  );
+
+  return Number(currentOrder?.points || 0);
+}
+
+function PublicLoyaltySummaryCard({
+  loyalty,
+  formatMoney,
+}: {
+  loyalty: PublicOrderHistoryLoyalty;
+  formatMoney: (value: number | null | undefined) => string;
+}) {
+  const pointsToRedeem = Number(loyalty.pointsToRedeem || 0);
+  const discountValue = Number(loyalty.discountValue || 0);
+  const moneyPerPoint = Number(loyalty.moneyPerPoint || 0);
+
+  return (
+    <div className="mt-5 overflow-hidden rounded-3xl border border-[var(--menuzi-brand-border)] bg-white shadow-sm dark:border-[var(--menuzi-brand-border)] dark:bg-neutral-900">
+      <div className="bg-[var(--menuzi-brand-soft)] p-4">
+        <div className="flex items-start gap-3">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white text-[var(--menuzi-brand-text)] shadow-sm dark:bg-neutral-950">
+            <Gift className="h-5 w-5" />
+          </div>
+
+          <div className="min-w-0">
+            <p className="text-sm font-bold text-neutral-950 dark:text-neutral-50">
+              Seus pontos de fidelidade
+            </p>
+
+            <p className="mt-1 text-xs leading-5 text-neutral-600 dark:text-neutral-300">
+              {loyalty.customerFound
+                ? "Saldo calculado com base nos pedidos feitos neste telefone."
+                : "Você ainda não possui pontos vinculados a este telefone."}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-3 gap-2 p-4">
+        <div className="rounded-2xl bg-neutral-50 p-3 dark:bg-neutral-950">
+          <p className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
+            Saldo
+          </p>
+
+          <p className="mt-1 text-lg font-bold text-[var(--menuzi-brand-text)]">
+            {Number(loyalty.pointsBalance || 0)} pts
+          </p>
+        </div>
+
+        <div className="rounded-2xl bg-neutral-50 p-3 dark:bg-neutral-950">
+          <p className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
+            Ganhos
+          </p>
+
+          <p className="mt-1 text-lg font-bold text-neutral-950 dark:text-neutral-50">
+            {Number(loyalty.totalAddedPoints || 0)}
+          </p>
+        </div>
+
+        <div className="rounded-2xl bg-neutral-50 p-3 dark:bg-neutral-950">
+          <p className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
+            Usados
+          </p>
+
+          <p className="mt-1 text-lg font-bold text-neutral-950 dark:text-neutral-50">
+            {Number(loyalty.totalRedeemedPoints || 0)}
+          </p>
+        </div>
+      </div>
+
+      {(pointsToRedeem > 0 || moneyPerPoint > 0 || loyalty.description) && (
+        <div className="border-t border-neutral-100 px-4 py-4 dark:border-neutral-800">
+          {loyalty.rewardAvailable ? (
+            <div className="rounded-2xl border border-green-200 bg-green-50 p-3 dark:border-green-500/20 dark:bg-green-500/10">
+              <p className="text-sm font-semibold text-green-700 dark:text-green-300">
+                Você já tem pontos para resgatar.
+              </p>
+
+              {discountValue > 0 && (
+                <p className="mt-1 text-xs leading-5 text-green-700/80 dark:text-green-300/80">
+                  Fale com o restaurante para usar {formatMoney(discountValue)} de desconto.
+                </p>
+              )}
+            </div>
+          ) : pointsToRedeem > 0 ? (
+            <p className="text-sm leading-6 text-neutral-600 dark:text-neutral-300">
+              Faltam{" "}
+              <strong className="text-neutral-950 dark:text-neutral-50">
+                {Number(loyalty.pointsMissingToRedeem || 0)} pontos
+              </strong>{" "}
+              para liberar o próximo resgate
+              {discountValue > 0 ? ` de ${formatMoney(discountValue)}` : ""}.
+            </p>
+          ) : null}
+
+          {loyalty.description ? (
+            <p className="mt-2 text-xs leading-5 text-neutral-500 dark:text-neutral-400">
+              {loyalty.description}
+            </p>
+          ) : moneyPerPoint > 0 ? (
+            <p className="mt-2 text-xs leading-5 text-neutral-500 dark:text-neutral-400">
+              A cada {formatMoney(moneyPerPoint)} em compras, você ganha 1 ponto.
+            </p>
+          ) : null}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function getDigitsOnly(value: string) {
   return value.replace(/\D/g, "");
+}
+
+function PublicStoreReviewsModal({
+  open,
+  onClose,
+  companyName,
+  summary,
+  reviews,
+}: {
+  open: boolean;
+  onClose: () => void;
+  companyName: string;
+  summary: PublicStoreReviewSummary;
+  reviews: PublicStoreReview[];
+}) {
+  if (!open) return null;
+
+  const averageLabel = summary.average.toLocaleString("pt-BR", {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
+  const totalLabel =
+    summary.total === 1 ? "1 avaliação" : `${summary.total} avaliações`;
+
+  return (
+    <div className="fixed inset-0 z-50">
+      <button
+        type="button"
+        onClick={onClose}
+        className="absolute inset-0 bg-black/55 backdrop-blur-sm"
+        aria-label="Fechar avaliações"
+      />
+
+      <div className="absolute inset-x-0 bottom-0 mx-auto max-h-[88vh] w-full max-w-2xl overflow-hidden rounded-t-[2rem] bg-white shadow-2xl dark:bg-neutral-950 sm:bottom-6 sm:rounded-[2rem]">
+        <div className="flex items-start justify-between gap-4 border-b border-neutral-200 p-5 dark:border-neutral-800">
+          <div>
+
+            <h2 className="mt-1 text-2xl font-semibold tracking-tight">
+              {companyName}
+            </h2>
+
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--menuzi-brand-soft)] px-3 py-1.5 text-sm font-bold text-[var(--menuzi-brand-text)] ring-1 ring-[var(--menuzi-brand-border)]">
+                <Star className="h-4 w-4 fill-[var(--menuzi-brand)] text-[var(--menuzi-brand)]" />
+                {averageLabel}
+              </span>
+
+              <span className="text-sm font-medium text-neutral-500 dark:text-neutral-400">
+                {totalLabel} verificadas
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-neutral-200 bg-white text-neutral-600 transition hover:bg-neutral-100 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
+            aria-label="Fechar avaliações"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <div className="max-h-[calc(88vh-120px)] overflow-y-auto p-5">
+          {reviews.length === 0 ? (
+            <div className="rounded-3xl border border-dashed border-neutral-300 bg-neutral-50 p-8 text-center dark:border-neutral-800 dark:bg-neutral-900">
+              <Star className="mx-auto h-8 w-8 text-neutral-400" />
+
+              <h3 className="mt-3 font-semibold">
+                Nenhum comentário publicado
+              </h3>
+
+              <p className="mt-1 text-sm leading-6 text-neutral-500 dark:text-neutral-400">
+                A loja já possui média de avaliação, mas ainda não há comentários
+                públicos para exibir.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {reviews.map((review) => (
+                <div
+                  key={review.id}
+                  className="rounded-3xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-900"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="font-semibold text-neutral-950 dark:text-neutral-50">
+                        {review.customerDisplayName || "Cliente verificado"}
+                      </p>
+
+                      <p className="mt-0.5 text-xs text-neutral-400">
+                        {formatPublicReviewDate(review.createdAt)}
+                      </p>
+                    </div>
+
+                    <span className="rounded-full bg-white px-3 py-1 text-[11px] font-bold text-[var(--menuzi-brand-text)] ring-1 ring-neutral-200 dark:bg-neutral-950 dark:ring-neutral-800">
+                      Pedido verificado
+                    </span>
+                  </div>
+
+                  <div className="mt-3 flex items-center gap-0.5">
+                    {Array.from({ length: 5 }).map((_, index) => {
+                      const starValue = index + 1;
+
+                      return (
+                        <Star
+                          key={starValue}
+                          className={`h-4 w-4 ${
+                            starValue <= review.rating
+                              ? "fill-[var(--menuzi-brand)] text-[var(--menuzi-brand)]"
+                              : "text-neutral-300 dark:text-neutral-700"
+                          }`}
+                        />
+                      );
+                    })}
+                  </div>
+
+                  <p className="mt-3 text-sm leading-6 text-neutral-600 dark:text-neutral-300">
+                    {review.comment ||
+                      `Cliente avaliou a experiência com ${review.rating} estrela${
+                        review.rating === 1 ? "" : "s"
+                      }.`}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function OrderHistoryModal({
@@ -3115,43 +3833,36 @@ function OrderHistoryModal({
   onClose,
   slug,
   companyName,
+  onReorder,
 }: {
   open: boolean;
   onClose: () => void;
   slug: string;
   companyName: string;
+  onReorder: (order: PublicOrderHistoryOrder) => void;
 }) {
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   const [orders, setOrders] = useState<PublicOrderHistoryOrder[]>([]);
+  const [loyalty, setLoyalty] = useState<PublicOrderHistoryLoyalty | null>(null);
   const [loading, setLoading] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
 
-  if (!open) return null;
+  const supabase = useMemo(() => createClient(), []);
 
-  async function handleSearchOrders(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-
+  async function fetchOrderHistory(silent = false) {
     const name = customerName.trim();
     const phone = customerPhone.trim();
     const normalizedPhone = getDigitsOnly(phone);
 
-    setErrorMessage("");
-    setHasSearched(false);
-    setOrders([]);
-
-    if (name.length < 3) {
-      setErrorMessage("Informe o nome usado no pedido.");
+    if (name.length < 3 || normalizedPhone.length < 10) {
       return;
     }
 
-    if (normalizedPhone.length < 10 || normalizedPhone.length > 13) {
-      setErrorMessage("Informe um telefone válido com DDD.");
-      return;
+    if (!silent) {
+      setLoading(true);
     }
-
-    setLoading(true);
 
     try {
       const response = await fetch("/api/public-orders/history", {
@@ -3169,23 +3880,102 @@ function OrderHistoryModal({
       const result = (await response.json()) as PublicOrderHistoryResponse;
 
       if (!response.ok || !result.success) {
-        setErrorMessage(
-          result.error || "Não foi possível buscar seus pedidos.",
-        );
-        setLoading(false);
-        setHasSearched(true);
+        if (!silent) {
+          setErrorMessage(
+            result.error || "Não foi possível buscar seus pedidos.",
+          );
+          setHasSearched(true);
+        }
+
         return;
       }
 
       setOrders(Array.isArray(result.orders) ? result.orders : []);
+      setLoyalty(result.loyalty || null);
       setHasSearched(true);
-      setLoading(false);
     } catch {
-      setErrorMessage("Erro inesperado ao buscar seus pedidos.");
-      setLoading(false);
-      setHasSearched(true);
+      if (!silent) {
+        setErrorMessage("Erro inesperado ao buscar seus pedidos.");
+        setHasSearched(true);
+      }
+    } finally {
+      if (!silent) {
+        setLoading(false);
+      }
     }
   }
+
+  async function handleSearchOrders(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    const name = customerName.trim();
+    const phone = customerPhone.trim();
+    const normalizedPhone = getDigitsOnly(phone);
+
+    setErrorMessage("");
+    setHasSearched(false);
+    setOrders([]);
+    setLoyalty(null);
+
+    if (name.length < 3) {
+      setErrorMessage("Informe o nome usado no pedido.");
+      return;
+    }
+
+    if (normalizedPhone.length < 10 || normalizedPhone.length > 13) {
+      setErrorMessage("Informe um telefone válido com DDD.");
+      return;
+    }
+
+    await fetchOrderHistory();
+  }
+
+  useEffect(() => {
+    if (!open || !hasSearched || orders.length === 0) {
+      return;
+    }
+
+    const currentOrderIds = new Set(orders.map((order) => order.id));
+
+    const channel = supabase
+      .channel(`public-menu-order-history-${slug}-${getDigitsOnly(customerPhone)}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "orders",
+        },
+        (payload) => {
+          const changedOrder = payload.new as { id?: string } | null;
+          const changedOrderId = changedOrder?.id;
+
+          if (changedOrderId && !currentOrderIds.has(changedOrderId)) {
+            return;
+          }
+
+          void fetchOrderHistory(true);
+        },
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "order_items",
+        },
+        () => {
+          void fetchOrderHistory(true);
+        },
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [open, hasSearched, orders, customerPhone, slug, supabase]);
+
+  if (!open) return null;
 
   return (
     <div className="fixed inset-0 z-50">
@@ -3194,17 +3984,17 @@ function OrderHistoryModal({
         className="absolute inset-0 bg-black/50 backdrop-blur-sm"
       />
 
-      <div className="absolute inset-x-4 top-8 mx-auto flex max-h-[92vh] max-w-2xl flex-col overflow-hidden rounded-[2rem] bg-white shadow-2xl dark:bg-neutral-950 sm:top-14">
-        <div className="flex items-start justify-between gap-4 border-b border-neutral-200 p-5 dark:border-neutral-800">
+      <div className="absolute inset-x-3 top-4 mx-auto flex max-h-[94vh] max-w-2xl flex-col overflow-hidden rounded-[2rem] bg-white shadow-2xl dark:bg-neutral-950 sm:inset-x-4 sm:top-10">
+        <div className="flex items-start justify-between gap-4 border-b border-neutral-200 bg-neutral-950 p-5 text-white dark:border-neutral-800">
           <div>
             <div className="flex items-center gap-2">
               <ReceiptText className="h-5 w-5 text-[var(--menuzi-brand-text)]" />
-              <h3 className="text-lg font-semibold text-neutral-950 dark:text-neutral-50">
+              <h3 className="text-lg font-semibold text-white">
                 Histórico de pedidos
               </h3>
             </div>
 
-            <p className="mt-1 text-sm leading-6 text-neutral-500 dark:text-neutral-400">
+            <p className="mt-1 text-sm leading-6 text-white/65">
               Consulte os pedidos feitos no cardápio digital de{" "}
               <strong>{companyName}</strong>.
             </p>
@@ -3213,7 +4003,7 @@ function OrderHistoryModal({
           <button
             type="button"
             onClick={onClose}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-neutral-100 text-neutral-500 transition hover:bg-neutral-200 dark:bg-neutral-900 dark:hover:bg-neutral-800"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10 text-white transition hover:bg-white/15"
             aria-label="Fechar histórico de pedidos"
           >
             <X className="h-4 w-4" />
@@ -3298,6 +4088,50 @@ function OrderHistoryModal({
 
           <div className="mt-5">
 
+            {loyalty && (
+              <div className="mb-4 rounded-3xl border border-[var(--menuzi-brand-border)] bg-white p-4 shadow-sm dark:border-[var(--menuzi-brand-border)] dark:bg-neutral-900">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold uppercase tracking-[0.18em] text-neutral-400">
+                      Saldo de fidelidade
+                    </p>
+
+                    <p className="mt-1 text-sm leading-5 text-neutral-500 dark:text-neutral-400">
+                      Pontos acumulados neste telefone.
+                    </p>
+                  </div>
+
+                  <div className="shrink-0 text-right">
+                    <p className="text-2xl font-bold text-[var(--menuzi-brand-text)]">
+                      {Number(loyalty.pointsBalance || 0)}
+                    </p>
+
+                    <p className="text-xs font-semibold text-neutral-400">
+                      pontos
+                    </p>
+                  </div>
+                </div>
+
+                {Number(loyalty.pointsToRedeem || 0) > 0 && (
+                  <div className="mt-3 rounded-2xl bg-neutral-50 px-3 py-2 text-xs leading-5 text-neutral-600 dark:bg-neutral-950 dark:text-neutral-300">
+                    {loyalty.rewardAvailable ? (
+                      <span>
+                        Você já pode solicitar um resgate ao restaurante.
+                      </span>
+                    ) : (
+                      <span>
+                        Faltam{" "}
+                        <strong>
+                          {Number(loyalty.pointsMissingToRedeem || 0)}
+                        </strong>{" "}
+                        pontos para liberar o próximo resgate.
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             {hasSearched && !loading && orders.length === 0 && (
               <div className="rounded-3xl border border-dashed border-neutral-300 p-6 text-center dark:border-neutral-800">
                 <ShoppingBag className="mx-auto h-9 w-9 text-neutral-400" />
@@ -3321,6 +4155,7 @@ function OrderHistoryModal({
                   const paymentStatus = getOrderHistoryPaymentStatusLabel(
                     order.paymentStatus,
                   );
+                  const loyaltyPoints = getOrderLoyaltyPoints(loyalty, order.id);
 
                   return (
                     <details
@@ -3340,7 +4175,7 @@ function OrderHistoryModal({
                           </div>
 
                           <p className="mt-3 font-semibold text-neutral-950 dark:text-neutral-50">
-                            {getOrderHistoryStatusLabel(order.status)}
+                            {getOrderHistoryCurrentLabel(order)}
                           </p>
 
                           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-neutral-500 dark:text-neutral-400">
@@ -3351,6 +4186,12 @@ function OrderHistoryModal({
 
                             {kitchenStatus && <span>{kitchenStatus}</span>}
                             {paymentStatus && <span>{paymentStatus}</span>}
+
+                            {loyaltyPoints > 0 && (
+                              <span className="font-semibold text-[var(--menuzi-brand-text)]">
+                                +{loyaltyPoints} pts
+                              </span>
+                            )}
                           </div>
                         </div>
 
@@ -3438,6 +4279,19 @@ function OrderHistoryModal({
                             <span>{getOrderHistoryMoney(order.total)}</span>
                           </div>
                         </div>
+
+                        <button
+                          type="button"
+                          onClick={() => onReorder(order)}
+                          className="mt-3 inline-flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-[var(--menuzi-brand)] px-4 text-sm font-bold text-white transition hover:bg-[var(--menuzi-brand-hover)]"
+                        >
+                          <ShoppingBag className="h-4 w-4" />
+                          Pedir novamente
+                        </button>
+
+                        <p className="mt-2 text-center text-xs leading-5 text-neutral-500 dark:text-neutral-400">
+                          Os itens serão adicionados ao carrinho com os preços atuais do cardápio.
+                        </p>
                       </div>
                     </details>
                   );
@@ -3473,9 +4327,9 @@ function FeaturedProductCard({
       type="button"
       onClick={onAdd}
       disabled={disabled}
-      className="group min-w-0 text-left disabled:cursor-not-allowed disabled:opacity-60"
+      className="group w-[148px] shrink-0 text-left disabled:cursor-not-allowed disabled:opacity-60 sm:w-[172px]"
     >
-      <div className="relative aspect-square overflow-hidden rounded-2xl bg-neutral-200 shadow-sm transition group-hover:-translate-y-0.5 group-hover:shadow-lg dark:bg-neutral-800">
+      <div className="relative aspect-[1/1.08] overflow-hidden rounded-[1.7rem] bg-neutral-200 shadow-sm ring-1 ring-neutral-200 transition group-hover:-translate-y-0.5 group-hover:shadow-xl dark:bg-neutral-800 dark:ring-neutral-800">
         {product.image_url ? (
           <img
             src={product.image_url}
@@ -3484,40 +4338,43 @@ function FeaturedProductCard({
           />
         ) : (
           <div
-                    className="flex h-full w-full items-center justify-center"
-                    style={getProductImageFallbackStyle(brandColor)}
-                  >
+            className="flex h-full w-full items-center justify-center"
+            style={getProductImageFallbackStyle(brandColor)}
+          >
             <ShoppingBag className="h-8 w-8 text-white/70" />
           </div>
         )}
 
-        <div className="absolute inset-x-0 top-0 h-14 bg-gradient-to-b from-black/50 to-transparent" />
+        <div className="absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/65 to-transparent" />
+        <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/80 to-transparent" />
 
-        <span className="absolute left-2 top-2 rounded-full bg-black/70 px-2 py-1 text-[9px] font-bold uppercase text-white backdrop-blur">
+        <span className="absolute left-2.5 top-2.5 rounded-full bg-white/90 px-2.5 py-1 text-[9px] font-bold uppercase tracking-wide text-neutral-950 shadow-sm backdrop-blur">
           {index === 0 ? "Mais pedido" : hasOptions ? "Monte" : "Destaque"}
         </span>
+
+        <div className="absolute inset-x-3 bottom-3">
+          <p className="line-clamp-2 text-sm font-semibold leading-5 text-white">
+            {product.name}
+          </p>
+
+          <div className="mt-2 flex items-center justify-between gap-2">
+            <span className="text-sm font-bold text-white">
+              {formatMoney(product.price)}
+            </span>
+
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--menuzi-brand)] text-white shadow-lg">
+              <Plus className="h-4 w-4" />
+            </span>
+          </div>
+        </div>
       </div>
 
-      <div className="mt-2 min-w-0">
-        <p className="text-sm font-semibold text-neutral-950 dark:text-neutral-50">
-          {formatMoney(product.price)}
-        </p>
-
-        {product.old_price && product.old_price > product.price && (
-          <p className="text-[11px] text-neutral-400 line-through">
-            {formatMoney(product.old_price)}
-          </p>
-        )}
-
+      <div className="mt-2 h-4">
         {hasOptions && (
-          <p className="mt-0.5 text-[11px] font-semibold text-purple-600 dark:text-purple-400">
+          <p className="truncate text-[11px] font-semibold leading-4 text-[var(--menuzi-brand-text)]">
             Personalizável
           </p>
         )}
-
-        <h3 className="mt-1 line-clamp-2 text-sm leading-5 text-neutral-700 dark:text-neutral-300">
-          {product.name}
-        </h3>
       </div>
     </button>
   );
@@ -3545,15 +4402,23 @@ function ProductCard({
       type="button"
       onClick={onAdd}
       disabled={disabled}
-      className="group grid w-full grid-cols-[1fr_112px] gap-4 rounded-3xl border border-neutral-200 bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg disabled:cursor-not-allowed disabled:opacity-60 dark:border-neutral-800 dark:bg-neutral-900 sm:grid-cols-[1fr_132px]"
+      className="group grid w-full grid-cols-[1fr_104px] gap-3 rounded-[1.65rem] border border-neutral-200 bg-white p-3 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-[var(--menuzi-brand-border)] hover:shadow-xl disabled:cursor-not-allowed disabled:opacity-60 dark:border-neutral-800 dark:bg-neutral-900 sm:grid-cols-[1fr_132px] sm:gap-4 sm:p-4"
     >
-      <div className="flex min-w-0 flex-col">
+      <div className="flex min-w-0 flex-col py-0.5">
         <div className="min-w-0">
-          <p className="text-xs font-semibold text-neutral-400">
-            {getCategoryName(product)}
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="max-w-full truncate text-[11px] font-bold uppercase tracking-wide text-neutral-400">
+              {getCategoryName(product)}
+            </p>
 
-          <h3 className="mt-1 line-clamp-2 font-semibold leading-5 tracking-tight text-neutral-950 dark:text-neutral-50">
+            {hasOptions && (
+              <span className="rounded-full bg-[var(--menuzi-brand-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--menuzi-brand-text)]">
+                Personalizar
+              </span>
+            )}
+          </div>
+
+          <h3 className="mt-1.5 line-clamp-2 text-[15px] font-semibold leading-5 tracking-tight text-neutral-950 dark:text-neutral-50 sm:text-base">
             {product.name}
           </h3>
 
@@ -3571,21 +4436,19 @@ function ProductCard({
             </p>
           )}
 
-          <div className="flex items-center gap-2">
-            <p className="text-base font-semibold text-[var(--menuzi-brand-text)] dark:text-[var(--menuzi-brand-text)]">
+          <div className="flex items-end justify-between gap-2">
+            <p className="text-lg font-bold tracking-tight text-[var(--menuzi-brand-text)]">
               {formatMoney(product.price)}
             </p>
 
-            {hasOptions && (
-              <span className="rounded-full bg-purple-50 px-2 py-0.5 text-[10px] font-bold text-purple-700 dark:bg-purple-500/10 dark:text-purple-400">
-                Acréscimos
-              </span>
-            )}
+            <span className="hidden text-xs font-semibold text-neutral-400 sm:inline">
+              tocar para adicionar
+            </span>
           </div>
         </div>
       </div>
 
-      <div className="relative h-28 overflow-hidden rounded-2xl bg-neutral-200 dark:bg-neutral-800 sm:h-32">
+      <div className="relative h-[116px] overflow-hidden rounded-[1.35rem] bg-neutral-200 dark:bg-neutral-800 sm:h-32">
         {product.image_url ? (
           <img
             src={product.image_url}
@@ -3594,14 +4457,16 @@ function ProductCard({
           />
         ) : (
           <div
-                    className="flex h-full w-full items-center justify-center"
-                    style={getProductImageFallbackStyle(brandColor)}
-                  >
+            className="flex h-full w-full items-center justify-center"
+            style={getProductImageFallbackStyle(brandColor)}
+          >
             <ShoppingBag className="h-8 w-8 text-white/70" />
           </div>
         )}
 
-        <span className="absolute bottom-2 right-2 flex h-8 w-8 items-center justify-center rounded-full bg-white text-neutral-950 shadow-lg transition group-hover:bg-[var(--menuzi-brand-hover)] group-hover:text-white dark:bg-neutral-950 dark:text-neutral-50">
+        <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/55 to-transparent" />
+
+        <span className="absolute bottom-2 right-2 flex h-9 w-9 items-center justify-center rounded-full bg-white text-neutral-950 shadow-lg transition group-hover:bg-[var(--menuzi-brand)] group-hover:text-white dark:bg-neutral-950 dark:text-neutral-50">
           <Plus className="h-4 w-4" />
         </span>
       </div>

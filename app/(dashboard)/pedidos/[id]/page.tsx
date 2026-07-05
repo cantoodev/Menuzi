@@ -340,18 +340,74 @@ function getOptionsNotesSummary(item: OrderItem) {
     .join(" | ");
 }
 
+function normalizeGeneratedNotesText(value: string | null | undefined) {
+  return String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .replace(/\s*:\s*/g, ":")
+    .trim();
+}
+
+function getGeneratedOptionNotePrefixes(item: OrderItem) {
+  const optionGroups = getItemOptions(item)
+    .map((option) => option.group_name || "Acréscimos")
+    .filter(Boolean)
+    .map((groupName) => normalizeGeneratedNotesText(groupName));
+
+  return Array.from(
+    new Set([
+      ...optionGroups,
+      "acrescimos",
+      "adicionais",
+      "adicional",
+      "complemento",
+      "complementos",
+      "opcoes",
+      "opcao",
+      "tamanho",
+      "sabores",
+      "borda",
+    ]),
+  );
+}
+
+function isGeneratedOptionNoteLine(line: string, item: OrderItem) {
+  const options = getItemOptions(item);
+
+  if (options.length === 0) {
+    return false;
+  }
+
+  const normalizedLine = normalizeGeneratedNotesText(line);
+  const normalizedSummary = normalizeGeneratedNotesText(
+    getOptionsNotesSummary(item),
+  );
+
+  if (!normalizedLine) {
+    return true;
+  }
+
+  if (normalizedSummary && normalizedLine === normalizedSummary) {
+    return true;
+  }
+
+  return getGeneratedOptionNotePrefixes(item).some((prefix) => {
+    return normalizedLine.startsWith(`${prefix}:`);
+  });
+}
+
 function getCleanItemNotes(item: OrderItem) {
   if (!item.notes) return null;
 
-  const optionsSummary = getOptionsNotesSummary(item);
-
-  if (!optionsSummary) return item.notes;
-
-  return item.notes
+  const cleanedNotes = item.notes
     .split("\n")
     .map((line) => line.trim())
-    .filter((line) => line && line !== optionsSummary)
+    .filter((line) => line && !isGeneratedOptionNoteLine(line, item))
     .join("\n");
+
+  return cleanedNotes || null;
 }
 
 function getPaymentMethodLabel(method: string | null | undefined) {
@@ -1844,10 +1900,7 @@ export default function PedidoDetalhesPage() {
                         <button
                           type="button"
                           onClick={() =>
-                            handleChangeOrderStatus(
-                              "out_for_delivery",
-                              "out_for_delivery",
-                            )
+                            handleChangeOrderStatus("out_for_delivery")
                           }
                           disabled={
                             !!actionLoading ||

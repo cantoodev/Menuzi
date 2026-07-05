@@ -563,3 +563,31 @@
   }
 }
 
+/* =========================================================
+  Remover arredondamentos de Box, Cards, Inputs e Botões
+========================================================= */
+
+:root {
+  --menuzi-radius-soft: 10px;
+  --menuzi-radius-small: 8px;
+}
+
+/* Cards, boxes, modais e painéis grandes */
+.rounded-3xl,
+.rounded-\[2rem\],
+.rounded-\[1\.75rem\],
+.rounded-\[1\.5rem\],
+.rounded-\[1\.25rem\] {
+  border-radius: var(--menuzi-radius-soft) !important;
+}
+
+/* Inputs, botões, selects e cards menores */
+.rounded-2xl,
+.rounded-xl,
+.rounded-lg {
+  border-radius: var(--menuzi-radius-small) !important;
+}
+
+.rounded-full {
+  border-radius: 999px !important;
+}

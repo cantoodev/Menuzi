@@ -4,20 +4,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowRight,
-  Building2,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
-  Clock,
   Loader2,
-  MapPin,
   Minus,
   Plus,
-  Sparkles,
-  Store,
-  Table2,
-  Trophy,
-  Utensils,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -418,9 +411,67 @@ const stepLabels = [
   "Dados do negócio",
   "Tipo de estabelecimento",
   "Perfil do negócio",
-  "Produtos iniciais",
+  "Cardápio inicial",
   "Pronto",
 ];
+
+const stepDescriptions = [
+  "Configure o básico da operação. Poucos campos, só o necessário para começar.",
+  "Escolha o nicho para o Menuzi sugerir uma estrutura inicial mais próxima da sua loja.",
+  "Informe como a operação funciona para liberar os módulos certos no painel.",
+  "Use produtos modelo para acelerar ou comece do zero com seu cardápio real.",
+  "Revise tudo e entre no painel com a loja pronta para ser ajustada.",
+];
+
+const kitchenIgnoredCategories = [
+  "bebidas",
+  "adicionais",
+  "complementos",
+  "opcoes",
+];
+
+const kitchenIgnoredProductWords = [
+  "agua",
+  "refrigerante",
+  "suco",
+  "bebida",
+  "banana",
+  "leite em po",
+  "borda recheada",
+];
+
+function normalizeTemplateText(value: string) {
+  return value
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function shouldSendTemplateProductToKitchen(product: TemplateProduct) {
+  const category = normalizeTemplateText(product.category);
+  const name = normalizeTemplateText(product.name);
+
+  if (kitchenIgnoredCategories.includes(category)) {
+    return false;
+  }
+
+  return !kitchenIgnoredProductWords.some((word) => name.includes(word));
+}
+
+function getProductSetupSummary(selectedCount: number) {
+  if (selectedCount === 0) {
+    return "Nenhum produto modelo será criado. Você poderá cadastrar seu cardápio do zero pelo painel.";
+  }
+
+  if (selectedCount === 1) {
+    return "1 produto modelo será criado para você editar depois.";
+  }
+
+  return `${selectedCount} produtos modelo serão criados para você editar depois.`;
+}
+
 
 export default function OnboardingPage() {
   const supabase = useMemo(() => createClient(), []);
@@ -444,6 +495,7 @@ export default function OnboardingPage() {
   >(["tables", "pickup", "kitchen"]);
 
   const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
+  const [showProductTemplate, setShowProductTemplate] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [finishing, setFinishing] = useState(false);
@@ -523,19 +575,18 @@ export default function OnboardingPage() {
   }
 
   function handleBusinessTypeChange(nextBusinessType: BusinessType) {
-    const nextTemplate =
-      businessTemplates.find((template) => template.id === nextBusinessType) ||
-      businessTemplates[0];
-
     setBusinessType(nextBusinessType);
-    setSelectedProductIds(nextTemplate.products.map((product) => product.id));
+    setSelectedProductIds([]);
+    setShowProductTemplate(false);
   }
 
   function selectAllTemplateProducts() {
+    setShowProductTemplate(true);
     setSelectedProductIds(currentTemplate.products.map((product) => product.id));
   }
 
   function clearTemplateProducts() {
+    setShowProductTemplate(false);
     setSelectedProductIds([]);
   }
 
@@ -564,11 +615,6 @@ export default function OnboardingPage() {
 
     if (step === 3 && selectedProfileOptions.length === 0) {
       toast.warning("Selecione pelo menos uma opção do perfil do negócio.");
-      return;
-    }
-
-    if (step === 4 && selectedProductIds.length === 0) {
-      toast.warning("Selecione pelo menos um produto inicial.");
       return;
     }
 
@@ -694,9 +740,7 @@ export default function OnboardingPage() {
         (template) => template.id === currentCompany.business_type
       ) || businessTemplates[0];
 
-    setSelectedProductIds(
-      selectedTemplate.products.map((product) => product.id)
-    );
+    setSelectedProductIds([]);
 
     setStep(Number(currentCompany.onboarding_step || 1));
     setLoading(false);
@@ -704,7 +748,7 @@ export default function OnboardingPage() {
 
 
   async function createInitialTables(currentCompanyId: string) {
-    if (tablesCount <= 0) return;
+    if (!selectedProfileOptions.includes("tables") || tablesCount <= 0) return;
 
     const { data: existingTables, error: existingTablesError } = await supabase
       .from("tables")
@@ -780,15 +824,48 @@ export default function OnboardingPage() {
       (categoriesData || []).map((category) => [category.name, category.id])
     );
 
-    const productsToInsert = selectedProducts.map((product) => ({
-      company_id: currentCompanyId,
-      category_id: categoryMap.get(product.category) || null,
-      name: product.name,
-      description: product.description,
-      price: product.price,
-      active: true,
-      send_to_kitchen: true,
-    }));
+    const { data: existingProducts, error: existingProductsError } =
+      await supabase
+        .from("products")
+        .select("name, category_id")
+        .eq("company_id", currentCompanyId);
+
+    if (existingProductsError) {
+      throw new Error(existingProductsError.message);
+    }
+
+    const existingProductKeys = new Set(
+      (existingProducts || []).map((product) => {
+        return `${product.category_id || "sem-categoria"}::${normalizeTemplateText(
+          product.name || ""
+        )}`;
+      })
+    );
+
+    const productsToInsert = selectedProducts
+      .filter((product) => {
+        const categoryId = categoryMap.get(product.category) || null;
+        const productKey = `${categoryId || "sem-categoria"}::${normalizeTemplateText(
+          product.name
+        )}`;
+
+        return !existingProductKeys.has(productKey);
+      })
+      .map((product) => {
+        const categoryId = categoryMap.get(product.category) || null;
+
+        return {
+          company_id: currentCompanyId,
+          category_id: categoryId,
+          name: product.name,
+          description: product.description,
+          price: product.price,
+          active: true,
+          send_to_kitchen: shouldSendTemplateProductToKitchen(product),
+        };
+      });
+
+    if (productsToInsert.length === 0) return;
 
     const { error: productsError } = await supabase
       .from("products")
@@ -839,7 +916,9 @@ export default function OnboardingPage() {
           closing_time: closingTime,
           business_type: businessType,
           business_profile: JSON.stringify(selectedProfileOptions),
-          tables_count: tablesCount,
+          tables_count: selectedProfileOptions.includes("tables")
+            ? tablesCount
+            : 0,
           service_fee_percent: Number.isNaN(formattedServiceFee)
             ? 0
             : formattedServiceFee,
@@ -871,6 +950,19 @@ export default function OnboardingPage() {
       setFinishing(false);
     }
   }
+
+  async function handleSignOut() {
+    const { error } = await supabase.auth.signOut();
+
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+
+    router.replace("/login");
+    router.refresh();
+  }
+
 
 
   const saveCurrentStep = useCallback(
@@ -914,15 +1006,13 @@ export default function OnboardingPage() {
 
   if (loading) {
     return (
-      <main className="relative flex min-h-screen items-center justify-center overflow-hidden bg-neutral-100 px-4 text-neutral-950 dark:bg-neutral-950 dark:text-neutral-50">
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_20%,rgba(249,115,22,0.18),transparent_32%),radial-gradient(circle_at_80%_0%,rgba(251,146,60,0.12),transparent_28%)]" />
-
-        <div className="relative text-center">
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-3xl bg-white shadow-xl shadow-orange-500/10 ring-1 ring-neutral-200 dark:bg-neutral-900 dark:ring-neutral-800">
-            <Loader2 className="h-6 w-6 animate-spin text-orange-500" />
+      <main className="flex min-h-screen items-center justify-center bg-neutral-50 px-4 text-neutral-950 dark:bg-neutral-950 dark:text-neutral-50">
+        <div className="flex flex-col items-center text-center">
+          <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-neutral-200 bg-white shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
+            <Loader2 className="h-5 w-5 animate-spin text-orange-500" />
           </div>
 
-          <p className="mt-5 text-sm font-medium text-neutral-500 dark:text-neutral-400">
+          <p className="mt-4 text-sm font-medium text-neutral-500 dark:text-neutral-400">
             Carregando configuração inicial...
           </p>
         </div>
@@ -931,43 +1021,25 @@ export default function OnboardingPage() {
   }
 
   return (
-    <main className="relative min-h-screen overflow-hidden bg-neutral-100 text-neutral-950 dark:bg-neutral-950 dark:text-neutral-50">
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_10%_10%,rgba(249,115,22,0.18),transparent_30%),radial-gradient(circle_at_90%_0%,rgba(251,146,60,0.16),transparent_26%),radial-gradient(circle_at_50%_100%,rgba(249,115,22,0.10),transparent_34%)]" />
+    <main className="min-h-screen bg-[#faf9f7] text-neutral-950 dark:bg-neutral-950 dark:text-neutral-50">
+      <header className="sticky top-0 z-40 border-b border-neutral-200 bg-white/95 backdrop-blur-xl dark:border-neutral-800 dark:bg-neutral-950/95 lg:hidden">
+        <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
+          <MenuziLogo size="md" />
 
-      <div className="pointer-events-none absolute left-1/2 top-20 h-72 w-72 -translate-x-1/2 rounded-full bg-orange-500/10 blur-3xl" />
+          <div className="hidden items-center gap-3 sm:flex">
+            <div className="text-right">
+              <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                Onboarding
+              </p>
 
-      <header className="relative z-10 border-b border-white/70 bg-white/75 backdrop-blur-2xl dark:border-neutral-800/70 dark:bg-neutral-950/75">
-        <div className="mx-auto flex min-h-16 w-full max-w-7xl flex-col gap-4 px-4 py-4 sm:px-6 lg:px-8">
-          <div className="flex items-center justify-between gap-4">
-            <MenuziLogo size="md" />
-
-            <div className="flex items-center gap-3">
-              <div className="hidden text-right sm:block">
-                <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
-                  Configuração inicial
-                </p>
-
-                <p className="text-sm font-semibold text-neutral-950 dark:text-neutral-50">
-                  {Math.round(progress)}% concluído
-                </p>
-              </div>
-
-              <span className="inline-flex items-center gap-2 rounded-full bg-orange-50 px-3 py-1.5 text-xs font-semibold text-orange-700 ring-1 ring-orange-200 dark:bg-orange-500/10 dark:text-orange-400 dark:ring-orange-500/20">
-                <Sparkles className="h-3.5 w-3.5" />
-                Etapa {step}/5
-              </span>
-            </div>
-          </div>
-
-          <div>
-            <div className="mb-2 flex items-center justify-between text-xs font-medium text-neutral-500 dark:text-neutral-400">
-              <span>{stepLabels[step - 1]}</span>
-              <span>{Math.round(progress)}%</span>
+              <p className="text-sm font-semibold text-neutral-950 dark:text-neutral-50">
+                Etapa {step} de 5
+              </p>
             </div>
 
-            <div className="h-2 overflow-hidden rounded-full bg-neutral-200/80 dark:bg-neutral-800">
+            <div className="h-2 w-32 overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-orange-400 via-orange-500 to-orange-600 shadow-lg shadow-orange-500/30 transition-all duration-500 ease-out"
+                className="h-full rounded-full bg-orange-500 transition-all duration-500"
                 style={{ width: `${progress}%` }}
               />
             </div>
@@ -975,137 +1047,146 @@ export default function OnboardingPage() {
         </div>
       </header>
 
-      <section className="relative z-10 mx-auto grid min-h-[calc(100vh-96px)] w-full max-w-7xl gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[340px_1fr] lg:px-8">
-        <aside className="h-fit rounded-[2rem] border border-white/70 bg-white/80 p-5 shadow-xl shadow-neutral-950/5 backdrop-blur-2xl dark:border-neutral-800/80 dark:bg-neutral-900/80 dark:shadow-black/20">
-          <div className="rounded-3xl bg-gradient-to-br from-neutral-950 to-neutral-800 p-5 text-white shadow-xl shadow-orange-500/10 dark:from-neutral-900 dark:to-neutral-950">
-            <div className="inline-flex rounded-2xl bg-orange-500/15 p-3 ring-1 ring-orange-400/20">
-              <Trophy className="h-6 w-6 text-orange-300" />
+      <div className="grid w-full gap-5 px-4 py-5 pb-28 sm:px-6 lg:min-h-[calc(100vh-64px)] lg:grid-cols-[320px_1fr] lg:gap-0 lg:px-0 lg:py-0 lg:pb-0">
+        <aside className="hidden border-r border-white/5 bg-[radial-gradient(circle_at_0%_100%,rgba(34,197,94,0.18),transparent_30%),radial-gradient(circle_at_100%_0%,rgba(249,115,22,0.16),transparent_24%),linear-gradient(180deg,#090909_0%,#020202_100%)] px-7 py-8 text-white lg:flex lg:min-h-screen lg:flex-col">
+          <div>
+            <div className="[&_img]:brightness-0 [&_img]:invert [&_svg]:text-white [&_svg_*]:!fill-white [&_svg_*]:!stroke-white [&_*]:!text-white">
+              <MenuziLogo size="md" />
             </div>
 
-            <h1 className="mt-4 text-2xl font-bold tracking-tight">
-              Vamos configurar sua loja
-            </h1>
-
-            <p className="mt-2 text-sm leading-6 text-white/60">
-              Ao final, o Menuzi cria uma base pronta com mesas, cardápio e
-              operação inicial.
+            <p className="mt-8 text-xs font-bold uppercase tracking-[0.22em] text-orange-300">
+              Onboarding
             </p>
 
-            <div className="mt-5 rounded-2xl bg-white/10 p-4 ring-1 ring-white/10">
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-medium text-white/60">Progresso</p>
-                <p className="text-xs font-bold text-orange-300">
-                  {Math.round(progress)}%
-                </p>
-              </div>
-
-              <div className="mt-3 h-2 overflow-hidden rounded-full bg-white/10">
-                <div
-                  className="h-full rounded-full bg-orange-400 transition-all duration-500"
-                  style={{ width: `${progress}%` }}
-                />
-              </div>
-            </div>
+            <p className="mt-2 max-w-[220px] text-sm leading-6 text-white/55">
+              Configure o essencial para começar.
+            </p>
           </div>
 
-          <div className="mt-5 space-y-3">
-            {stepLabels.map((label, index) => {
-              const itemStep = index + 1;
-              const isActive = itemStep === step;
-              const isDone = itemStep < step;
+          <nav className="mt-10 flex-1">
+            <div className="relative space-y-1">
+              <div className="absolute bottom-6 left-[18px] top-6 w-px bg-white/10" />
 
-              return (
-                <div
-                  key={label}
-                  className={`group flex items-center gap-3 rounded-2xl border p-3 transition-all duration-300 ${
-                    isActive
-                      ? "scale-[1.01] border-orange-200 bg-orange-50 shadow-lg shadow-orange-500/10 dark:border-orange-500/20 dark:bg-orange-500/10"
-                      : isDone
-                        ? "border-green-200 bg-green-50 dark:border-green-500/20 dark:bg-green-500/10"
-                        : "border-neutral-200 bg-white/70 hover:bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-950/70 dark:hover:bg-neutral-900"
-                  }`}
-                >
-                  <div
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl text-xs font-bold transition ${
-                      isDone
-                        ? "bg-green-500 text-white shadow-lg shadow-green-500/20"
-                        : isActive
-                          ? "bg-orange-500 text-white shadow-lg shadow-orange-500/25"
-                          : "bg-neutral-200 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400"
-                    }`}
+              {stepLabels.map((label, index) => {
+                const itemStep = index + 1;
+                const isActive = itemStep === step;
+                const isDone = itemStep < step;
+
+                return (
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={() => setStep(itemStep)}
+                    className="relative z-10 flex w-full items-center gap-4 rounded-2xl py-3 text-left transition"
                   >
-                    {isDone ? <Check className="h-4 w-4" /> : itemStep}
-                  </div>
-
-                  <div className="min-w-0">
-                    <p
-                      className={`truncate text-sm font-semibold ${
+                    <span
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-xs font-bold transition ${
                         isActive
-                          ? "text-orange-700 dark:text-orange-400"
+                          ? "border-white bg-white text-neutral-950 shadow-lg shadow-white/10"
                           : isDone
-                            ? "text-green-700 dark:text-green-400"
-                            : "text-neutral-700 dark:text-neutral-300"
+                            ? "border-orange-400 bg-orange-500 text-white"
+                            : "border-white/15 bg-white/5 text-white/35"
                       }`}
                     >
-                      {label}
-                    </p>
+                      {isDone ? <Check className="h-4 w-4" /> : itemStep}
+                    </span>
 
-                    <p className="text-xs text-neutral-400">
-                      {isDone
-                        ? "Concluída"
-                        : isActive
-                          ? "Em andamento"
-                          : "Pendente"}
-                    </p>
-                  </div>
-                </div>
-              );
-            })}
+                    <span className="min-w-0">
+                      <span
+                        className={`block truncate text-sm font-semibold ${
+                          isActive
+                            ? "text-white"
+                            : isDone
+                              ? "text-white/80"
+                              : "text-white/30"
+                        }`}
+                      >
+                        {label}
+                      </span>
+
+                      <span
+                        className={`mt-0.5 block text-xs ${
+                          isActive
+                            ? "text-white/55"
+                            : isDone
+                              ? "text-white/45"
+                              : "text-white/20"
+                        }`}
+                      >
+                        {isDone
+                          ? "Concluído"
+                          : isActive
+                            ? "Em andamento"
+                            : "Pendente"}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
+
+          <div className="rounded-3xl border border-white/10 bg-white/[0.07] p-5 shadow-2xl shadow-black/25 backdrop-blur-xl">
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-semibold text-white">
+                Configuração inicial
+              </p>
+
+              <p className="text-xs font-bold text-orange-300">
+                {step}/5
+              </p>
+            </div>
+
+            <p className="mt-2 text-xs leading-5 text-white/40">
+              {Math.round(progress)}% concluído
+            </p>
+
+            <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-white/10">
+              <div
+                className="h-full rounded-full bg-orange-400 transition-all duration-500"
+                style={{ width: `${progress}%` }}
+              />
+            </div>
           </div>
         </aside>
 
-        <div className="overflow-hidden rounded-[2rem] border border-white/70 bg-white/85 shadow-xl shadow-neutral-950/5 backdrop-blur-2xl dark:border-neutral-800/80 dark:bg-neutral-900/85 dark:shadow-black/20">
-          <div className="border-b border-neutral-200/80 bg-white/70 px-5 py-4 dark:border-neutral-800 dark:bg-neutral-950/40 sm:px-8">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+        <section className="mx-auto flex w-full max-w-3xl flex-col px-0 lg:justify-center lg:px-8 lg:py-10">
+          <div className="mb-6 px-1 lg:px-0">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
               <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-orange-600 dark:text-orange-400">
-                  Etapa {step} de 5
+                <p className="text-xs font-bold uppercase tracking-[0.18em] text-orange-500">
+                  Onboarding · {step} de 5
                 </p>
 
-                <h2 className="mt-1 text-xl font-bold tracking-tight sm:text-2xl">
+                <h1 className="mt-2 text-2xl font-semibold tracking-tight text-neutral-950 dark:text-neutral-50">
                   {stepLabels[step - 1]}
-                </h2>
+                </h1>
+
+                <p className="mt-2 max-w-2xl text-sm leading-6 text-neutral-500 dark:text-neutral-400">
+                  {stepDescriptions[step - 1]}
+                </p>
               </div>
 
-              <div className="rounded-full bg-neutral-100 px-4 py-2 text-xs font-semibold text-neutral-500 ring-1 ring-neutral-200 dark:bg-neutral-950 dark:text-neutral-400 dark:ring-neutral-800">
-                {Math.round(progress)}% concluído
-              </div>
+              <span className="inline-flex w-fit rounded-full bg-neutral-100 px-3 py-1.5 text-xs font-semibold text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
+                {Math.round(progress)}%
+              </span>
             </div>
           </div>
 
           <div
             key={step}
-            className="animate-in fade-in slide-in-from-bottom-3 duration-500 p-5 sm:p-8"
+            className="animate-in fade-in slide-in-from-bottom-2 rounded-[1.75rem] border border-neutral-200 bg-white p-5 shadow-sm duration-300 dark:border-neutral-800 dark:bg-neutral-900 sm:p-7"
           >
             {step === 1 && (
-              <div>
-                <div className="mb-6 rounded-3xl border border-orange-200 bg-gradient-to-br from-orange-50 to-white p-5 dark:border-orange-500/20 dark:from-orange-500/10 dark:to-neutral-950">
-                  <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-                    <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-3xl bg-orange-500 text-white shadow-lg shadow-orange-500/25">
-                      <Building2 className="h-7 w-7" />
-                    </div>
+              <div className="space-y-6">
+                <div className="rounded-3xl border border-neutral-200 bg-neutral-50 p-5 dark:border-neutral-800 dark:bg-neutral-950">
+                  <h2 className="text-lg font-semibold">
+                    Informações básicas
+                  </h2>
 
-                    <div>
-                      <h3 className="text-xl font-bold">
-                        Dados do negócio
-                      </h3>
-
-                      <p className="mt-1 text-sm leading-6 text-neutral-600 dark:text-neutral-300">
-                        Essas informações aparecem no painel, cardápio público,
-                        recibos e operação de mesas.
-                      </p>
-                    </div>
-                  </div>
+                  <p className="mt-2 text-sm leading-6 text-neutral-500 dark:text-neutral-400">
+                    Preencha apenas o necessário para identificar e iniciar a operação.
+                  </p>
                 </div>
 
                 <div className="grid gap-4 md:grid-cols-2">
@@ -1123,45 +1204,47 @@ export default function OnboardingPage() {
                     />
                   </div>
 
-                  <div>
-                    <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
-                      Número de mesas
-                    </label>
+                  {selectedProfileOptions.includes("tables") && (
+                    <div>
+                      <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                        Número de mesas
+                      </label>
 
-                    <div className="flex h-12 items-center rounded-2xl border border-neutral-300 bg-white px-2 transition focus-within:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setTablesCount((currentValue) =>
-                            Math.max(currentValue - 1, 0)
-                          )
-                        }
-                        className="flex h-9 w-9 items-center justify-center rounded-xl text-neutral-500 transition hover:bg-neutral-100 dark:hover:bg-neutral-800"
-                      >
-                        <Minus className="h-4 w-4" />
-                      </button>
+                      <div className="flex h-12 items-center rounded-2xl border border-neutral-300 bg-white px-2 transition focus-within:border-orange-500 dark:border-neutral-700 dark:bg-neutral-950">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setTablesCount((currentValue) =>
+                              Math.max(currentValue - 1, 0)
+                            )
+                          }
+                          className="flex h-9 w-9 items-center justify-center rounded-xl text-neutral-500 transition hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                        >
+                          <Minus className="h-4 w-4" />
+                        </button>
 
-                      <input
-                        type="number"
-                        min={0}
-                        value={tablesCount}
-                        onChange={(event) =>
-                          setTablesCount(Number(event.target.value || 0))
-                        }
-                        className="w-full bg-transparent text-center text-sm font-bold outline-none"
-                      />
+                        <input
+                          type="number"
+                          min={0}
+                          value={tablesCount}
+                          onChange={(event) =>
+                            setTablesCount(Number(event.target.value || 0))
+                          }
+                          className="w-full bg-transparent text-center text-sm font-bold outline-none"
+                        />
 
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setTablesCount((currentValue) => currentValue + 1)
-                        }
-                        className="flex h-9 w-9 items-center justify-center rounded-xl text-neutral-500 transition hover:bg-neutral-100 dark:hover:bg-neutral-800"
-                      >
-                        <Plus className="h-4 w-4" />
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setTablesCount((currentValue) => currentValue + 1)
+                          }
+                          className="flex h-9 w-9 items-center justify-center rounded-xl text-neutral-500 transition hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                        >
+                          <Plus className="h-4 w-4" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
+                  )}
 
                   <div>
                     <label className="mb-2 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
@@ -1237,335 +1320,342 @@ export default function OnboardingPage() {
             )}
 
             {step === 2 && (
-              <div>
-                <div className="mb-6 rounded-3xl border border-orange-200 bg-gradient-to-br from-orange-50 to-white p-5 dark:border-orange-500/20 dark:from-orange-500/10 dark:to-neutral-950">
-                  <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-                    <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-3xl bg-orange-500 text-white shadow-lg shadow-orange-500/25">
-                      <Store className="h-7 w-7" />
-                    </div>
+              <div className="grid gap-3 md:grid-cols-2">
+                {businessTemplates.map((template) => {
+                  const isSelected = businessType === template.id;
 
-                    <div>
-                      <h3 className="text-xl font-bold">
-                        Tipo de estabelecimento
-                      </h3>
-
-                      <p className="mt-1 text-sm leading-6 text-neutral-600 dark:text-neutral-300">
-                        Vamos usar essa escolha para sugerir categorias e
-                        produtos iniciais para seu nicho.
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="grid gap-3 md:grid-cols-2">
-                  {businessTemplates.map((template) => {
-                    const isSelected = businessType === template.id;
-
-                    return (
-                      <button
-                        key={template.id}
-                        type="button"
-                        onClick={() => handleBusinessTypeChange(template.id)}
-                        className={`group rounded-3xl border p-5 text-left transition-all duration-300 hover:-translate-y-0.5 hover:shadow-xl ${
-                          isSelected
-                            ? "border-orange-300 bg-orange-50 shadow-lg shadow-orange-500/10 ring-2 ring-orange-500/10 dark:border-orange-500/30 dark:bg-orange-500/10"
-                            : "border-neutral-200 bg-white hover:border-orange-200 dark:border-neutral-800 dark:bg-neutral-950 dark:hover:border-orange-500/20"
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-3">
-                          <div>
-                            <p
-                              className={`font-bold ${
-                                isSelected
-                                  ? "text-orange-700 dark:text-orange-400"
-                                  : "text-neutral-950 dark:text-neutral-50"
-                              }`}
-                            >
-                              {template.title}
-                            </p>
-
-                            <p className="mt-2 text-sm leading-6 text-neutral-500 dark:text-neutral-400">
-                              {template.description}
-                            </p>
-                          </div>
-
-                          <div
-                            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border transition ${
+                  return (
+                    <button
+                      key={template.id}
+                      type="button"
+                      onClick={() => handleBusinessTypeChange(template.id)}
+                      className={`rounded-2xl border p-5 text-left transition hover:-translate-y-0.5 hover:shadow-sm ${
+                        isSelected
+                          ? "border-orange-300 bg-orange-50 text-neutral-950 ring-2 ring-orange-500/10 dark:border-orange-500/30 dark:bg-orange-500/10 dark:text-neutral-50"
+                          : "border-neutral-200 bg-white text-neutral-950 hover:border-neutral-300 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-50 dark:hover:border-neutral-700"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-4">
+                        <div className="min-w-0">
+                          <p
+                            className={`font-semibold ${
                               isSelected
-                                ? "border-orange-500 bg-orange-500 text-white"
-                                : "border-neutral-300 bg-white text-transparent dark:border-neutral-700 dark:bg-neutral-900"
+                                ? "text-orange-700 dark:text-orange-300"
+                                : "text-neutral-950 dark:text-neutral-50"
                             }`}
                           >
-                            <Check className="h-4 w-4" />
-                          </div>
+                            {template.title}
+                          </p>
+
+                          <p
+                            className={`mt-2 text-sm leading-6 ${
+                              isSelected
+                                ? "text-neutral-700 dark:text-neutral-300"
+                                : "text-neutral-500 dark:text-neutral-400"
+                            }`}
+                          >
+                            {template.description}
+                          </p>
                         </div>
-                      </button>
-                    );
-                  })}
-                </div>
+
+                        <span
+                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border ${
+                            isSelected
+                              ? "border-orange-500 bg-orange-500 text-white"
+                              : "border-neutral-300 bg-white text-transparent dark:border-neutral-700 dark:bg-neutral-900"
+                          }`}
+                        >
+                          <Check className="h-4 w-4" />
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             )}
 
             {step === 3 && (
-              <div>
-                <div className="mb-6 rounded-3xl border border-orange-200 bg-gradient-to-br from-orange-50 to-white p-5 dark:border-orange-500/20 dark:from-orange-500/10 dark:to-neutral-950">
-                  <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-                    <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-3xl bg-orange-500 text-white shadow-lg shadow-orange-500/25">
-                      <Utensils className="h-7 w-7" />
-                    </div>
+              <div className="grid gap-3 md:grid-cols-2">
+                {profileOptions.map((option) => {
+                  const isSelected = selectedProfileOptions.includes(
+                    option.id
+                  );
 
-                    <div>
-                      <h3 className="text-xl font-bold">
-                        Perfil do negócio
-                      </h3>
-
-                      <p className="mt-1 text-sm leading-6 text-neutral-600 dark:text-neutral-300">
-                        Selecione como sua operação funciona para o Menuzi
-                        entender melhor sua rotina.
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="grid gap-3 md:grid-cols-2">
-                  {profileOptions.map((option) => {
-                    const isSelected = selectedProfileOptions.includes(
-                      option.id
-                    );
-
-                    return (
-                      <button
-                        key={option.id}
-                        type="button"
-                        onClick={() => toggleProfileOption(option.id)}
-                        className={`group rounded-3xl border p-5 text-left transition-all duration-300 hover:-translate-y-0.5 hover:shadow-xl ${
-                          isSelected
-                            ? "border-orange-300 bg-orange-50 shadow-lg shadow-orange-500/10 dark:border-orange-500/30 dark:bg-orange-500/10"
-                            : "border-neutral-200 bg-white hover:border-orange-200 dark:border-neutral-800 dark:bg-neutral-950 dark:hover:border-orange-500/20"
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-3">
-                          <div>
-                            <p
-                              className={`font-bold ${
-                                isSelected
-                                  ? "text-orange-700 dark:text-orange-400"
-                                  : "text-neutral-950 dark:text-neutral-50"
-                              }`}
-                            >
-                              {option.title}
-                            </p>
-
-                            <p className="mt-2 text-sm leading-6 text-neutral-500 dark:text-neutral-400">
-                              {option.description}
-                            </p>
-                          </div>
-
-                          <div
-                            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border transition ${
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      onClick={() => toggleProfileOption(option.id)}
+                      className={`rounded-2xl border p-5 text-left transition hover:-translate-y-0.5 hover:shadow-sm ${
+                        isSelected
+                          ? "border-orange-300 bg-orange-50 text-neutral-950 ring-2 ring-orange-500/10 dark:border-orange-500/30 dark:bg-orange-500/10 dark:text-neutral-50"
+                          : "border-neutral-200 bg-white text-neutral-950 hover:border-neutral-300 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-50 dark:hover:border-neutral-700"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-4">
+                        <div className="min-w-0">
+                          <p
+                            className={`font-semibold ${
                               isSelected
-                                ? "border-orange-500 bg-orange-500 text-white"
-                                : "border-neutral-300 bg-white text-transparent dark:border-neutral-700 dark:bg-neutral-900"
+                                ? "text-orange-700 dark:text-orange-300"
+                                : "text-neutral-950 dark:text-neutral-50"
                             }`}
                           >
-                            <Check className="h-4 w-4" />
-                          </div>
+                            {option.title}
+                          </p>
+
+                          <p
+                            className={`mt-2 text-sm leading-6 ${
+                              isSelected
+                                ? "text-neutral-700 dark:text-neutral-300"
+                                : "text-neutral-500 dark:text-neutral-400"
+                            }`}
+                          >
+                            {option.description}
+                          </p>
                         </div>
-                      </button>
-                    );
-                  })}
-                </div>
+
+                        <span
+                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border ${
+                            isSelected
+                              ? "border-orange-500 bg-orange-500 text-white"
+                              : "border-neutral-300 bg-white text-transparent dark:border-neutral-700 dark:bg-neutral-900"
+                          }`}
+                        >
+                          <Check className="h-4 w-4" />
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             )}
 
             {step === 4 && (
-              <div>
-                <div className="mb-6 rounded-3xl border border-orange-200 bg-gradient-to-br from-orange-50 to-white p-5 dark:border-orange-500/20 dark:from-orange-500/10 dark:to-neutral-950">
-                  <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-                    <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-3xl bg-orange-500 text-white shadow-lg shadow-orange-500/25">
-                      <Sparkles className="h-7 w-7" />
-                    </div>
-
+              <div className="space-y-4">
+                <div className="rounded-3xl border border-neutral-200 bg-neutral-50 p-5 dark:border-neutral-800 dark:bg-neutral-950">
+                  <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                     <div>
-                      <h3 className="text-xl font-bold">
-                        Produtos iniciais
-                      </h3>
+                      <h2 className="text-lg font-semibold">
+                        Comece do seu jeito
+                      </h2>
 
-                      <p className="mt-1 text-sm leading-6 text-neutral-600 dark:text-neutral-300">
-                        Escolha os produtos modelo que deseja criar agora. Você
-                        poderá editar tudo depois.
+                      <p className="mt-2 text-sm leading-6 text-neutral-500 dark:text-neutral-400">
+                        Você pode entrar no painel sem produtos e cadastrar seu cardápio real depois.
                       </p>
                     </div>
-                  </div>
-                </div>
-
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
-                  <div>
-                    <p className="text-sm font-bold">
-                      Modelo: {currentTemplate.title}
-                    </p>
-
-                    <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                      {selectedProducts.length} de{" "}
-                      {currentTemplate.products.length} produto(s)
-                      selecionado(s)
-                    </p>
-                  </div>
-
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={selectAllTemplateProducts}
-                      className="inline-flex h-9 items-center rounded-xl bg-orange-500 px-3 text-xs font-semibold text-white transition hover:bg-orange-600"
-                    >
-                      Selecionar todos
-                    </button>
 
                     <button
                       type="button"
                       onClick={clearTemplateProducts}
-                      className="inline-flex h-9 items-center rounded-xl border border-neutral-300 bg-white px-3 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                      className={`inline-flex h-10 items-center justify-center rounded-2xl px-4 text-sm font-semibold transition ${
+                        selectedProductIds.length === 0
+                          ? "bg-neutral-950 text-white dark:bg-white dark:text-neutral-950"
+                          : "border border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                      }`}
                     >
-                      Limpar
+                      Começar do zero
                     </button>
                   </div>
                 </div>
 
-                <div className="grid gap-3">
-                  {currentTemplate.products.map((product) => {
-                    const isSelected = selectedProductIds.includes(product.id);
+                <div className="overflow-hidden rounded-3xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-950">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setShowProductTemplate((currentValue) => !currentValue)
+                    }
+                    className="flex w-full items-center justify-between gap-4 p-5 text-left transition hover:bg-neutral-50 dark:hover:bg-neutral-900"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-neutral-950 dark:text-neutral-50">
+                        Usar modelo sugerido pelo Menuzi
+                      </p>
 
-                    return (
-                      <button
-                        key={product.id}
-                        type="button"
-                        onClick={() => toggleProduct(product.id)}
-                        className={`group rounded-3xl border p-5 text-left transition-all duration-300 hover:-translate-y-0.5 hover:shadow-xl ${
-                          isSelected
-                            ? "border-orange-300 bg-orange-50 shadow-lg shadow-orange-500/10 dark:border-orange-500/30 dark:bg-orange-500/10"
-                            : "border-neutral-200 bg-white hover:border-orange-200 dark:border-neutral-800 dark:bg-neutral-950 dark:hover:border-orange-500/20"
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-4">
-                          <div>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <p
-                                className={`font-bold ${
-                                  isSelected
-                                    ? "text-orange-700 dark:text-orange-400"
-                                    : "text-neutral-950 dark:text-neutral-50"
-                                }`}
-                              >
-                                {product.name}
-                              </p>
+                      <p className="mt-1 text-xs leading-5 text-neutral-500 dark:text-neutral-400">
+                        {selectedProducts.length > 0
+                          ? `${selectedProducts.length} produto(s) selecionado(s) no modelo ${currentTemplate.title}.`
+                          : `Opcional: abrir sugestões para ${currentTemplate.title}.`}
+                      </p>
+                    </div>
 
-                              <span className="rounded-full bg-white px-2.5 py-1 text-xs font-medium text-neutral-500 ring-1 ring-neutral-200 dark:bg-neutral-900 dark:text-neutral-400 dark:ring-neutral-800">
-                                {product.category}
-                              </span>
-                            </div>
+                    <ChevronDown
+                      className={`h-5 w-5 shrink-0 text-neutral-400 transition ${
+                        showProductTemplate ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
 
-                            <p className="mt-2 text-sm leading-6 text-neutral-500 dark:text-neutral-400">
-                              {product.description}
-                            </p>
-                          </div>
+                  {showProductTemplate && (
+                    <div className="border-t border-neutral-200 p-5 dark:border-neutral-800">
+                      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <p className="text-sm font-semibold">
+                            Modelo: {currentTemplate.title}
+                          </p>
 
-                          <div className="text-right">
-                            <p className="font-bold text-orange-600 dark:text-orange-400">
-                              {formatMoney(product.price)}
-                            </p>
+                          <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                            Selecione todos ou escolha apenas os produtos que deseja criar.
+                          </p>
+                        </div>
 
-                            <div
-                              className={`ml-auto mt-2 flex h-7 w-7 items-center justify-center rounded-xl border ${
+                        <button
+                          type="button"
+                          onClick={selectAllTemplateProducts}
+                          className="inline-flex h-10 items-center rounded-2xl border border-neutral-300 bg-white px-4 text-sm font-semibold text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                        >
+                          Selecionar todos
+                        </button>
+                      </div>
+
+                      <div className="grid gap-3">
+                        {currentTemplate.products.map((product) => {
+                          const isSelected = selectedProductIds.includes(product.id);
+                          const goesToKitchen =
+                            shouldSendTemplateProductToKitchen(product);
+
+                          return (
+                            <button
+                              key={product.id}
+                              type="button"
+                              onClick={() => toggleProduct(product.id)}
+                              className={`rounded-2xl border p-4 text-left transition hover:-translate-y-0.5 hover:shadow-sm ${
                                 isSelected
-                                  ? "border-orange-500 bg-orange-500 text-white"
-                                  : "border-neutral-300 bg-white text-transparent dark:border-neutral-700 dark:bg-neutral-900"
+                                  ? "border-orange-300 bg-orange-50 text-neutral-950 ring-2 ring-orange-500/10 dark:border-orange-500/30 dark:bg-orange-500/10 dark:text-neutral-50"
+                                  : "border-neutral-200 bg-white text-neutral-950 hover:border-neutral-300 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-50 dark:hover:border-neutral-700"
                               }`}
                             >
-                              <Check className="h-4 w-4" />
-                            </div>
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
+                              <div className="flex items-start justify-between gap-4">
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <p
+                                      className={`font-semibold ${
+                                        isSelected
+                                          ? "text-orange-700 dark:text-orange-300"
+                                          : "text-neutral-950 dark:text-neutral-50"
+                                      }`}
+                                    >
+                                      {product.name}
+                                    </p>
+
+                                    <span className="rounded-full bg-neutral-100 px-2 py-1 text-[11px] font-medium text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400">
+                                      {product.category}
+                                    </span>
+
+                                    <span
+                                      className={`rounded-full px-2 py-1 text-[11px] font-medium ${
+                                        goesToKitchen
+                                          ? "bg-orange-100 text-orange-700 dark:bg-orange-500/10 dark:text-orange-300"
+                                          : "bg-neutral-100 text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400"
+                                      }`}
+                                    >
+                                      {goesToKitchen ? "Vai para cozinha" : "Item pronto"}
+                                    </span>
+                                  </div>
+
+                                  <p
+                                    className={`mt-2 text-sm leading-6 ${
+                                      isSelected
+                                        ? "text-neutral-700 dark:text-neutral-300"
+                                        : "text-neutral-500 dark:text-neutral-400"
+                                    }`}
+                                  >
+                                    {product.description}
+                                  </p>
+                                </div>
+
+                                <div className="shrink-0 text-right">
+                                  <p className="font-semibold text-neutral-950 dark:text-neutral-50">
+                                    {formatMoney(product.price)}
+                                  </p>
+
+                                  <span
+                                    className={`ml-auto mt-2 flex h-7 w-7 items-center justify-center rounded-xl border ${
+                                      isSelected
+                                        ? "border-orange-500 bg-orange-500 text-white"
+                                        : "border-neutral-300 bg-white text-transparent dark:border-neutral-700 dark:bg-neutral-900"
+                                    }`}
+                                  >
+                                    <Check className="h-4 w-4" />
+                                  </span>
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
+
+                {selectedProductIds.length === 0 && (
+                  <p className="text-center text-xs leading-5 text-neutral-500 dark:text-neutral-400">
+                    Nenhum produto modelo será criado. Você poderá montar seu cardápio pelo painel.
+                  </p>
+                )}
               </div>
             )}
 
             {step === 5 && (
-              <div>
-                <div className="mx-auto max-w-2xl text-center">
-                  <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-[2rem] bg-green-50 shadow-xl shadow-green-500/10 ring-1 ring-green-200 dark:bg-green-500/10 dark:ring-green-500/20">
-                    <CheckCircle2 className="h-10 w-10 text-green-600 dark:text-green-400" />
+              <div className="mx-auto max-w-3xl">
+                <div className="text-center">
+                  <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-3xl bg-green-50 text-green-600 ring-1 ring-green-200 dark:bg-green-500/10 dark:text-green-300 dark:ring-green-500/20">
+                    <CheckCircle2 className="h-8 w-8" />
                   </div>
 
-                  <h2 className="mt-6 text-3xl font-bold tracking-tight sm:text-4xl">
-                    Tudo pronto para começar
+                  <h2 className="mt-5 text-3xl font-semibold tracking-tight">
+                    Pronto para entrar no painel
                   </h2>
 
                   <p className="mx-auto mt-3 max-w-xl text-sm leading-6 text-neutral-500 dark:text-neutral-400">
-                    Vamos criar sua estrutura inicial com loja, mesas e cardápio
-                    modelo. Depois você poderá editar tudo pelo painel.
+                    Vamos salvar suas configurações iniciais. Depois você pode ajustar tudo com calma.
                   </p>
                 </div>
 
-                <div className="mt-8 grid gap-4 md:grid-cols-2">
-                  <div className="rounded-3xl border border-neutral-200 bg-neutral-50 p-5 dark:border-neutral-800 dark:bg-neutral-950">
-                    <div className="flex items-center gap-2 text-sm font-bold">
-                      <Store className="h-4 w-4 text-orange-500" />
+                <div className="mt-8 grid gap-3 md:grid-cols-2">
+                  <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
+                    <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
                       Loja
-                    </div>
+                    </p>
 
-                    <p className="mt-2 text-sm text-neutral-500 dark:text-neutral-400">
+                    <p className="mt-1 font-semibold">
                       {companyName || "Nome não informado"}
                     </p>
                   </div>
 
-                  <div className="rounded-3xl border border-neutral-200 bg-neutral-50 p-5 dark:border-neutral-800 dark:bg-neutral-950">
-                    <div className="flex items-center gap-2 text-sm font-bold">
-                      <Table2 className="h-4 w-4 text-orange-500" />
+                  <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
+                    <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
                       Mesas
-                    </div>
+                    </p>
 
-                    <p className="mt-2 text-sm text-neutral-500 dark:text-neutral-400">
-                      {tablesCount} mesa(s) serão criadas.
+                    <p className="mt-1 font-semibold">
+                      {selectedProfileOptions.includes("tables")
+                        ? `${tablesCount} mesa(s)`
+                        : "Não serão criadas"}
                     </p>
                   </div>
 
-                  <div className="rounded-3xl border border-neutral-200 bg-neutral-50 p-5 dark:border-neutral-800 dark:bg-neutral-950">
-                    <div className="flex items-center gap-2 text-sm font-bold">
-                      <Clock className="h-4 w-4 text-orange-500" />
+                  <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
+                    <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
                       Horário
-                    </div>
+                    </p>
 
-                    <p className="mt-2 text-sm text-neutral-500 dark:text-neutral-400">
+                    <p className="mt-1 font-semibold">
                       {openingTime} às {closingTime}
                     </p>
                   </div>
 
-                  <div className="rounded-3xl border border-neutral-200 bg-neutral-50 p-5 dark:border-neutral-800 dark:bg-neutral-950">
-                    <div className="flex items-center gap-2 text-sm font-bold">
-                      <Utensils className="h-4 w-4 text-orange-500" />
+                  <div className="rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-950">
+                    <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
                       Cardápio inicial
-                    </div>
+                    </p>
 
-                    <p className="mt-2 text-sm text-neutral-500 dark:text-neutral-400">
-                      {selectedProducts.length} produto(s) serão criados.
+                    <p className="mt-1 font-semibold">
+                      {selectedProducts.length > 0
+                        ? `${selectedProducts.length} produto(s) modelo`
+                        : "Começar do zero"}
                     </p>
                   </div>
-
-                  {address && (
-                    <div className="rounded-3xl border border-neutral-200 bg-neutral-50 p-5 dark:border-neutral-800 dark:bg-neutral-950 md:col-span-2">
-                      <div className="flex items-center gap-2 text-sm font-bold">
-                        <MapPin className="h-4 w-4 text-orange-500" />
-                        Endereço
-                      </div>
-
-                      <p className="mt-2 text-sm text-neutral-500 dark:text-neutral-400">
-                        {address}
-                      </p>
-                    </div>
-                  )}
                 </div>
 
                 <button
@@ -1577,7 +1667,7 @@ export default function OnboardingPage() {
                   {finishing ? (
                     <>
                       <Loader2 className="h-4 w-4 animate-spin" />
-                      Finalizando configuração...
+                      Finalizando...
                     </>
                   ) : (
                     <>
@@ -1590,12 +1680,12 @@ export default function OnboardingPage() {
             )}
           </div>
 
-          <div className="flex flex-col-reverse gap-3 border-t border-neutral-200/80 bg-white/70 px-5 py-5 dark:border-neutral-800 dark:bg-neutral-950/40 sm:flex-row sm:items-center sm:justify-between sm:px-8">
+          <div className="mx-auto hidden w-full max-w-3xl items-center justify-between gap-3 px-4 pb-8 pt-5 sm:flex sm:px-6 lg:px-8">
             <button
               type="button"
               onClick={previousStep}
               disabled={step === 1 || finishing}
-              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-4 text-sm font-medium text-neutral-700 transition hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-4 text-sm font-medium text-neutral-700 shadow-sm transition hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
             >
               <ChevronLeft className="h-4 w-4" />
               Voltar
@@ -1606,7 +1696,7 @@ export default function OnboardingPage() {
                 type="button"
                 onClick={nextStep}
                 disabled={finishing}
-                className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-orange-500 px-5 text-sm font-semibold text-white shadow-lg shadow-orange-500/20 transition hover:-translate-y-0.5 hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-60"
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-orange-500 px-6 text-sm font-semibold text-white shadow-sm shadow-orange-500/15 transition hover:bg-orange-500 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 Continuar
                 <ArrowRight className="h-4 w-4" />
@@ -1614,17 +1704,73 @@ export default function OnboardingPage() {
             ) : (
               <button
                 type="button"
-                onClick={() => router.replace("/dashboard")}
+                onClick={handleSignOut}
                 disabled={finishing}
-                className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-4 text-sm font-medium text-neutral-700 transition hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-4 text-sm font-medium text-neutral-700 shadow-sm transition hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-800"
               >
                 <X className="h-4 w-4" />
                 Sair
               </button>
             )}
           </div>
+        </section>
+      </div>
+
+      <div className="fixed inset-x-0 bottom-0 z-50 border-t border-neutral-200 bg-white/95 px-4 py-3 shadow-2xl shadow-neutral-950/10 backdrop-blur-xl dark:border-neutral-800 dark:bg-neutral-950/95 sm:hidden">
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+              Etapa {step} de 5
+            </p>
+
+            <p className="text-sm font-semibold">
+              {stepLabels[step - 1]}
+            </p>
+          </div>
+
+          <span className="text-xs font-bold text-orange-500">
+            {Math.round(progress)}%
+          </span>
         </div>
-      </section>
+
+        <div className="mb-3 h-2 overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800">
+          <div
+            className="h-full rounded-full bg-orange-500 transition-all duration-500"
+            style={{ width: `${progress}%` }}
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={previousStep}
+            disabled={step === 1 || finishing}
+            className="inline-flex h-11 items-center justify-center gap-2 rounded-2xl border border-neutral-300 bg-white px-4 text-sm font-medium text-neutral-700 transition disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300"
+          >
+            Voltar
+          </button>
+
+          {step < 5 ? (
+            <button
+              type="button"
+              onClick={nextStep}
+              disabled={finishing}
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-2xl bg-orange-500 px-4 text-sm font-semibold text-white transition disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              Continuar
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleFinishOnboarding}
+              disabled={finishing}
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-2xl bg-orange-500 px-4 text-sm font-semibold text-white transition disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {finishing ? "Finalizando..." : "Entrar"}
+            </button>
+          )}
+        </div>
+      </div>
     </main>
   );
 }

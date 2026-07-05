@@ -8,6 +8,7 @@ import {
   useId,
   useMemo,
   useState,
+  type ElementType,
   type ReactNode,
 } from "react";
 import Link from "next/link";
@@ -32,6 +33,7 @@ import {
   Table2,
   Truck,
   Users,
+  Star,
 } from "lucide-react";
 
 import { createClient } from "@/lib/supabase/client";
@@ -50,7 +52,19 @@ function getSupportWhatsAppHref(companyName: string) {
   )}`;
 }
 
-const menuGroups = [
+type SidebarMenuItem = {
+  title: string;
+  href: string;
+  icon: ElementType;
+  children?: SidebarMenuItem[];
+};
+
+type SidebarMenuGroup = {
+  label: string;
+  items: SidebarMenuItem[];
+};
+
+const menuGroups: SidebarMenuGroup[] = [
   {
     label: "Principal",
     items: [
@@ -71,7 +85,15 @@ const menuGroups = [
   {
     label: "Gestão",
     items: [
-      { title: "Cardápio", href: "/cardapio", icon: ChefHat },
+      {
+        title: "Cardápio",
+        href: "/cardapio",
+        icon: ChefHat,
+        children: [
+          { title: "Produtos", href: "/cardapio", icon: ChefHat },
+          { title: "Avaliações", href: "/cardapio/avaliacoes", icon: Star },
+        ],
+      },
       { title: "Clientes", href: "/clientes", icon: Users },
       { title: "Estoque", href: "/estoque", icon: Package },
       { title: "Financeiro", href: "/financeiro", icon: CreditCard },
@@ -201,6 +223,9 @@ export function SidebarContent({
   const [companyId, setCompanyId] = useState<string | null>(null);
   const [pendingOrdersCount, setPendingOrdersCount] = useState(0);
   const [whatsappStatus, setWhatsappStatus] = useState<string | null>(null);
+  const [openDropdowns, setOpenDropdowns] = useState<Record<string, boolean>>(
+    {},
+  );
 
   const hasProAccess = planType === "pro";
 
@@ -365,6 +390,27 @@ export function SidebarContent({
     };
   }, [companyId, loadWhatsAppStatus, sidebarRealtimeId, supabase]);
 
+  function isRouteActive(href: string) {
+    if (href === "/cardapio") {
+      return pathname === "/cardapio";
+    }
+
+    return pathname === href || pathname.startsWith(`${href}/`);
+  }
+
+  function isMenuItemActive(item: SidebarMenuItem) {
+    if (isRouteActive(item.href)) return true;
+
+    return Boolean(item.children?.some((child) => isRouteActive(child.href)));
+  }
+
+  function toggleDropdown(item: SidebarMenuItem, activeByRoute: boolean) {
+    setOpenDropdowns((currentDropdowns) => ({
+      ...currentDropdowns,
+      [item.href]: !(currentDropdowns[item.href] ?? activeByRoute),
+    }));
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className={collapsed ? "shrink-0 p-3" : "shrink-0 p-4"}>
@@ -427,19 +473,166 @@ export function SidebarContent({
             <div className="space-y-1">
               {group.items.map((item) => {
                 const Icon = item.icon;
-
-                const isActive =
-                  pathname === item.href ||
-                  pathname.startsWith(`${item.href}/`);
-
+                const children = item.children || [];
+                const hasChildren = children.length > 0;
+                const isActive = isMenuItemActive(item);
                 const locked = !hasProAccess && isProOnlyRoute(item.href);
-
                 const href = locked
                   ? `/upgrade?from=${encodeURIComponent(item.href)}`
                   : item.href;
-
+                const dropdownOpen =
+                  openDropdowns[item.href] ?? isActive;
                 const showPendingOrdersBadge =
                   item.href === "/pedidos" && pendingOrdersCount > 0;
+
+                if (hasChildren) {
+                  return (
+                    <div key={item.href} className="space-y-1">
+                      <button
+                        type="button"
+                        onClick={() => toggleDropdown(item, isActive)}
+                        title={collapsed ? item.title : undefined}
+                        aria-expanded={dropdownOpen}
+                        className={`group relative flex w-full items-center rounded-xl text-sm font-medium transition ${
+                          collapsed
+                            ? "h-11 justify-center px-0"
+                            : "gap-3 px-3 py-2"
+                        } ${
+                          isActive
+                            ? "bg-neutral-950 text-white dark:bg-neutral-50 dark:text-neutral-950"
+                            : "text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-neutral-900 dark:hover:text-neutral-50"
+                        }`}
+                      >
+                        <Icon
+                          className={`h-4 w-4 shrink-0 ${
+                            isActive
+                              ? "text-orange-500"
+                              : "text-neutral-400 group-hover:text-orange-500 dark:text-neutral-500"
+                          }`}
+                        />
+
+                        {!collapsed && (
+                          <>
+                            <span className="min-w-0 flex-1 truncate text-left">
+                              {item.title}
+                            </span>
+
+                            <ChevronRight
+                              className={`h-4 w-4 shrink-0 text-neutral-400 transition ${
+                                dropdownOpen ? "rotate-90 text-orange-500" : ""
+                              }`}
+                            />
+                          </>
+                        )}
+
+                        {collapsed && (
+                          <>
+                            <ChevronRight
+                              className={`absolute right-1 top-1 h-3 w-3 text-neutral-400 transition ${
+                                dropdownOpen ? "rotate-90 text-orange-500" : ""
+                              }`}
+                            />
+
+                            <span className="pointer-events-none absolute left-full top-1/2 z-50 ml-3 hidden -translate-y-1/2 whitespace-nowrap rounded-xl border border-neutral-200 bg-white px-3 py-2 text-xs font-semibold text-neutral-700 shadow-lg group-hover:block dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-200">
+                              {item.title}
+                            </span>
+                          </>
+                        )}
+                      </button>
+
+                      {dropdownOpen && (
+                        <div
+                          className={`space-y-1 ${
+                            collapsed
+                              ? "pt-1"
+                              : "ml-5 border-l border-neutral-200 pl-2 dark:border-neutral-800"
+                          }`}
+                        >
+                          {children.map((child) => {
+                            const ChildIcon = child.icon;
+                            const childActive = isRouteActive(child.href);
+                            const childLocked =
+                              !hasProAccess && isProOnlyRoute(child.href);
+                            const childHref = childLocked
+                              ? `/upgrade?from=${encodeURIComponent(
+                                  child.href,
+                                )}`
+                              : child.href;
+
+                            return (
+                              <Link
+                                key={child.href}
+                                href={childHref}
+                                onClick={onNavigate}
+                                title={
+                                  collapsed
+                                    ? childLocked
+                                      ? `${child.title} · Pro`
+                                      : child.title
+                                    : undefined
+                                }
+                                className={`group relative flex items-center rounded-xl text-sm font-medium transition ${
+                                  collapsed
+                                    ? "h-9 justify-center px-0"
+                                    : "gap-3 px-3 py-2"
+                                } ${
+                                  childActive
+                                    ? "bg-orange-50 text-orange-700 ring-1 ring-orange-200 dark:bg-orange-500/10 dark:text-orange-400 dark:ring-orange-500/20"
+                                    : childLocked
+                                      ? "text-neutral-400 hover:bg-orange-50 hover:text-orange-700 dark:text-neutral-600 dark:hover:bg-orange-500/10 dark:hover:text-orange-400"
+                                      : "text-neutral-500 hover:bg-neutral-100 hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-neutral-900 dark:hover:text-neutral-50"
+                                }`}
+                              >
+                                <ChildIcon
+                                  className={`h-4 w-4 shrink-0 ${
+                                    childActive
+                                      ? "text-orange-500"
+                                      : childLocked
+                                        ? "text-neutral-400 group-hover:text-orange-500 dark:text-neutral-600"
+                                        : "text-neutral-400 group-hover:text-orange-500 dark:text-neutral-500"
+                                  }`}
+                                />
+
+                                {!collapsed && (
+                                  <>
+                                    <span className="min-w-0 flex-1 truncate">
+                                      {child.title}
+                                    </span>
+
+                                    {childLocked && (
+                                      <span className="inline-flex items-center gap-1 rounded-full bg-orange-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-orange-700 ring-1 ring-orange-200 dark:bg-orange-500/10 dark:text-orange-400 dark:ring-orange-500/20">
+                                        <Lock className="h-3 w-3" />
+                                        Pro
+                                      </span>
+                                    )}
+                                  </>
+                                )}
+
+                                {collapsed && childLocked && (
+                                  <span className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-orange-500 text-white">
+                                    <Lock className="h-2.5 w-2.5" />
+                                  </span>
+                                )}
+
+                                {collapsed && (
+                                  <span className="pointer-events-none absolute left-full top-1/2 z-50 ml-3 hidden -translate-y-1/2 whitespace-nowrap rounded-xl border border-neutral-200 bg-white px-3 py-2 text-xs font-semibold text-neutral-700 shadow-lg group-hover:block dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-200">
+                                    {child.title}
+
+                                    {childLocked && (
+                                      <span className="ml-2 rounded-full bg-orange-500 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
+                                        Pro
+                                      </span>
+                                    )}
+                                  </span>
+                                )}
+                              </Link>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
 
                 return (
                   <Link

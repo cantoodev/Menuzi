@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from "crypto";
 import { NextResponse } from "next/server";
 
 import { createClient } from "@/lib/supabase/server";
@@ -30,7 +31,8 @@ type SupportedWhatsAppEventType =
   | "order_accepted"
   | "order_preparing"
   | "order_ready"
-  | "order_out_for_delivery";
+  | "order_out_for_delivery"
+  | "order_finished";
 
 type CompanyContext = {
   userId: string;
@@ -47,21 +49,49 @@ type CompanyRow = CompanyPlanData & {
   name: string | null;
 };
 
+type OrderItemOptionRow = {
+  id: string;
+  group_name: string | null;
+  option_name: string | null;
+  price_delta: number | null;
+  quantity: number | null;
+};
+
+type OrderItemRow = {
+  id: string;
+  product_id: string | null;
+  product_name: string | null;
+  quantity: number | null;
+  unit_price: number | null;
+  total: number | null;
+  notes: string | null;
+  canceled?: boolean | null;
+  order_item_options?: OrderItemOptionRow[] | null;
+};
+
 type OrderRow = {
   id: string;
   company_id: string;
   order_number: number | null;
+  status: string | null;
   order_type: string | null;
   customer_name: string | null;
   customer_phone: string | null;
+  subtotal: number | null;
+  delivery_fee: number | null;
+  discount: number | null;
   total: number | null;
+  notes: string | null;
   delivery_address: string | null;
   delivery_number: string | null;
   delivery_neighborhood: string | null;
+  delivery_complement: string | null;
+  delivery_reference: string | null;
   delivery_estimated_time: string | null;
   whatsapp_opt_in: boolean | null;
   whatsapp_opt_in_at: string | null;
   whatsapp_opt_in_source: string | null;
+  order_items?: OrderItemRow[] | null;
 };
 
 type WhatsAppInstanceRow = {
@@ -98,6 +128,7 @@ type MessageBuildParams = {
   order: OrderRow;
   eventType: SupportedWhatsAppEventType;
   settings: WhatsAppAutomationSettingsRow;
+  reviewUrl?: string;
 };
 
 const validEventTypes: WhatsAppEventType[] = [
@@ -114,6 +145,7 @@ const supportedEventTypes: SupportedWhatsAppEventType[] = [
   "order_preparing",
   "order_ready",
   "order_out_for_delivery",
+  "order_finished",
 ];
 
 async function getCompanyContext(): Promise<CompanyContext | null> {
@@ -151,6 +183,102 @@ function getErrorMessage(error: unknown) {
     : "Erro ao enviar notificação do WhatsApp.";
 }
 
+function createReviewToken() {
+  return randomBytes(32).toString("hex");
+}
+
+function hashReviewToken(token: string) {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+function getReviewRequestText(reviewUrl: string) {
+  if (!reviewUrl) return "";
+
+  return `Sua opinião ajuda muito. Avalie sua experiência aqui:\n${reviewUrl}`;
+}
+
+function getRequestOrigin(request: Request) {
+  const forwardedProto = request.headers.get("x-forwarded-proto");
+  const forwardedHost = request.headers.get("x-forwarded-host");
+  const host = forwardedHost || request.headers.get("host");
+
+  if (host) {
+    return `${forwardedProto || "https"}://${host}`;
+  }
+
+  try {
+    return new URL(request.url).origin;
+  } catch {
+    return "";
+  }
+}
+
+function canCreateReviewForOrder(order: OrderRow) {
+  return ["delivered", "finished", "closed"].includes(String(order.status || ""));
+}
+
+async function createOrderReviewUrl(params: {
+  request: Request;
+  order: OrderRow;
+}) {
+  if (!canCreateReviewForOrder(params.order)) {
+    return "";
+  }
+
+  try {
+    const supabaseAdmin = createAdminClient();
+
+    const { data: existingReview, error: existingReviewError } =
+      await supabaseAdmin
+        .from("store_reviews")
+        .select("id")
+        .eq("order_id", params.order.id)
+        .maybeSingle();
+
+    if (existingReviewError || existingReview) {
+      return "";
+    }
+
+    const token = createReviewToken();
+    const tokenHash = hashReviewToken(token);
+    const expiresAt = new Date();
+
+    expiresAt.setDate(expiresAt.getDate() + 30);
+
+    const { error: tokenError } = await supabaseAdmin
+      .from("store_review_tokens")
+      .upsert(
+        {
+          company_id: params.order.company_id,
+          order_id: params.order.id,
+          customer_name: params.order.customer_name,
+          customer_phone: params.order.customer_phone,
+          token_hash: tokenHash,
+          status: "active",
+          expires_at: expiresAt.toISOString(),
+          used_at: null,
+        },
+        {
+          onConflict: "order_id",
+        },
+      );
+
+    if (tokenError) {
+      return "";
+    }
+
+    const origin = getRequestOrigin(params.request);
+
+    if (!origin) {
+      return `/avaliar/${token}`;
+    }
+
+    return `${origin}/avaliar/${token}`;
+  } catch {
+    return "";
+  }
+}
+
 function isWhatsAppEventType(value: string): value is WhatsAppEventType {
   return validEventTypes.includes(value as WhatsAppEventType);
 }
@@ -166,6 +294,142 @@ function formatMoney(value: number | null | undefined) {
     style: "currency",
     currency: "BRL",
   });
+}
+
+
+function formatQuantity(value: number | null | undefined) {
+  const quantity = Number(value || 0);
+
+  if (!Number.isFinite(quantity) || quantity <= 0) {
+    return 1;
+  }
+
+  return Number.isInteger(quantity)
+    ? String(quantity)
+    : quantity.toLocaleString("pt-BR", {
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 2,
+      });
+}
+
+function getOrderTypeLabel(order: OrderRow) {
+  if (order.order_type === "delivery") return "Delivery";
+  if (order.order_type === "pickup") return "Retirada";
+
+  return "Pedido";
+}
+
+function getCleanText(value: string | null | undefined) {
+  return String(value || "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function getCleanOrderItemNotes(value: string | null | undefined) {
+  const notes = getCleanText(value);
+
+  if (!notes) return "";
+
+  const normalized = notes
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+
+  const looksGeneratedByOptions =
+    normalized.startsWith("acrescimos:") ||
+    normalized.startsWith("adicionais:") ||
+    normalized.startsWith("tamanho:") ||
+    normalized.includes(" tamanho:");
+
+  if (looksGeneratedByOptions) {
+    return "";
+  }
+
+  return notes;
+}
+
+
+function getOrderItems(order: OrderRow) {
+  return (order.order_items || []).filter((item) => !item.canceled);
+}
+
+function getOptionLine(option: OrderItemOptionRow) {
+  const optionName = getCleanText(option.option_name);
+
+  if (!optionName) return "";
+
+  const quantity = Math.max(1, Number(option.quantity || 1));
+  const quantityPrefix = quantity > 1 ? `${quantity}x ` : "";
+  const priceDelta = Number(option.price_delta || 0);
+  const priceSuffix = priceDelta > 0 ? ` +${formatMoney(priceDelta)}` : "";
+
+  return `   _+ ${quantityPrefix}${optionName}${priceSuffix}_`;
+}
+
+function buildOrderItemsSummary(order: OrderRow) {
+  const items = getOrderItems(order);
+
+  if (items.length === 0) {
+    return "";
+  }
+
+  return items
+    .map((item) => {
+      const quantity = formatQuantity(item.quantity);
+      const productName = getCleanText(item.product_name) || "Produto";
+      const itemTotal = Number(item.total || 0);
+      const itemHeader =
+        itemTotal > 0
+          ? `• *${quantity}x ${productName}* — ${formatMoney(itemTotal)}`
+          : `• *${quantity}x ${productName}*`;
+
+      const optionLines = (item.order_item_options || [])
+        .map(getOptionLine)
+        .filter(Boolean);
+
+      const notes = getCleanOrderItemNotes(item.notes);
+      const notesLine = notes ? `   _Obs.: ${notes}_` : "";
+
+      return [itemHeader, ...optionLines, notesLine].filter(Boolean).join("\n");
+    })
+    .join("\n\n");
+}
+
+function buildOrderTotalsSummary(order: OrderRow) {
+  const lines = [
+    order.subtotal !== null && order.subtotal !== undefined
+      ? `*Subtotal:* ${formatMoney(order.subtotal)}`
+      : null,
+    Number(order.delivery_fee || 0) > 0
+      ? `*Entrega:* ${formatMoney(order.delivery_fee)}`
+      : null,
+    Number(order.discount || 0) > 0
+      ? `*Desconto:* -${formatMoney(order.discount)}`
+      : null,
+    `*Total:* ${formatMoney(order.total)}`,
+  ].filter(Boolean);
+
+  return lines.join("\n");
+}
+
+function buildAcceptedOrderNextStepText() {
+  return "_Você pode acompanhar o status pelo cardápio digital._\n\nTambém vamos avisar por aqui quando o pedido avançar para o próximo status.";
+}
+
+function buildAcceptedOrderDetails(order: OrderRow) {
+  const itemsSummary = buildOrderItemsSummary(order);
+  const totalsSummary = buildOrderTotalsSummary(order);
+  const orderNotes = getCleanText(order.notes);
+
+  const sections = [
+    "*Resumo do pedido:*",
+    itemsSummary,
+    `*Tipo:* ${getOrderTypeLabel(order)}`,
+    totalsSummary,
+    orderNotes ? `*Observação do pedido:* _${orderNotes}_` : null,
+  ].filter(Boolean);
+
+  return sections.join("\n\n");
 }
 
 function getCustomerFirstName(order: OrderRow) {
@@ -198,14 +462,24 @@ function applyTemplateVariables(params: {
   template: string;
   company: CompanyRow;
   order: OrderRow;
+  reviewUrl?: string;
 }) {
   const firstName = getCustomerFirstName(params.order);
   const customerName = params.order.customer_name || "cliente";
   const orderLabel = getOrderLabel(params.order);
   const companyName = params.company.name || "Restaurante";
   const total = formatMoney(params.order.total);
+  const subtotal = formatMoney(params.order.subtotal);
+  const deliveryFee = formatMoney(params.order.delivery_fee);
+  const discount = formatMoney(params.order.discount);
   const deliveryAddress = getDeliveryAddress(params.order);
   const estimatedTime = params.order.delivery_estimated_time || "";
+  const orderItemsSummary = buildOrderItemsSummary(params.order);
+  const orderSummary = buildAcceptedOrderDetails(params.order);
+  const orderType = getOrderTypeLabel(params.order);
+  const nextStepText = buildAcceptedOrderNextStepText();
+  const reviewUrl = params.reviewUrl || "";
+  const reviewRequestText = getReviewRequestText(reviewUrl);
 
   return params.template
     .replaceAll("{{cliente}}", customerName)
@@ -213,8 +487,18 @@ function applyTemplateVariables(params: {
     .replaceAll("{{pedido}}", orderLabel)
     .replaceAll("{{restaurante}}", companyName)
     .replaceAll("{{total}}", total)
+    .replaceAll("{{subtotal}}", subtotal)
+    .replaceAll("{{entrega}}", deliveryFee)
+    .replaceAll("{{desconto}}", discount)
+    .replaceAll("{{tipo_pedido}}", orderType)
     .replaceAll("{{endereco}}", deliveryAddress)
-    .replaceAll("{{tempo_estimado}}", estimatedTime);
+    .replaceAll("{{tempo_estimado}}", estimatedTime)
+    .replaceAll("{{itens_pedido}}", orderItemsSummary)
+    .replaceAll("{{resumo_pedido}}", orderSummary)
+    .replaceAll("{{proximo_passo}}", nextStepText)
+    .replaceAll("{{link_avaliacao}}", reviewUrl)
+    .replaceAll("{{avaliacao_link}}", reviewUrl)
+    .replaceAll("{{pedido_avaliacao}}", reviewRequestText);
 }
 
 function getEventTemplate(params: {
@@ -233,10 +517,19 @@ function getEventTemplate(params: {
     return params.settings.order_ready_template;
   }
 
-  return params.settings.order_out_for_delivery_template;
+  if (params.eventType === "order_out_for_delivery") {
+    return params.settings.order_out_for_delivery_template;
+  }
+
+  return params.settings.order_finished_template;
 }
 
-function getDefaultMessage({ company, order, eventType }: MessageBuildParams) {
+function getDefaultMessage({
+  company,
+  order,
+  eventType,
+  reviewUrl,
+}: MessageBuildParams) {
   const firstName = getCustomerFirstName(order);
   const greeting = firstName ? `Olá, ${firstName}!` : "Olá!";
   const orderLabel = getOrderLabel(order);
@@ -246,13 +539,18 @@ function getDefaultMessage({ company, order, eventType }: MessageBuildParams) {
   const estimatedTime = order.delivery_estimated_time;
 
   if (eventType === "order_accepted") {
+    const orderDetails = buildAcceptedOrderDetails(order);
+    const nextStepText = buildAcceptedOrderNextStepText();
+
     return `${greeting} ✅
 
-Seu pedido ${orderLabel} no ${companyName} foi aceito e já entrou no nosso fluxo de atendimento.
+*Seu pedido ${orderLabel} foi aceito!*
 
-Total do pedido: ${total}
+_Ele já entrou no fluxo de atendimento do ${companyName}._
 
-Obrigado pela preferência!`;
+${orderDetails}
+
+${nextStepText}`;
   }
 
   if (eventType === "order_preparing") {
@@ -273,9 +571,18 @@ Seu pedido ${orderLabel} está pronto!${
     }`;
   }
 
+  if (eventType === "order_finished") {
+    const reviewRequestText = getReviewRequestText(reviewUrl || "");
+
+    return `${greeting} ✅
+
+Seu pedido ${orderLabel} foi finalizado. Obrigado por comprar no ${companyName}!${
+      reviewRequestText ? `\n\n${reviewRequestText}` : ""
+    }`;
+  }
+
   const deliveryDetails = [
     deliveryAddress ? `Endereço: ${deliveryAddress}` : null,
-    estimatedTime ? `Tempo estimado: ${estimatedTime}` : null,
   ]
     .filter(Boolean)
     .join("\n");
@@ -294,11 +601,48 @@ function buildMessage(params: MessageBuildParams) {
   });
 
   if (template?.trim()) {
-    return applyTemplateVariables({
-      template: template.trim(),
+    const normalizedTemplate = template.trim();
+    const message = applyTemplateVariables({
+      template: normalizedTemplate,
       company: params.company,
       order: params.order,
+      reviewUrl: params.reviewUrl,
     });
+
+    if (params.eventType === "order_accepted") {
+      const shouldAppendDetails =
+        !normalizedTemplate.includes("{{resumo_pedido}}") &&
+        !normalizedTemplate.includes("{{itens_pedido}}");
+
+      const shouldAppendNextStep =
+        !normalizedTemplate.includes("{{proximo_passo}}");
+
+      return [
+        message,
+        shouldAppendDetails ? buildAcceptedOrderDetails(params.order) : null,
+        shouldAppendNextStep ? buildAcceptedOrderNextStepText() : null,
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+    }
+
+    if (params.eventType === "order_finished" && params.reviewUrl) {
+      const shouldAppendReviewLink =
+        !normalizedTemplate.includes("{{link_avaliacao}}") &&
+        !normalizedTemplate.includes("{{avaliacao_link}}") &&
+        !normalizedTemplate.includes("{{pedido_avaliacao}}");
+
+      return [
+        message,
+        shouldAppendReviewLink
+          ? getReviewRequestText(params.reviewUrl)
+          : null,
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+    }
+
+    return message;
   }
 
   return getDefaultMessage(params);
@@ -322,7 +666,11 @@ function isEventEnabled(params: {
     return params.settings.send_on_order_ready;
   }
 
-  return params.settings.send_on_order_out_for_delivery;
+  if (params.eventType === "order_out_for_delivery") {
+    return params.settings.send_on_order_out_for_delivery;
+  }
+
+  return params.settings.send_on_order_finished;
 }
 
 function getMonthStartDate() {
@@ -472,17 +820,41 @@ export async function POST(request: Request) {
         id,
         company_id,
         order_number,
+        status,
         order_type,
         customer_name,
         customer_phone,
+        subtotal,
+        delivery_fee,
+        discount,
         total,
+        notes,
         delivery_address,
         delivery_number,
         delivery_neighborhood,
+        delivery_complement,
+        delivery_reference,
         delivery_estimated_time,
         whatsapp_opt_in,
         whatsapp_opt_in_at,
-        whatsapp_opt_in_source
+        whatsapp_opt_in_source,
+        order_items (
+          id,
+          product_id,
+          product_name,
+          quantity,
+          unit_price,
+          total,
+          notes,
+          canceled,
+          order_item_options (
+            id,
+            group_name,
+            option_name,
+            price_delta,
+            quantity
+          )
+        )
       `,
       )
       .eq("id", orderId)
@@ -612,7 +984,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const message = buildMessage({
+    let message = buildMessage({
       company,
       order,
       eventType,
@@ -773,6 +1145,19 @@ export async function POST(request: Request) {
         reason: `Instância não conectada. Estado atual: ${providerState}`,
       });
     }
+
+    const reviewUrl =
+      eventType === "order_finished"
+        ? await createOrderReviewUrl({ request, order })
+        : "";
+
+    message = buildMessage({
+      company,
+      order,
+      eventType,
+      settings,
+      reviewUrl,
+    });
 
     try {
       const providerResponse = await sendEvolutionTextMessage({

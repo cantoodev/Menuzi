@@ -449,7 +449,7 @@ export default function WhatsAppSettingsPage() {
       const normalizedSettings = result.settings
         ? {
             ...result.settings,
-            send_on_order_finished: false,
+            send_on_order_finished: Boolean(result.settings.send_on_order_finished),
             send_on_payment_confirmed: false,
             greeting_enabled: Boolean(result.settings.greeting_enabled),
             greeting_message:
@@ -766,7 +766,6 @@ export default function WhatsAppSettingsPage() {
 
     const payload: WhatsAppSettings = {
       ...settings,
-      send_on_order_finished: false,
       send_on_payment_confirmed: false,
     };
 
@@ -789,7 +788,7 @@ export default function WhatsAppSettingsPage() {
     toast.success("Configurações salvas com sucesso.");
     setSettings({
       ...result.settings,
-      send_on_order_finished: false,
+      send_on_order_finished: Boolean(result.settings.send_on_order_finished),
       send_on_payment_confirmed: false,
       greeting_enabled: Boolean(result.settings.greeting_enabled),
       greeting_message: result.settings.greeting_message || DEFAULT_GREETING_MESSAGE,
@@ -1228,6 +1227,16 @@ export default function WhatsAppSettingsPage() {
                       updateSetting("send_on_order_out_for_delivery", checked)
                     }
                   />
+
+                  <AutomationCheckbox
+                    label="Pedido finalizado"
+                    description="Envia agradecimento com link de avaliação."
+                    checked={settings.send_on_order_finished}
+                    disabled={automationsBlocked}
+                    onChange={(checked) =>
+                      updateSetting("send_on_order_finished", checked)
+                    }
+                  />
                 </div>
               </DisclosureSection>
 
@@ -1332,9 +1341,9 @@ export default function WhatsAppSettingsPage() {
                   </p>
 
                   <p className="mt-1 text-sm leading-6 text-neutral-500 dark:text-neutral-400">
-                    Por enquanto, o Menuzi usa mensagens padrão para cada evento.
-                    Mais pra frente podemos liberar personalização visual,
-                    variáveis e modelos mais completos por empresa.
+                    O Menuzi usa mensagens transacionais para cada etapa do pedido.
+                    No evento de pedido finalizado, o sistema também pode enviar
+                    o link de avaliação verificada para o cliente.
                   </p>
                 </div>
               </DisclosureSection>
@@ -1920,7 +1929,7 @@ export default function WhatsAppSettingsPage() {
 
             <SafetyTip
               title="Não envie promoções"
-              description="Mantenha esta integração apenas para status de pedido: aceito, preparo, pronto e entrega."
+              description="Mantenha esta integração apenas para status de pedido: aceito, preparo, pronto, entrega e finalização."
             />
 
             <SafetyTip

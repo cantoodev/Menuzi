@@ -30,11 +30,6 @@ export type CompanyReceiptData = {
   name?: string | null;
   logo_url?: string | null;
   address?: string | null;
-  number?: string | null;
-  neighborhood?: string | null;
-  city?: string | null;
-  state?: string | null;
-  zip_code?: string | null;
   whatsapp?: string | null;
   receipt_trade_name?: string | null;
   receipt_document?: string | null;
@@ -138,16 +133,6 @@ function normalizeText(value: string | null | undefined) {
   const normalized = String(value || "").trim();
 
   return normalized.length > 0 ? normalized : null;
-}
-
-function formatZipCode(value: string | null | undefined) {
-  const digits = String(value || "").replace(/\D/g, "");
-
-  if (digits.length === 8) {
-    return `${digits.slice(0, 5)}-${digits.slice(5)}`;
-  }
-
-  return normalizeText(value);
 }
 
 function formatMoney(value: number | null | undefined) {
@@ -359,42 +344,8 @@ function getCustomerReceiptPhone(company?: CompanyReceiptData | null) {
   return normalizeText(company?.receipt_phone) || normalizeText(company?.whatsapp);
 }
 
-function getCustomerReceiptAddressLines(company?: CompanyReceiptData | null) {
-  const mainAddress = [
-    normalizeText(company?.address),
-    normalizeText(company?.number),
-  ]
-    .filter(Boolean)
-    .join(", ");
-
-  const cityWithState =
-    normalizeText(company?.city) && normalizeText(company?.state)
-      ? `${normalizeText(company?.city)}/${normalizeText(company?.state)}`
-      : normalizeText(company?.city) || normalizeText(company?.state);
-
-  const locationLine = [
-    normalizeText(company?.neighborhood),
-    cityWithState,
-  ]
-    .filter(Boolean)
-    .join(" - ");
-
-  const zipCode = formatZipCode(company?.zip_code);
-  const zipCodeLine = zipCode ? `CEP ${zipCode}` : null;
-
-  const structuredAddressLines = [
-    normalizeText(mainAddress),
-    normalizeText(locationLine),
-    zipCodeLine,
-  ].filter(Boolean) as string[];
-
-  if (structuredAddressLines.length > 0) {
-    return structuredAddressLines;
-  }
-
-  const receiptAddress = normalizeText(company?.receipt_address);
-
-  return receiptAddress ? [receiptAddress] : [];
+function getCustomerReceiptAddress(company?: CompanyReceiptData | null) {
+  return normalizeText(company?.receipt_address) || normalizeText(company?.address);
 }
 
 function renderOptions(options: OrderItemOption[] | null) {
@@ -417,6 +368,108 @@ function renderOptions(options: OrderItemOption[] | null) {
   return `<ul class="item-options">${optionsHtml}</ul>`;
 }
 
+
+function normalizeGeneratedNotesText(value: string | null | undefined) {
+  return String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .replace(/\s*:\s*/g, ":")
+    .trim();
+}
+
+function getOptionsNotesSummary(item: OrderItem) {
+  const options = item.order_item_options || [];
+
+  if (options.length === 0) return "";
+
+  const groupedOptions = options.reduce<Record<string, string[]>>(
+    (acc, option) => {
+      const groupName = option.group_name || "Acréscimos";
+
+      if (!acc[groupName]) {
+        acc[groupName] = [];
+      }
+
+      acc[groupName].push(
+        `${option.option_name}${
+          Number(option.price_delta || 0) > 0
+            ? ` + ${formatMoney(option.price_delta)}`
+            : ""
+        }`,
+      );
+
+      return acc;
+    },
+    {},
+  );
+
+  return Object.entries(groupedOptions)
+    .map(([groupName, optionNames]) => {
+      return `${groupName}: ${optionNames.join(", ")}`;
+    })
+    .join(" | ");
+}
+
+function getGeneratedOptionNotePrefixes(item: OrderItem) {
+  const optionGroups = (item.order_item_options || [])
+    .map((option) => option.group_name || "Acréscimos")
+    .filter(Boolean)
+    .map((groupName) => normalizeGeneratedNotesText(groupName));
+
+  return Array.from(
+    new Set([
+      ...optionGroups,
+      "acrescimos",
+      "adicionais",
+      "adicional",
+      "complemento",
+      "complementos",
+      "opcoes",
+      "opcao",
+      "tamanho",
+      "sabores",
+      "borda",
+    ]),
+  );
+}
+
+function isGeneratedOptionNoteLine(line: string, item: OrderItem) {
+  const options = item.order_item_options || [];
+
+  if (options.length === 0) {
+    return false;
+  }
+
+  const normalizedLine = normalizeGeneratedNotesText(line);
+  const normalizedSummary = normalizeGeneratedNotesText(
+    getOptionsNotesSummary(item),
+  );
+
+  if (!normalizedLine) {
+    return true;
+  }
+
+  if (normalizedSummary && normalizedLine === normalizedSummary) {
+    return true;
+  }
+
+  return getGeneratedOptionNotePrefixes(item).some((prefix) => {
+    return normalizedLine.startsWith(`${prefix}:`);
+  });
+}
+
+function getCleanItemNotes(item: OrderItem) {
+  if (!item.notes) return "";
+
+  return item.notes
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !isGeneratedOptionNoteLine(line, item))
+    .join("\n");
+}
+
 function renderKitchenItems(order: Order, includeAllActiveItems = false) {
   const items = getKitchenItems(order, includeAllActiveItems);
 
@@ -430,8 +483,9 @@ function renderKitchenItems(order: Order, includeAllActiveItems = false) {
 
   return items
     .map((item, index) => {
-      const notes = item.notes
-        ? `<div class="item-note">Obs: ${escapeHtml(item.notes)}</div>`
+      const cleanNotes = getCleanItemNotes(item);
+      const notes = cleanNotes
+        ? `<div class="item-note">Obs: ${escapeHtml(cleanNotes)}</div>`
         : "";
 
       return `
@@ -462,8 +516,9 @@ function renderCustomerItems(order: Order) {
 
   return items
     .map((item) => {
-      const notes = item.notes
-        ? `<div class="item-note compact">Obs: ${escapeHtml(item.notes)}</div>`
+      const cleanNotes = getCleanItemNotes(item);
+      const notes = cleanNotes
+        ? `<div class="item-note compact">Obs: ${escapeHtml(cleanNotes)}</div>`
         : "";
 
       return `
@@ -655,7 +710,7 @@ function renderCustomerReceiptHeader(company?: CompanyReceiptData | null) {
   const logoUrl = normalizeText(company?.logo_url);
   const receiptName = getCustomerReceiptName(company);
   const receiptDocument = normalizeText(company?.receipt_document);
-  const receiptAddressLines = getCustomerReceiptAddressLines(company);
+  const receiptAddress = getCustomerReceiptAddress(company);
   const receiptPhone = getCustomerReceiptPhone(company);
 
   return `
@@ -669,9 +724,7 @@ function renderCustomerReceiptHeader(company?: CompanyReceiptData | null) {
       }
       <div class="receipt-name">${escapeHtml(receiptName)}</div>
       ${receiptDocument ? `<div class="receipt-meta">${escapeHtml(receiptDocument)}</div>` : ""}
-      ${receiptAddressLines
-        .map((line) => `<div class="receipt-meta">${escapeHtml(line)}</div>`)
-        .join("")}
+      ${receiptAddress ? `<div class="receipt-meta">${escapeHtml(receiptAddress)}</div>` : ""}
       ${receiptPhone ? `<div class="receipt-meta">${escapeHtml(receiptPhone)}</div>` : ""}
     </header>
   `;
@@ -732,10 +785,6 @@ function renderPrintShell(params: {
       padding: 5mm 4mm;
     }
 
-    strong {
-      font-weight: 600;
-    }
-
     .no-print {
       margin: 8px 4mm 0;
       display: flex;
@@ -750,7 +799,7 @@ function renderPrintShell(params: {
       background: #111;
       color: #fff;
       font-size: 12px;
-      font-weight: 600;
+      font-weight: 800;
       cursor: pointer;
     }
 
@@ -770,7 +819,7 @@ function renderPrintShell(params: {
     .receipt-name,
     .restaurant-name {
       font-size: 18px;
-      font-weight: 600;
+      font-weight: 900;
       line-height: 1.1;
     }
 
@@ -786,7 +835,7 @@ function renderPrintShell(params: {
 
     .via-title {
       font-size: 17px;
-      font-weight: 600;
+      font-weight: 900;
       text-align: center;
       text-transform: uppercase;
       letter-spacing: 0.04em;
@@ -802,7 +851,7 @@ function renderPrintShell(params: {
     .order-heading {
       margin-top: 6mm;
       font-size: 17px;
-      font-weight: 600;
+      font-weight: 900;
     }
 
     .order-date {
@@ -833,14 +882,14 @@ function renderPrintShell(params: {
     .section-title {
       margin-bottom: 1.5mm;
       font-size: 15px;
-      font-weight: 600;
+      font-weight: 900;
     }
 
     .meta-block {
       margin-top: 2mm;
       padding: 2mm;
       border: 1px solid #000;
-      font-weight: 600;
+      font-weight: 800;
     }
 
     .meta-line {
@@ -854,7 +903,7 @@ function renderPrintShell(params: {
 
     .text-strong {
       font-size: 13px;
-      font-weight: 600;
+      font-weight: 900;
     }
 
     .ticket-item {
@@ -882,7 +931,7 @@ function renderPrintShell(params: {
 
     .item-line-strong {
       font-size: 14px;
-      font-weight: 600;
+      font-weight: 900;
     }
 
     .item-options {
@@ -893,11 +942,11 @@ function renderPrintShell(params: {
 
     .item-note {
       margin-top: 1.5mm;
-      font-weight: 600;
+      font-weight: 800;
     }
 
     .item-note.compact {
-      font-weight: 600;
+      font-weight: 700;
     }
 
     .summary {
@@ -914,12 +963,12 @@ function renderPrintShell(params: {
       border-top: 1px solid #000;
       padding-top: 2mm;
       font-size: 17px;
-      font-weight: 600;
+      font-weight: 900;
     }
 
     .notes {
       font-size: 13px;
-      font-weight: 600;
+      font-weight: 700;
       white-space: pre-wrap;
     }
 
@@ -928,7 +977,7 @@ function renderPrintShell(params: {
       padding: 2.5mm;
       border: 2px solid #000;
       font-size: 15px;
-      font-weight: 600;
+      font-weight: 900;
       text-align: center;
       text-transform: uppercase;
     }
@@ -1040,6 +1089,7 @@ function buildKitchenPrintHtml(
   company: CompanyReceiptData | null | undefined,
   options: PrintKitchenOrderOptions,
 ) {
+  const deliveryAddressLines = getDeliveryAddressLines(order);
   const requestedPaymentDetails = getRequestedPaymentDetails(order);
 
   return renderPrintShell({
@@ -1094,6 +1144,19 @@ function buildKitchenPrintHtml(
       </section>
 
       ${renderOrderNotes(order)}
+
+      ${
+        deliveryAddressLines.length > 0
+          ? `
+            <section class="section">
+              <div class="section-title">Dados de entrega</div>
+              ${deliveryAddressLines
+                .map((line) => `<div class="meta-line">${escapeHtml(line)}</div>`)
+                .join("")}
+            </section>
+          `
+          : ""
+      }
 
       ${renderMenuziFooter()}
     `,

@@ -243,48 +243,6 @@ function getPayloadOptionItemId(option: CartPayloadOption) {
   return String(option.optionItemId || option.itemId || "");
 }
 
-function buildOptionsNotes(options: NormalizedOption[]) {
-  if (options.length === 0) return null;
-
-  const groupedOptions = options.reduce<Record<string, string[]>>(
-    (acc, option) => {
-      if (!acc[option.groupName]) {
-        acc[option.groupName] = [];
-      }
-
-      acc[option.groupName].push(
-        `${option.optionName}${
-          option.priceDelta > 0 ? ` + ${formatMoney(option.priceDelta)}` : ""
-        }`,
-      );
-
-      return acc;
-    },
-    {},
-  );
-
-  return Object.entries(groupedOptions)
-    .map(([groupName, optionNames]) => {
-      return `${groupName}: ${optionNames.join(", ")}`;
-    })
-    .join(" | ");
-}
-
-function mergeItemNotes(notes: string | null, options: NormalizedOption[]) {
-  const optionsNotes = buildOptionsNotes(options);
-
-  if (notes && optionsNotes) {
-    return `${notes}\n${optionsNotes}`;
-  }
-
-  if (optionsNotes) {
-    return optionsNotes;
-  }
-
-  return notes;
-}
-
-
 function shouldSendProductToKitchen(product: ProductRow) {
   return product.send_to_kitchen !== false;
 }
@@ -835,7 +793,6 @@ export async function POST(request: Request) {
     const order = orderData as unknown as OrderRow;
 
     const orderItemsPayload = normalizedItems.map((item) => {
-      const notesWithOptions = mergeItemNotes(item.notes, item.options);
       const sendToKitchen = shouldSendProductToKitchen(item.product);
 
       return {
@@ -847,7 +804,7 @@ export async function POST(request: Request) {
         price: item.finalUnitPrice,
         unit_price: item.finalUnitPrice,
         total: item.total,
-        notes: notesWithOptions,
+        notes: item.notes?.trim() || null,
         send_to_kitchen: sendToKitchen,
         kitchen_status: sendToKitchen ? "pending" : "delivered",
         canceled: false,

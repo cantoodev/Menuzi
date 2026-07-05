@@ -195,6 +195,110 @@ function getKitchenItems(order: Order) {
   );
 }
 
+
+function normalizeGeneratedNotesText(value: string | null | undefined) {
+  return String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .replace(/\s*:\s*/g, ":")
+    .trim();
+}
+
+function getGeneratedOptionNotePrefixes(item: OrderItem) {
+  const optionGroups = (item.order_item_options || [])
+    .map((option) => option.group_name || "Acréscimos")
+    .filter(Boolean)
+    .map((groupName) => normalizeGeneratedNotesText(groupName));
+
+  return Array.from(
+    new Set([
+      ...optionGroups,
+      "acrescimos",
+      "adicionais",
+      "adicional",
+      "complemento",
+      "complementos",
+      "opcoes",
+      "opcao",
+      "tamanho",
+      "sabores",
+      "borda",
+    ]),
+  );
+}
+
+function getOptionsNotesSummary(item: OrderItem) {
+  const options = item.order_item_options || [];
+
+  if (options.length === 0) return "";
+
+  const groupedOptions = options.reduce<Record<string, string[]>>(
+    (acc, option) => {
+      const groupName = option.group_name || "Acréscimos";
+
+      if (!acc[groupName]) {
+        acc[groupName] = [];
+      }
+
+      acc[groupName].push(
+        `${option.option_name}${
+          Number(option.price_delta || 0) > 0
+            ? ` + ${formatMoney(option.price_delta)}`
+            : ""
+        }`,
+      );
+
+      return acc;
+    },
+    {},
+  );
+
+  return Object.entries(groupedOptions)
+    .map(([groupName, optionNames]) => {
+      return `${groupName}: ${optionNames.join(", ")}`;
+    })
+    .join(" | ");
+}
+
+function isGeneratedOptionNoteLine(line: string, item: OrderItem) {
+  const options = item.order_item_options || [];
+
+  if (options.length === 0) {
+    return false;
+  }
+
+  const normalizedLine = normalizeGeneratedNotesText(line);
+  const normalizedSummary = normalizeGeneratedNotesText(
+    getOptionsNotesSummary(item),
+  );
+
+  if (!normalizedLine) {
+    return true;
+  }
+
+  if (normalizedSummary && normalizedLine === normalizedSummary) {
+    return true;
+  }
+
+  return getGeneratedOptionNotePrefixes(item).some((prefix) => {
+    return normalizedLine.startsWith(`${prefix}:`);
+  });
+}
+
+function getCleanItemNotes(item: OrderItem) {
+  if (!item.notes) return null;
+
+  const cleanedNotes = item.notes
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !isGeneratedOptionNoteLine(line, item))
+    .join("\n");
+
+  return cleanedNotes || null;
+}
+
 function formatMoney(value: number | null | undefined) {
   return Number(value || 0).toLocaleString("pt-BR", {
     style: "currency",
@@ -1105,28 +1209,12 @@ export default function PedidosPage() {
       .from("orders")
       .update({
         status: "out_for_delivery",
-        kitchen_status: "out_for_delivery",
         updated_at: new Date().toISOString(),
       })
       .eq("id", order.id);
 
     if (orderError) {
       toast.error(orderError.message);
-      setDeliveryActionLoadingId(null);
-      return;
-    }
-
-    const { error: itemsError } = await supabase
-      .from("order_items")
-      .update({
-        kitchen_status: "out_for_delivery",
-      })
-      .eq("order_id", order.id)
-      .eq("canceled", false)
-      .eq("send_to_kitchen", true);
-
-    if (itemsError) {
-      toast.error(itemsError.message);
       setDeliveryActionLoadingId(null);
       return;
     }
@@ -1838,9 +1926,9 @@ export default function PedidosPage() {
                                 </div>
                               )}
 
-                              {item.notes && (
+                              {getCleanItemNotes(item) && (
                                 <p className="mt-1 line-clamp-1 text-xs text-orange-600 dark:text-orange-400">
-                                  Obs: {item.notes}
+                                  Obs: {getCleanItemNotes(item)}
                                 </p>
                               )}
                             </div>

@@ -8,11 +8,33 @@ type PublicOrderHistoryRequest = {
   phone?: unknown;
 };
 
+type PublicCustomerLoyalty = {
+  enabled?: boolean;
+  customerFound?: boolean;
+  pointsBalance?: number;
+  totalAddedPoints?: number;
+  totalRedeemedPoints?: number;
+  pointsToRedeem?: number | null;
+  discountValue?: number | null;
+  moneyPerPoint?: number | null;
+  description?: string | null;
+  pointsMissingToRedeem?: number;
+  rewardAvailable?: boolean;
+  orderPoints?: unknown[];
+};
+
 type PublicOrderHistoryResponse = {
   success?: boolean;
   error?: string;
   message?: string;
   orders?: unknown[];
+};
+
+type PublicCustomerLoyaltyResponse = {
+  success?: boolean;
+  error?: string;
+  message?: string;
+  loyalty?: PublicCustomerLoyalty | null;
 };
 
 const MAX_NAME_LENGTH = 80;
@@ -159,10 +181,43 @@ export async function POST(request: Request) {
       );
     }
 
+    let loyalty: PublicCustomerLoyalty | null = null;
+
+    const { data: loyaltyData } = await supabase.rpc(
+      "search_public_customer_loyalty",
+      {
+        p_slug: slug,
+        p_customer_name: name,
+        p_customer_phone: normalizedPhone,
+      }
+    );
+
+    const loyaltyResult = loyaltyData as PublicCustomerLoyaltyResponse | null;
+
+    if (loyaltyResult?.success && loyaltyResult.loyalty) {
+      loyalty = {
+        ...loyaltyResult.loyalty,
+        enabled: loyaltyResult.loyalty.enabled !== false,
+        customerFound: Boolean(loyaltyResult.loyalty.customerFound),
+        pointsBalance: Number(loyaltyResult.loyalty.pointsBalance || 0),
+        totalAddedPoints: Number(loyaltyResult.loyalty.totalAddedPoints || 0),
+        totalRedeemedPoints: Number(
+          loyaltyResult.loyalty.totalRedeemedPoints || 0,
+        ),
+        pointsMissingToRedeem: Number(
+          loyaltyResult.loyalty.pointsMissingToRedeem || 0,
+        ),
+        orderPoints: Array.isArray(loyaltyResult.loyalty.orderPoints)
+          ? loyaltyResult.loyalty.orderPoints
+          : [],
+      };
+    }
+
     return NextResponse.json(
       {
         success: true,
         orders: Array.isArray(result.orders) ? result.orders : [],
+        loyalty,
       },
       {
         status: 200,

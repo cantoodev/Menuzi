@@ -196,14 +196,8 @@ export default function HomePage() {
 
   return (
     <main className="min-h-screen overflow-hidden bg-white text-neutral-950">
-      <header
-        className={`fixed left-0 right-0 top-0 z-50 transition-all duration-300 ${
-          headerScrolled
-            ? "border-b border-white/10 bg-neutral-950/90 shadow-lg shadow-black/20 backdrop-blur-2xl"
-            : "border-b border-white/10 bg-neutral-950/75 backdrop-blur-xl"
-        }`}
-      >
-        <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6 sm:py-4 lg:px-8">
+      <header className="fixed left-0 top-0 z-50 w-full border-b border-white/10 bg-neutral-950/75 backdrop-blur-2xl supports-[backdrop-filter]:bg-neutral-950/65">
+        <div className="mx-auto flex h-20 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
           <Link href="/" className="relative block h-9 w-[132px] shrink-0">
             <Image
               src="/brand/menuzi-logo-white.svg"

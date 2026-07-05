@@ -175,7 +175,7 @@ export async function PATCH(request: Request) {
         body.send_on_order_out_for_delivery,
         true,
       ),
-      send_on_order_finished: false,
+      send_on_order_finished: getBoolean(body.send_on_order_finished, false),
       send_on_payment_confirmed: false,
       greeting_enabled: getBoolean(body.greeting_enabled, false),
       greeting_message: getText(body.greeting_message, DEFAULT_GREETING_MESSAGE),
